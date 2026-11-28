@@ -54,7 +54,7 @@ Tested GPU: Lenovo TB336FU (MT8755 Mali-G57, vendor API 33, Arm gralloc4)
  (AFBC modifier 0x0800000000000351) and OnePlus CPH2691 (SM8650, QTI
  mapper4: linear), as shell and as run-as.
 Tested Kbase UAPI: n/a (gralloc path)
-Mesa base range: 13baeb70c066 (27.0.0-devel)
+Mesa base range: 27.0.0-devel (651a12d357cefc7ee30f53f6bed0422d51202040).
 Dependencies: android/013-vendor-mapper-metadata.patch; caller hook in
  wsi/017-android-swapchain-owned-ahb.patch
 Validation test: PanProbe/panvk-test swapchain_lifecycle on a stock ROM;
@@ -63,8 +63,11 @@ Validation test: PanProbe/panvk-test swapchain_lifecycle on a stock ROM;
 
 Generated-by: LLM
 
+Rebase validation: strict source application only; hardware evidence above predates this pin (pre-F2 series at 13baeb70).
+
+
 diff --git a/src/util/u_gralloc/u_gralloc_fallback.c b/src/util/u_gralloc/u_gralloc_fallback.c
-index 06c5eafabd8..0437db4e46d 100644
+index 06c5eafabd8acd9d1340fb2fa9f8b5060f08b751..0437db4e46db2c173936c98443c2d91dbea7673f 100644
 --- a/src/util/u_gralloc/u_gralloc_fallback.c
 +++ b/src/util/u_gralloc/u_gralloc_fallback.c
 @@ -8,6 +8,14 @@
@@ -80,12 +83,12 @@ index 06c5eafabd8..0437db4e46d 100644
 +#include <sys/system_properties.h>
 +#endif
  #include "u_gralloc_internal.h"
- 
+
  #include <hardware/gralloc.h>
 @@ -63,72 +71,257 @@ typedef int32_t (*panvk_v19_load_mapper_fn)(struct panvk_v19_mapper **);
  typedef void *(*panvk_v19_open_passthrough_fn)(const char *, const char *, int);
  typedef void *(*panvk_v19_load_sphal_fn)(const char *, int);
- 
+
 +#if defined(__aarch64__)
 +/* HIDL IMapper@4.0 passthrough for vendor API < 34 (no AIMapper stable-C).
 + * libhidlbase is neither in the NDK nor visible to an app namespace, so the
@@ -238,7 +241,7 @@ index 06c5eafabd8..0437db4e46d 100644
 +   }
 +   return so;
 +}
- 
+
  static void
  panvk_v19_mapper_init_once(void)
  {
@@ -344,7 +347,7 @@ index 06c5eafabd8..0437db4e46d 100644
 +   mesa_logw("[P0A-V19-FULLPLANE] mapper load failed (%d candidate names, first=%s); "
 +             "PANVK_MAPPER_NAMES=<suffix> overrides", n, n ? names[0] : "-");
  }
- 
+
  static int
  panvk_v19_init_mapper(void)
  {
@@ -385,7 +388,7 @@ index 06c5eafabd8..0437db4e46d 100644
 +#endif
 +   return panvk_v19_mapper_ptr->v5.freeBuffer(h);
  }
- 
+
  struct panvk_v19_blob { uint8_t *data; size_t size; };
 @@ -137,6 +330,24 @@ static int
  panvk_v19_get_blob(panvk_v19_buffer_handle_t h, int64_t type, struct panvk_v19_blob *out)
@@ -431,24 +434,23 @@ index 06c5eafabd8..0437db4e46d 100644
               rl, (unsigned long long)layer_count, rf, fourcc, rm,
               (unsigned long long)modifier, ra, (unsigned long long)allocation, rp, fr);
 diff --git a/src/vulkan/runtime/vk_android.c b/src/vulkan/runtime/vk_android.c
-index 0944f5e..97637ed 100644
+index d52f7530bd00296035eb8ea62759b429bab7b618..c00812d11f0f206a3d9b51856396376c09975df3 100644
 --- a/src/vulkan/runtime/vk_android.c
 +++ b/src/vulkan/runtime/vk_android.c
-@@ -53,7 +53,10 @@
+@@ -53,6 +53,9 @@
  #endif
- 
+
  #include <unistd.h>
 +#include <sys/ioctl.h>
 +#include <sys/mman.h>
  #include <sys/stat.h>
 +#include <linux/dma-buf.h>
- 
+
  static struct u_gralloc *_gralloc;
- 
 @@ -667,6 +670,109 @@ vk_common_GetSwapchainGrallocUsage2ANDROID(
     return VK_SUCCESS;
  }
- 
+
 +/* AHB the driver itself just allocated (Android WSI swapchain image, contents
 + * still undefined), set by the caller around its import on the same thread.
 + * Only this buffer may be written by the linear probe below. */
@@ -558,7 +560,7 @@ index 0944f5e..97637ed 100644
 @@ -685,8 +791,12 @@ vk_android_get_ahb_layout(
        .hal_format = description.format,
     };
- 
+
 -   return vk_gralloc_to_drm_explicit_layout(&gr_handle, out,
 -                                            out_layouts, max_planes);
 +   VkResult result = vk_gralloc_to_drm_explicit_layout(&gr_handle, out,
@@ -568,16 +570,16 @@ index 0944f5e..97637ed 100644
 +                                           handle, out, out_layouts, max_planes);
 +   return result;
  }
- 
+
  /* From the Android hardware_buffer.h header:
 diff --git a/src/vulkan/runtime/vk_android.h b/src/vulkan/runtime/vk_android.h
-index 8f1843d..ed20e97 100644
+index bd5ab805ad8cc36d681abec5fe0eb4e310145d8c..d197965ea0d6c4e8338bd27043e2ddea598bba49 100644
 --- a/src/vulkan/runtime/vk_android.h
 +++ b/src/vulkan/runtime/vk_android.h
 @@ -123,6 +123,8 @@ VkResult vk_android_get_ahb_layout(
     VkImageDrmFormatModifierExplicitCreateInfoEXT *out,
     VkSubresourceLayout *out_layouts, int max_planes);
- 
+
 +void vk_android_set_owned_ahb(const struct AHardwareBuffer *ahb);
 +
  VkResult vk_android_get_ahb_image_properties(
@@ -586,7 +588,7 @@ index 8f1843d..ed20e97 100644
 @@ -227,6 +229,11 @@ vk_android_get_ahb_layout(
     return VK_ERROR_FEATURE_NOT_PRESENT;
  }
- 
+
 +static inline void
 +vk_android_set_owned_ahb(const struct AHardwareBuffer *ahb)
 +{

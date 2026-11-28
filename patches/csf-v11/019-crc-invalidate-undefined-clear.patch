@@ -10,17 +10,20 @@ Purpose: Mali-G615 IDVS matrix CASE 2+ read back RGBA 0 0 0 0 after a
   at Mesa 5a07217f034b3e50d8c7c7794f97a2df1742613b
  Tested GPU: Mali-G615 MC6 (0xb8a31030, PAN_ARCH 11)
  Tested Kbase UAPI: 1.21
- Mesa base range: 5a07217f034b3e50d8c7c7794f97a2df1742613b
+ Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
  Dependencies: patches/csf-v11/018-gpu-prerast-contracts.patch
  Validation test: tests/dxvk/vulkan/test_crc_invalidate_undefined_clear.py
 
+Rebase notes: historical validation predates this pin; runtime not revalidated.
+
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
+index cc3e923dfde66c1018c89ed140f116e473e590a9..0e35d42ca2e7dee30a347c1a6059c280d7c2785d 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-@@ -4066,8 +4066,12 @@ invalidate_initial_attachment_crcs(struct panvk_cmd_buffer *cmdbuf,
+@@ -4597,7 +4597,11 @@ invalidate_initial_attachment_crcs(struct panvk_cmd_buffer *cmdbuf,
           vk_find_struct_const(att->pNext,
                                RENDERING_ATTACHMENT_INITIAL_LAYOUT_INFO_MESA);
- 
+
 -      if (!initial || initial->initialLayout != VK_IMAGE_LAYOUT_PREINITIALIZED)
 +      bool host_preinit =
 +         initial && initial->initialLayout == VK_IMAGE_LAYOUT_PREINITIALIZED;
@@ -28,6 +31,5 @@ diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/c
 +                     att->loadOp == VK_ATTACHMENT_LOAD_OP_DONT_CARE;
 +      if (!host_preinit && !discard)
           continue;
- 
+
        VK_FROM_HANDLE(panvk_image_view, iview, att->imageView);
-       if (!iview || iview->pview.first_level != 0)

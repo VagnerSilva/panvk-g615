@@ -9,6 +9,10 @@ Mesa base range: 27.0.0-devel (13baeb70c066a9f82d2bcfb29f06e4865212affa).
 Dependencies: preceding G615 profile patches in scripts/apply-patches.sh.
 Validation test: G615 host regressions, strict replay, Android and glibc builds.
 
+F2 dependency adjustment: the four-argument pan_get_model call now lives in
+kbase-common/004 so that the core-family build can use the upstream API.
+The per-node budget and diagnostic adaptations below still need the F2 port.
+
 diff --git a/src/panfrost/vulkan/panvk_physical_device.c b/src/panfrost/vulkan/panvk_physical_device.c
 index e4b927e7d0021740857ebe8281eddb54cd0c47ed..758faab61eca8303ace9695a08cae1c622b278f6 100644
 --- a/src/panfrost/vulkan/panvk_physical_device.c
@@ -33,17 +37,6 @@ index e4b927e7d0021740857ebe8281eddb54cd0c47ed..758faab61eca8303ace9695a08cae1c6
 +   device->memory.budget = get_memory_budget(budget_rdev);
     if (!device->memory.budget)
        return VK_ERROR_OUT_OF_HOST_MEMORY;
- 
-@@ -1382,7 +1394,9 @@
-       return result;
- 
-    device->model = pan_get_model(device->kmod.dev->props.gpu_id,
--                                 device->kmod.dev->props.gpu_variant);
-+                                 device->kmod.dev->props.gpu_variant,
-+                                 pan_query_core_count(&device->kmod.dev->props),
-+                                 device->kmod.dev->props.gpu_features);
- 
-    unsigned arch = pan_arch(device->kmod.dev->props.gpu_id);
  
 @@ -1523,6 +1537,9 @@
  

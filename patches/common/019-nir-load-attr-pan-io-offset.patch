@@ -12,8 +12,16 @@ Purpose: nir_get_io_offset_src(load_attr_pan) must return handle (src 2),
  Dependencies: none
  Validation test: tests/dxvk/vulkan/test_nir_load_attr_pan_io_offset.py
 
+Rebase validation: strict source application only; hardware evidence above predates this pin (pre-F2 series at 13baeb70).
+
+Source/Reference: Pre-F2 G615 series at 13baeb70; Mesa 651a12d357cefc7ee30f53f6bed0422d51202040.
+Tested GPU: not executed for this rebase; historical evidence is unchanged.
+Tested Kbase UAPI: not executed for this rebase (target: CSF 1.21).
+Dependencies: preceding selected G615 patches in scripts/apply-patches.sh.
+Validation test: strict check and replay of the rebased prefix; build/runtime are separate gates.
+
 diff --git a/src/compiler/nir/nir_lower_io.c b/src/compiler/nir/nir_lower_io.c
-index 5fc4c3e1e21..efba35ab6b9 100644
+index 4f44dc189e7c4281ffa8fcd93b2f3b1d4a9ffc86..e90da7d00a05d2562055024af5c7d66e01b9ba8e 100644
 --- a/src/compiler/nir/nir_lower_io.c
 +++ b/src/compiler/nir/nir_lower_io.c
 @@ -1114,6 +1114,7 @@ nir_get_io_offset_src_number(const nir_intrinsic_instr *instr)

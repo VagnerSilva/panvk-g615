@@ -11,29 +11,54 @@ Source/Reference: https://github.com/wonderkast02/panvk-g720-kbase-csf
  branch android-candidate-beta-1.9.4 (munmap call sites only).
 Tested GPU: Poco X6 Pro / G615 (fixes Gate E crash).
 Tested Kbase UAPI: CSF 1.21.
-Mesa base range: 27.0.0-devel (pinned 13baeb70c066).
+Mesa base range: 27.0.0-devel (651a12d357cefc7ee30f53f6bed0422d51202040).
 Dependencies: 003 (hook), 007 (gpu_queue context).
 Validation test: Gate E compute 10/10 with map/unmap per iteration.
 
+Rebase validation: strict source application only; hardware evidence above predates this pin (pre-F2 series at 13baeb70).
+
+
+diff --git a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
+index 4c1b65159f461552f6d2f9c640a1340ca1a611fa..4fa1e85c4f5acbba9739324b13623356d8472e83 100644
+--- a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
++++ b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
+@@ -69,6 +69,6 @@ finish_render_desc_ringbuf(struct panvk_gpu_queue *queue)
+
+    if (ringbuf->addr.host) {
+       ASSERTED int ret =
+-         os_munmap(ringbuf->addr.host, ringbuf->size);
++         pan_kmod_bo_munmap(ringbuf->bo, ringbuf->addr.host, ringbuf->size);
+       assert(!ret);
+    }
+@@ -225,6 +225,7 @@ finish_subqueue_tracing(struct panvk_gpu_queue *queue,
+
+    if (subq->tracebuf.addr.host) {
+       ASSERTED int ret =
+-         os_munmap(subq->tracebuf.addr.host, subq->tracebuf.size);
++         pan_kmod_bo_munmap(subq->tracebuf.bo, subq->tracebuf.addr.host,
++                            subq->tracebuf.size);
+       assert(!ret);
+    }
+diff --git a/src/panfrost/vulkan/panvk_device_memory.c b/src/panfrost/vulkan/panvk_device_memory.c
+index baf3db2d68e7441c7d650ca7e8459924c62fe29a..95b1aca432ac7f32b50c0fa759147c0665ddeb7e 100644
 --- a/src/panfrost/vulkan/panvk_device_memory.c
 +++ b/src/panfrost/vulkan/panvk_device_memory.c
-@@ -258,11 +258,13 @@
+@@ -284,10 +284,12 @@ panvk_FreeMemory(VkDevice _device, VkDeviceMemory _mem,
                              pan_kmod_bo_size(mem->bo));
- 
+
        if (mem->debug.host_mapping)
 -         os_munmap(mem->debug.host_mapping, pan_kmod_bo_size(mem->bo));
 +         pan_kmod_bo_munmap(mem->bo, mem->debug.host_mapping,
 +                            pan_kmod_bo_size(mem->bo));
     }
- 
+
     if (mem->addr.host) {
 -      ASSERTED int ret = os_munmap(mem->addr.host, pan_kmod_bo_size(mem->bo));
 +      ASSERTED int ret = pan_kmod_bo_munmap(mem->bo, mem->addr.host,
 +                                            pan_kmod_bo_size(mem->bo));
        assert(!ret);
     }
- 
-@@ -372,7 +374,8 @@
+@@ -398,6 +400,7 @@ panvk_UnmapMemory2KHR(VkDevice _device,
           return panvk_errorf(device, VK_ERROR_MEMORY_MAP_FAILED,
                               "Failed to reserve VA on unmap.");
     } else {
@@ -42,10 +67,11 @@ Validation test: Gate E compute 10/10 with map/unmap per iteration.
 +                                            pan_kmod_bo_size(mem->bo));
        assert(!ret);
     }
- 
+diff --git a/src/panfrost/vulkan/panvk_host_copy.c b/src/panfrost/vulkan/panvk_host_copy.c
+index fa5f2b9c852eb6b8812961e6a28b09fa9762c0c0..fd9ed523273c11dc38df051fe6287763de752903 100644
 --- a/src/panfrost/vulkan/panvk_host_copy.c
 +++ b/src/panfrost/vulkan/panvk_host_copy.c
-@@ -261,7 +261,8 @@
+@@ -261,7 +261,8 @@ munmap_planes(struct panvk_image *img,
        /* No need to call pan_kmod_flush_bo_map_syncs() even if we've written to
         * the image. This will be done just before the next submit. */
        ASSERTED int ret =
@@ -53,49 +79,26 @@ Validation test: Gate E compute 10/10 with map/unmap per iteration.
 +         pan_kmod_bo_munmap(img->planes[i].mem->bo, plane_ptrs[i],
 +                            pan_kmod_bo_size(img->planes[i].mem->bo));
        assert(!ret);
- 
+
        /* Make sure we reset all mapping entries pointing to the same virtual
---- a/src/panfrost/vulkan/panvk_image.c
-+++ b/src/panfrost/vulkan/panvk_image.c
+diff --git a/src/panfrost/vulkan/panvk_priv_bo.c b/src/panfrost/vulkan/panvk_priv_bo.c
+index e9b196ef83cd7529a39ea801e28796713ad2bd8e..3db1da611122e7334ee362730eb6d78a960db8e6 100644
 --- a/src/panfrost/vulkan/panvk_priv_bo.c
 +++ b/src/panfrost/vulkan/panvk_priv_bo.c
-@@ -106,7 +106,7 @@
- 
+@@ -106,6 +106,6 @@ err_return_va:
+
  err_munmap_bo:
     if (priv_bo->addr.host) {
 -      ret = os_munmap(priv_bo->addr.host, pan_kmod_bo_size(bo));
 +      ret = pan_kmod_bo_munmap(bo, priv_bo->addr.host, pan_kmod_bo_size(bo));
        assert(!ret);
     }
- 
-@@ -166,7 +166,8 @@
+@@ -166,6 +166,7 @@ panvk_priv_bo_destroy(struct panvk_priv_bo *priv_bo)
     }
- 
+
     if (priv_bo->addr.host) {
 -      ret = os_munmap(priv_bo->addr.host, pan_kmod_bo_size(priv_bo->bo));
 +      ret = pan_kmod_bo_munmap(priv_bo->bo, priv_bo->addr.host,
 +                               pan_kmod_bo_size(priv_bo->bo));
        assert(!ret);
     }
- 
---- a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
-+++ b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
-@@ -69,7 +69,7 @@
- 
-    if (ringbuf->addr.host) {
-       ASSERTED int ret =
--         os_munmap(ringbuf->addr.host, ringbuf->size);
-+         pan_kmod_bo_munmap(ringbuf->bo, ringbuf->addr.host, ringbuf->size);
-       assert(!ret);
-    }
- 
-@@ -225,7 +225,8 @@
- 
-    if (subq->tracebuf.addr.host) {
-       ASSERTED int ret =
--         os_munmap(subq->tracebuf.addr.host, subq->tracebuf.size);
-+         pan_kmod_bo_munmap(subq->tracebuf.bo, subq->tracebuf.addr.host,
-+                            subq->tracebuf.size);
-       assert(!ret);
-    }
- 

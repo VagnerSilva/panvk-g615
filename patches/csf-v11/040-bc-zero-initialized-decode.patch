@@ -6,22 +6,24 @@ Purpose: GPU-decode BC emulated images leaving VK_IMAGE_LAYOUT_ZERO_INITIALIZED_
 Source/Reference: local fix, work/mesa 89274dbd817
 Tested GPU: Mali-G615 MC6 (0xb8a31030, PAN_ARCH 11)
 Tested Kbase UAPI: 1.21
-Mesa base range: 5a07217f034b3e50d8c7c7794f97a2df1742613b
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Dependencies: csf-v11/039
 Validation test: dEQP-VK.memory.zero_initialize_device_memory.image_transition.bc1_* 1x1 pass (larger sizes share the pre-existing non-BC zero-init failure)
 
+Rebase notes: historical validation predates this pin; runtime not revalidated.
+
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c
-index 4b9744f2f28cd7a1408dc2c137789dccaf86db9f..ee935eb98df64451ab4c1f0a4fbc0d2ac75199a9 100644
+index 6bc9485b6ecf73fb175b2ce4edcc8a48f21dffee..f80284a760978c2c9427ed12495c64961ed321a2 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c
-@@ -800,6 +800,8 @@ panvk_per_arch(CmdPipelineBarrier2)(VkCommandBuffer commandBuffer,
+@@ -819,6 +819,8 @@ panvk_per_arch(CmdPipelineBarrier2)(VkCommandBuffer commandBuffer,
     panvk_per_arch(emit_barrier)(cmdbuf, deps);
- 
+
     STACK_ARRAY_FINISH(crc_addrs);
 +
 +   panvk_per_arch(cmd_bc_decode_zero_initialized)(cmdbuf, pDependencyInfo);
  }
- 
+
  VkResult
 diff --git a/src/panfrost/vulkan/panvk_meta.h b/src/panfrost/vulkan/panvk_meta.h
 index eda6e2732820757eece2f5d3b5439db8ee02cf98..deb58ed2e64b116cda80f7deafa041c5bb1da9f9 100644
@@ -38,13 +40,13 @@ index eda6e2732820757eece2f5d3b5439db8ee02cf98..deb58ed2e64b116cda80f7deafa041c5
 +   struct panvk_cmd_buffer *cmdbuf, const VkDependencyInfo *dep_info);
  #endif
 diff --git a/src/panfrost/vulkan/panvk_vX_cmd_meta.c b/src/panfrost/vulkan/panvk_vX_cmd_meta.c
-index b858aeccac0fa9dd8171ee98283a144c3d589816..37c1356e3af69cb538fd815860ebc48bacb9a386 100644
+index 8d8b5872ccffd068f55b2e8ce723bee48e5756db..0d779efb1289d030d9c87c861d2453d993e45406 100644
 --- a/src/panfrost/vulkan/panvk_vX_cmd_meta.c
 +++ b/src/panfrost/vulkan/panvk_vX_cmd_meta.c
-@@ -669,6 +669,52 @@ bc_decode_begin(struct panvk_cmd_buffer *cmdbuf,
+@@ -694,6 +694,52 @@ bc_decode_begin(struct panvk_cmd_buffer *cmdbuf,
     meta_compute_start(cmdbuf, save);
  }
- 
+
 +void
 +panvk_per_arch(cmd_bc_decode_zero_initialized)(
 +   struct panvk_cmd_buffer *cmdbuf, const VkDependencyInfo *dep_info)

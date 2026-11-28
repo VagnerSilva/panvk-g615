@@ -13,7 +13,7 @@ Source/Reference: https://github.com/wonderkast02/panvk-g720-kbase-csf
  branch android-candidate-beta-1.9.4, kbase-containing hunks only.
 Tested GPU: none yet (compile-level).
 Tested Kbase UAPI: n/a.
-Mesa base range: 27.0.0-devel (pinned 13baeb70c066).
+Mesa base range: 27.0.0-devel (651a12d357cefc7ee30f53f6bed0422d51202040).
 Dependencies: 003/004/005.
 Sync-scope note: upstream pinned removed the cmdbuf->sync_scope member
  beta threads through draw/buffer sync sites; that hunk is dropped here
@@ -21,23 +21,295 @@ Sync-scope note: upstream pinned removed the cmdbuf->sync_scope member
  Until then, intra-stream syncs use CSG scope.
 Validation test: build with kbase; DRM path unchanged.
 
+Rebase validation: strict source application only; hardware evidence above predates this pin (pre-F2 series at 13baeb70).
+
+
+diff --git a/src/panfrost/vulkan/csf/panvk_cmd_buffer.h b/src/panfrost/vulkan/csf/panvk_cmd_buffer.h
+index 9f06c5bf410e660df5928a626c0d6f5cd61a91cd..ca47075ad759e361d997237090262bbdfd843fd8 100644
+--- a/src/panfrost/vulkan/csf/panvk_cmd_buffer.h
++++ b/src/panfrost/vulkan/csf/panvk_cmd_buffer.h
+@@ -58,6 +58,34 @@ struct panvk_cs_sync64 {
+    uint32_t pad;
+ };
+
++enum panvk_kbase_progress_marker {
++   PANVK_KBASE_PROGRESS_CMDBUF_START = 0x001,
++
++   PANVK_KBASE_PROGRESS_VT_BEFORE_RUN_IDVS = 0b10,
++   PANVK_KBASE_PROGRESS_VT_AFTER_RUN_IDVS = 0b100,
++   PANVK_KBASE_PROGRESS_VT_BEFORE_FINISH_TILING = 0b1000,
++   PANVK_KBASE_PROGRESS_VT_AFTER_FINISH_TILING = 0b10000,
++   PANVK_KBASE_PROGRESS_VT_AFTER_VT_END = 0b100000,
++   PANVK_KBASE_PROGRESS_VT_AFTER_SYNC_SIGNAL = 0b1000000,
++
++   PANVK_KBASE_PROGRESS_FRAG_ENTER = 1<<1,
++   PANVK_KBASE_PROGRESS_FRAG_BEFORE_TILING_WAIT = 1<<2,
++   PANVK_KBASE_PROGRESS_FRAG_AFTER_TILING_WAIT = 1<<3,
++   PANVK_KBASE_PROGRESS_FRAG_BEFORE_RUN = 1<<4,
++   PANVK_KBASE_PROGRESS_FRAG_AFTER_RUN = 1<<5,
++   PANVK_KBASE_PROGRESS_FRAG_AFTER_FINISH = 1<<6,
++
++   PANVK_KBASE_PROGRESS_COMPUTE_ENTER = 1<<1,
++   PANVK_KBASE_PROGRESS_COMPUTE_BEFORE_ITER = 1<<2,
++   PANVK_KBASE_PROGRESS_COMPUTE_BEFORE_RUN = 1<<3,
++   PANVK_KBASE_PROGRESS_COMPUTE_AFTER_RUN = 1<<4,
++   PANVK_KBASE_PROGRESS_COMPUTE_AFTER_SIGNAL = 1<<5,
++
++   PANVK_KBASE_PROGRESS_FINISH_BEFORE_WAIT = 1<<28,
++   PANVK_KBASE_PROGRESS_FINISH_AFTER_WAIT = 1<<29,
++   PANVK_KBASE_PROGRESS_CMDBUF_DONE = 1<<30,
++};
++
+ struct panvk_cs_desc_ringbuf {
+    uint64_t syncobj;
+    uint64_t ptr;
+@@ -214,6 +242,7 @@ struct panvk_cs_subqueue_context {
+       struct {
+          uint64_t cs;
+       } tracebuf;
++   uint64_t kbase_progress_addr;
+    } debug;
+    /* Non-zero when draws should execute, zero when they should be
+     * skipped. Written by the primary before cs_call, read by inherited
+@@ -585,6 +614,9 @@ struct panvk_cmd_buffer {
+       struct panvk_tls_state tls;
+       bool contains_timestamp_queries;
+       bool uses_poly_heap;
++      /* CPU-side estimate used by the kbase queue to choose a conservative
++       * tiler-heap renewal cadence. */
++      uint64_t tiler_work_estimate;
+
+       struct panvk_cond_render_state cond_render;
+    } state;
+@@ -1047,6 +1079,10 @@ vk_stages_to_subqueue_mask(struct panvk_device *dev,
+ void panvk_per_arch(emit_barrier)(struct panvk_cmd_buffer *cmdbuf,
+                                   struct panvk_cs_deps deps);
+
++void panvk_per_arch(kbase_mark_progress)(
++   struct panvk_cmd_buffer *cmdbuf, enum panvk_subqueue_id subqueue,
++   enum panvk_kbase_progress_marker marker);
++
+ VkResult panvk_per_arch(cmd_init_poly_heap)(struct panvk_cmd_buffer *cmdbuf);
+
+ #if PAN_ARCH >= 14
+diff --git a/src/panfrost/vulkan/csf/panvk_queue.h b/src/panfrost/vulkan/csf/panvk_queue.h
+index a364906707ad72bcace6b528c80569ae2f762be4..d46d36eafcfea43350010fb12162dbfbf4a91307 100644
+--- a/src/panfrost/vulkan/csf/panvk_queue.h
++++ b/src/panfrost/vulkan/csf/panvk_queue.h
+@@ -65,6 +65,46 @@ struct panvk_subqueue {
+          void *host;
+       } addr;
+    } tracebuf;
++
++#ifdef HAVE_PAN_KMOD_KBASE
++   /* kbase-backed queues manage the CS ring buffer in userspace (the
++    * panthor kernel driver does the equivalent in kernel-owned rings). */
++   struct {
++      /* kbase compatibility path: each PanVK subqueue owns a CSG and uses
++       * CSI0.  Some Android kbase stacks accept later CSIs into a scheduled
++       * CSG but never execute them. */
++      uint32_t group_handle;
++
++      struct pan_kmod_bo *ringbuf_bo;
++      void *ringbuf_cpu;
++      uint64_t ringbuf_dev;
++
++      /* USER_IO pages from KBASE_IOCTL_CS_QUEUE_BIND: doorbell page,
++       * input page (CS_INSERT), output page (CS_EXTRACT/CS_ACTIVE). */
++      void *user_io;
++
++      /* Monotonically-increasing byte offset of the next ring entry. */
++      uint64_t insert;
++
++      /* Number of jobs emitted; each bumps the subqueue seqno cell by one
++       * when it retires. */
++      uint64_t emitted_jobs;
++
++      uint32_t last_last_job_offset;
++      uint32_t last_job_offset;
++      uint32_t last_job_size;
++      uint32_t last_job_entry_size;
++      uint32_t last_stream_size;
++      uint32_t last_flush_id;
++      uint64_t last_stream_addr;
++
++      struct panvk_priv_mem init_cs;
++      uint64_t init_stream_addr;
++      uint32_t init_stream_size;
++      uint32_t init_flush_id;
++      uint32_t init_pending;
++   } kbase;
++#endif
+ };
+
+ struct panvk_desc_ringbuf {
+@@ -87,6 +127,31 @@ struct panvk_gpu_queue {
+    struct panvk_desc_ringbuf render_desc_ringbuf;
+    struct panvk_priv_mem syncobjs;
+
++#ifdef HAVE_PAN_KMOD_KBASE
++   /* Per-subqueue completion seqno cells (panvk_cs_sync64 layout), bumped
++    * by a SYNC_ADD64 at the end of every ring entry and polled by the CPU.
++    * Must live in GPU-uncached memory: on inner-shareable pages the sync
++    * write can linger in the GPU L2 where the CPU never sees it. */
++   struct {
++      struct pan_kmod_bo *bo;
++      void *cpu;
++      uint64_t dev;
++   } kbase_seqnos;
++   uint32_t kbase_tiler_submit_count;
++   uint64_t kbase_tiler_work_count;
++   /* Tiler heap context retired by the last heap renewal.  The firmware CS
++    * HEAP_SET registers keep pointing at the old context until each graphics
++    * subqueue executes its next ring entry, so the context is only
++    * destroyed once both graphics subqueues have provably re-armed HEAP_SET
++    * (their emitted-job counts passed the values recorded at retirement and
++    * the pre-renewal drain completed).  ctx == 0 means the slot is empty. */
++   struct {
++      uint64_t ctx;
++      uint64_t vt_jobs;
++      uint64_t frag_jobs;
++   } kbase_retired_heap;
++#endif
++
+    struct {
+       struct vk_sync *sync;
+       uint64_t next_value;
+diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c
+index 623767ab223550273e8490231d8b1f5ae8bfa7d9..ca05b472c1f2f5f64fddd2210982892b30662ee5 100644
+--- a/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c
++++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c
+@@ -42,6 +42,45 @@
+ #include "vk_format.h"
+ #include "vk_synchronization.h"
+
++void
++panvk_per_arch(kbase_mark_progress)(
++   struct panvk_cmd_buffer *cmdbuf, enum panvk_subqueue_id subqueue,
++   enum panvk_kbase_progress_marker marker)
++{
++   /* These stores are breadcrumbs for queue-hang diagnosis, not part of the
++    * queue ABI.  Keeping them in every draw/dispatch stream adds several LS
++    * instructions and a store flush at each marker, which is particularly
++    * costly for draw-heavy applications.  Keep the instrumentation opt-in. */
++   if (!PANVK_DEBUG(KBASE_DIAG))
++      return;
++
++   struct panvk_device *dev = to_panvk_device(cmdbuf->vk.base.device);
++   struct panvk_physical_device *phys_dev =
++      to_panvk_physical_device(dev->vk.physical);
++
++   if (!phys_dev->kbase_node_path[0])
++      return;
++
++   enum {
++      KBASE_MARK_ADDR_REG = 14,
++      KBASE_MARK_VALUE_REG = 16,
++   };
++   STATIC_ASSERT(KBASE_MARK_ADDR_REG + 2 <= CS_REG_SCRATCH_COUNT);
++   STATIC_ASSERT(KBASE_MARK_VALUE_REG + 1 <= CS_REG_SCRATCH_COUNT);
++
++   struct cs_builder *b = panvk_get_cs_builder(cmdbuf, subqueue);
++   struct cs_index addr = cs_scratch_reg64(b, KBASE_MARK_ADDR_REG);
++   struct cs_index value = cs_scratch_reg32(b, KBASE_MARK_VALUE_REG);
++
++   cs_load64_to(b, addr, cs_subqueue_ctx_reg(b),
++                offsetof(struct panvk_cs_subqueue_context,
++                         debug.kbase_progress_addr));
++   cs_move32_to(b, value, marker);
++   // cs_store32(b, value, addr, 0);
++   cs_sync32_add(b, true, MALI_CS_SYNC_SCOPE_CSG, value, addr, cs_now());
++   cs_flush_stores(b);
++}
++
+ static void
+ emit_tls(struct panvk_cmd_buffer *cmdbuf)
+ {
+@@ -106,7 +145,11 @@ finish_cs(struct panvk_cmd_buffer *cmdbuf, uint32_t subqueue)
+    struct panvk_device *dev = to_panvk_device(cmdbuf->vk.base.device);
+    struct cs_builder *b = panvk_get_cs_builder(cmdbuf, subqueue);
+
++   panvk_per_arch(kbase_mark_progress)(
++      cmdbuf, subqueue, PANVK_KBASE_PROGRESS_FINISH_BEFORE_WAIT);
+    cs_wait_slots(b, dev->csf.sb.all_mask);
++   panvk_per_arch(kbase_mark_progress)(
++      cmdbuf, subqueue, PANVK_KBASE_PROGRESS_FINISH_AFTER_WAIT);
+
+    /* save CS error if non-zero */
+    if (cmdbuf->vk.level == VK_COMMAND_BUFFER_LEVEL_PRIMARY) {
+@@ -189,5 +232,7 @@ finish_cs(struct panvk_cmd_buffer *cmdbuf, uint32_t subqueue)
+    panvk_per_arch(panvk_instr_end_work)(
+       subqueue, cmdbuf, PANVK_INSTR_WORK_TYPE_CMDBUF, &instr_info_cmdbuf);
+
++   panvk_per_arch(kbase_mark_progress)(
++      cmdbuf, subqueue, PANVK_KBASE_PROGRESS_CMDBUF_DONE);
+    cs_end(&cmdbuf->state.cs[subqueue].builder);
+ }
+diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_dispatch.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_dispatch.c
+index 64e4a3105abeed59643758176813fc571d8aace5..5238495b2ad0290259ed135b2ea93f73236caa8e 100644
+--- a/src/panfrost/vulkan/csf/panvk_vX_cmd_dispatch.c
++++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_dispatch.c
+@@ -216,6 +216,9 @@ panvk_per_arch(cmd_dispatch_shader)(
+
+    struct cs_builder *b = panvk_get_cs_builder(cmdbuf, PANVK_SUBQUEUE_COMPUTE);
+
++   panvk_per_arch(kbase_mark_progress)(
++      cmdbuf, PANVK_SUBQUEUE_COMPUTE,
++      PANVK_KBASE_PROGRESS_COMPUTE_ENTER);
+    cs_update_compute_ctx(b) {
+       if (compute_state_dirty(cmdbuf, CS) ||
+           compute_state_dirty(cmdbuf, DESC_STATE))
+@@ -300,9 +303,16 @@ panvk_per_arch(cmd_dispatch_shader)(
+       }
+    }
+
++   panvk_per_arch(kbase_mark_progress)(
++      cmdbuf, PANVK_SUBQUEUE_COMPUTE,
++      PANVK_KBASE_PROGRESS_COMPUTE_BEFORE_ITER);
+    cs_next_iter_sb(cmdbuf, PANVK_SUBQUEUE_COMPUTE,
+                    cs_scratch_reg_tuple(b, 0, 2));
+
++   panvk_per_arch(kbase_mark_progress)(
++      cmdbuf, PANVK_SUBQUEUE_COMPUTE,
++      PANVK_KBASE_PROGRESS_COMPUTE_BEFORE_RUN);
++
+    panvk_cond_render(cmdbuf, b)
+    {
+       if (indirect) {
+@@ -329,7 +339,14 @@ panvk_per_arch(cmd_dispatch_shader)(
+       }
+    }
+
++   panvk_per_arch(kbase_mark_progress)(
++      cmdbuf, PANVK_SUBQUEUE_COMPUTE,
++      PANVK_KBASE_PROGRESS_COMPUTE_AFTER_RUN);
+    panvk_per_arch(cmd_signal_barrier)(cmdbuf, info->barrier);
+
++   panvk_per_arch(kbase_mark_progress)(
++      cmdbuf, PANVK_SUBQUEUE_COMPUTE,
++      PANVK_KBASE_PROGRESS_COMPUTE_AFTER_SIGNAL);
++
+    clear_dirty_after_dispatch(cmdbuf);
+ }
+diff --git a/src/panfrost/vulkan/panvk_device.h b/src/panfrost/vulkan/panvk_device.h
+index 2ee2e8bf8421173b9daff8b424535d861e0e6bf3..f3530f5d43ba61629286f41cc9a1f92a6eebbfb2 100644
 --- a/src/panfrost/vulkan/panvk_device.h
 +++ b/src/panfrost/vulkan/panvk_device.h
 @@ -20,6 +20,10 @@
  #include "panvk_utrace_perfetto.h"
- 
+
  #include "kmod/pan_kmod.h"
 +#include "kmod/panthor_kmod.h"
 +#ifdef HAVE_PAN_KMOD_KBASE
 +#include "kmod/kbase_kmod.h"
 +#endif
  #include "util/perf/u_trace.h"
- 
+
  #include "util/simple_mtx.h"
-@@ -157,6 +161,48 @@
+@@ -157,6 +161,48 @@ to_panvk_device(struct vk_device *dev)
     return container_of(dev, struct panvk_device, vk);
  }
- 
+
 +/* CSF interface information, sourced from the panthor uAPI or from the
 + * kbase GLB interface depending on which backend the device came from.
 + * Always use this instead of calling panthor_kmod_get_csif_props()
@@ -83,12 +355,14 @@ Validation test: build with kbase; DRM path unchanged.
  static inline void
  panvk_address_binding_report(struct panvk_device *dev,
                               struct vk_object_base *object, uint64_t base,
+diff --git a/src/panfrost/vulkan/panvk_vX_device.c b/src/panfrost/vulkan/panvk_vX_device.c
+index b4283487ea69292e4facf3d7af0cb8939b55f0cc..2f0d5bcf981e0d82708bc39a0edecc9dafbca6a7 100644
 --- a/src/panfrost/vulkan/panvk_vX_device.c
 +++ b/src/panfrost/vulkan/panvk_vX_device.c
 @@ -34,6 +34,10 @@
  #include "genxml/decode.h"
  #include "genxml/gen_macros.h"
- 
+
 +#ifdef HAVE_PAN_KMOD_KBASE
 +#include <fcntl.h>
 +#endif
@@ -96,10 +370,10 @@ Validation test: build with kbase; DRM path unchanged.
  #include "kmod/pan_kmod.h"
  #include "util/os_file.h"
  #include "util/u_printf.h"
-@@ -375,12 +379,73 @@
+@@ -375,12 +379,73 @@ panvk_device_get_timestamp(struct vk_device *vk_dev, uint64_t *timestamp)
     return VK_SUCCESS;
  }
- 
+
 +#ifdef HAVE_PAN_KMOD_KBASE
 +/* Sparse binding over kbase (which has no DRM syncobjs and no explicit-VA
 + * vm_bind) is not implemented yet: the BIND queue family is created as a
@@ -170,7 +444,7 @@ Validation test: build with kbase; DRM path unchanged.
     switch (create_info->queueFamilyIndex) {
     case PANVK_QUEUE_FAMILY_GPU:
        return panvk_per_arch(create_gpu_queue)(
-@@ -395,6 +460,16 @@
+@@ -395,6 +460,16 @@ panvk_queue_create(struct panvk_device *dev,
  static void
  panvk_queue_destroy(struct vk_queue *queue)
  {
@@ -187,7 +461,7 @@ Validation test: build with kbase; DRM path unchanged.
     switch (queue->queue_family_index) {
     case PANVK_QUEUE_FAMILY_GPU:
        panvk_per_arch(destroy_gpu_queue)(queue);
-@@ -513,9 +588,30 @@
+@@ -513,9 +588,30 @@ panvk_per_arch(create_device)(struct panvk_physical_device *physical_device,
        .free = panvk_kmod_free,
        .priv = &device->vk.alloc,
     };
@@ -218,22 +492,22 @@ Validation test: build with kbase; DRM path unchanged.
 +         os_dupfd_cloexec(physical_device->kmod.dev->fd),
 +         physical_device->kmod.dev->flags, &device->kmod.allocator);
 +   }
- 
+
     if (!device->kmod.dev) {
        result = panvk_errorf(instance, VK_ERROR_OUT_OF_HOST_MEMORY,
-@@ -523,7 +619,7 @@
+@@ -523,7 +619,7 @@ panvk_per_arch(create_device)(struct panvk_physical_device *physical_device,
        goto err_finish_dev;
     }
- 
+
 -   if (PANVK_DEBUG(TRACE) || PANVK_DEBUG(SYNC) || PANVK_DEBUG(DUMP)) {
 +   if (PANVK_DEBUG(TRACE) || PANVK_DEBUG(SYNC) || PANVK_DEBUG(DUMP) || PANVK_DEBUG(KBASE_DIAG)) {
        device->debug.decode_ctx = pandecode_create_context(false);
        pandecode_set_disassemble(device->debug.decode_ctx, pan_disassemble);
     }
-@@ -535,6 +631,14 @@
+@@ -535,6 +631,14 @@ panvk_per_arch(create_device)(struct panvk_physical_device *physical_device,
     uint64_t user_va_end = physical_device->memory.max_supported_va;
     uint32_t vm_flags = PAN_ARCH < 10 ? PAN_KMOD_VM_FLAG_AUTO_VA : 0;
- 
+
 +#ifdef HAVE_PAN_KMOD_KBASE
 +   /* kbase assigns all GPU VAs itself (SAME_VA memory model); mapping at a
 +    * caller-chosen address is not possible, so use AUTO_VA regardless of
@@ -245,12 +519,30 @@ Validation test: build with kbase; DRM path unchanged.
     device->kmod.vm =
        pan_kmod_vm_create(device->kmod.dev, vm_flags,
                           user_va_start, user_va_end - user_va_start);
+diff --git a/src/panfrost/vulkan/panvk_vX_physical_device.c b/src/panfrost/vulkan/panvk_vX_physical_device.c
+index 175991b9deda2ab881a21acae7713412d87f77c6..19296f9f9487dc7228217e376effa3f61e98e52a 100644
+--- a/src/panfrost/vulkan/panvk_vX_physical_device.c
++++ b/src/panfrost/vulkan/panvk_vX_physical_device.c
+@@ -305,7 +305,10 @@ panvk_per_arch(get_physical_device_features)(
+    const struct panvk_physical_device *device, struct vk_features *features)
+ {
+    const bool has_gralloc = vk_android_get_ugralloc() != NULL;
+-   bool has_sparse = PAN_ARCH >= 10;
++   /* The kbase backend does not have a sparse bind queue implementation yet.
++    * Do not advertise sparse support there, otherwise CTS will exercise sparse
++    * binding paths that can only fail at submit time. */
++   bool has_sparse = PAN_ARCH >= 10 && !device->kbase_node_path[0];
+
+    *features = (struct vk_features){
+       /* Vulkan 1.0 */
+diff --git a/src/panfrost/vulkan/panvk_wsi.c b/src/panfrost/vulkan/panvk_wsi.c
+index 1b4acc09f2a4629a0ca8bc9ad5cc04a75cd096f8..82fa0c1bc346790fc14aa165c0feeeb51ee96a5c 100644
 --- a/src/panfrost/vulkan/panvk_wsi.c
 +++ b/src/panfrost/vulkan/panvk_wsi.c
-@@ -13,6 +13,13 @@
+@@ -13,5 +13,12 @@
  #include "panvk_instance.h"
  #include "panvk_physical_device.h"
- 
+
 +#include <stdlib.h>
 +#include <string.h>
 +
@@ -260,8 +552,7 @@ Validation test: build with kbase; DRM path unchanged.
 +
  #include "vk_util.h"
  #include "wsi_common.h"
- 
-@@ -45,17 +52,55 @@
+@@ -45,16 +52,54 @@ panvk_wsi_init(struct panvk_physical_device *physical_device)
  {
     struct panvk_instance *instance =
        to_panvk_instance(physical_device->vk.instance);
@@ -288,7 +579,7 @@ Validation test: build with kbase; DRM path unchanged.
 +      false;
 +#endif
     VkResult result;
- 
+
     result = wsi_device_init(&physical_device->wsi_device,
                              panvk_physical_device_to_handle(physical_device),
                              panvk_wsi_proc_addr, &instance->vk.alloc, -1,
@@ -300,7 +591,7 @@ Validation test: build with kbase; DRM path unchanged.
 +                            });
     if (result != VK_SUCCESS)
        return result;
- 
+
 -   physical_device->wsi_device.supports_modifiers = true;
 +   /* kbase syncs carry GPU seqno state in userspace and cannot be copied via
 +    * DRM syncobj fd payloads.  Keep even empty WSI submits on the real queue
@@ -318,287 +609,3 @@ Validation test: build with kbase; DRM path unchanged.
 +      !uses_kbase || (kbase_dmabuf && !kbase_raw_dri3);
     physical_device->wsi_device.can_present_on_device =
        panvk_can_present_on_device;
- 
---- a/src/panfrost/vulkan/csf/panvk_queue.h
-+++ b/src/panfrost/vulkan/csf/panvk_queue.h
-@@ -64,6 +64,46 @@
-          void *host;
-       } addr;
-    } tracebuf;
-+
-+#ifdef HAVE_PAN_KMOD_KBASE
-+   /* kbase-backed queues manage the CS ring buffer in userspace (the
-+    * panthor kernel driver does the equivalent in kernel-owned rings). */
-+   struct {
-+      /* kbase compatibility path: each PanVK subqueue owns a CSG and uses
-+       * CSI0.  Some Android kbase stacks accept later CSIs into a scheduled
-+       * CSG but never execute them. */
-+      uint32_t group_handle;
-+
-+      struct pan_kmod_bo *ringbuf_bo;
-+      void *ringbuf_cpu;
-+      uint64_t ringbuf_dev;
-+
-+      /* USER_IO pages from KBASE_IOCTL_CS_QUEUE_BIND: doorbell page,
-+       * input page (CS_INSERT), output page (CS_EXTRACT/CS_ACTIVE). */
-+      void *user_io;
-+
-+      /* Monotonically-increasing byte offset of the next ring entry. */
-+      uint64_t insert;
-+
-+      /* Number of jobs emitted; each bumps the subqueue seqno cell by one
-+       * when it retires. */
-+      uint64_t emitted_jobs;
-+
-+      uint32_t last_last_job_offset;
-+      uint32_t last_job_offset;
-+      uint32_t last_job_size;
-+      uint32_t last_job_entry_size;
-+      uint32_t last_stream_size;
-+      uint32_t last_flush_id;
-+      uint64_t last_stream_addr;
-+
-+      struct panvk_priv_mem init_cs;
-+      uint64_t init_stream_addr;
-+      uint32_t init_stream_size;
-+      uint32_t init_flush_id;
-+      uint32_t init_pending;
-+   } kbase;
-+#endif
- };
- 
- struct panvk_desc_ringbuf {
-@@ -86,6 +126,31 @@
-    struct panvk_desc_ringbuf render_desc_ringbuf;
-    struct panvk_priv_mem syncobjs;
- 
-+#ifdef HAVE_PAN_KMOD_KBASE
-+   /* Per-subqueue completion seqno cells (panvk_cs_sync64 layout), bumped
-+    * by a SYNC_ADD64 at the end of every ring entry and polled by the CPU.
-+    * Must live in GPU-uncached memory: on inner-shareable pages the sync
-+    * write can linger in the GPU L2 where the CPU never sees it. */
-+   struct {
-+      struct pan_kmod_bo *bo;
-+      void *cpu;
-+      uint64_t dev;
-+   } kbase_seqnos;
-+   uint32_t kbase_tiler_submit_count;
-+   uint64_t kbase_tiler_work_count;
-+   /* Tiler heap context retired by the last heap renewal.  The firmware CS
-+    * HEAP_SET registers keep pointing at the old context until each graphics
-+    * subqueue executes its next ring entry, so the context is only
-+    * destroyed once both graphics subqueues have provably re-armed HEAP_SET
-+    * (their emitted-job counts passed the values recorded at retirement and
-+    * the pre-renewal drain completed).  ctx == 0 means the slot is empty. */
-+   struct {
-+      uint64_t ctx;
-+      uint64_t vt_jobs;
-+      uint64_t frag_jobs;
-+   } kbase_retired_heap;
-+#endif
-+
-    struct {
-       struct vk_sync *sync;
-       uint64_t next_value;
---- a/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c
-+++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c
-@@ -42,6 +42,45 @@
- #include "vk_format.h"
- #include "vk_synchronization.h"
- 
-+void
-+panvk_per_arch(kbase_mark_progress)(
-+   struct panvk_cmd_buffer *cmdbuf, enum panvk_subqueue_id subqueue,
-+   enum panvk_kbase_progress_marker marker)
-+{
-+   /* These stores are breadcrumbs for queue-hang diagnosis, not part of the
-+    * queue ABI.  Keeping them in every draw/dispatch stream adds several LS
-+    * instructions and a store flush at each marker, which is particularly
-+    * costly for draw-heavy applications.  Keep the instrumentation opt-in. */
-+   if (!PANVK_DEBUG(KBASE_DIAG))
-+      return;
-+
-+   struct panvk_device *dev = to_panvk_device(cmdbuf->vk.base.device);
-+   struct panvk_physical_device *phys_dev =
-+      to_panvk_physical_device(dev->vk.physical);
-+
-+   if (!phys_dev->kbase_node_path[0])
-+      return;
-+
-+   enum {
-+      KBASE_MARK_ADDR_REG = 14,
-+      KBASE_MARK_VALUE_REG = 16,
-+   };
-+   STATIC_ASSERT(KBASE_MARK_ADDR_REG + 2 <= CS_REG_SCRATCH_COUNT);
-+   STATIC_ASSERT(KBASE_MARK_VALUE_REG + 1 <= CS_REG_SCRATCH_COUNT);
-+
-+   struct cs_builder *b = panvk_get_cs_builder(cmdbuf, subqueue);
-+   struct cs_index addr = cs_scratch_reg64(b, KBASE_MARK_ADDR_REG);
-+   struct cs_index value = cs_scratch_reg32(b, KBASE_MARK_VALUE_REG);
-+
-+   cs_load64_to(b, addr, cs_subqueue_ctx_reg(b),
-+                offsetof(struct panvk_cs_subqueue_context,
-+                         debug.kbase_progress_addr));
-+   cs_move32_to(b, value, marker);
-+   // cs_store32(b, value, addr, 0);
-+   cs_sync32_add(b, true, MALI_CS_SYNC_SCOPE_CSG, value, addr, cs_now());
-+   cs_flush_stores(b);
-+}
-+
- static void
- emit_tls(struct panvk_cmd_buffer *cmdbuf)
- {
-@@ -106,7 +145,11 @@
-    struct panvk_device *dev = to_panvk_device(cmdbuf->vk.base.device);
-    struct cs_builder *b = panvk_get_cs_builder(cmdbuf, subqueue);
- 
-+   panvk_per_arch(kbase_mark_progress)(
-+      cmdbuf, subqueue, PANVK_KBASE_PROGRESS_FINISH_BEFORE_WAIT);
-    cs_wait_slots(b, dev->csf.sb.all_mask);
-+   panvk_per_arch(kbase_mark_progress)(
-+      cmdbuf, subqueue, PANVK_KBASE_PROGRESS_FINISH_AFTER_WAIT);
- 
-    /* save CS error if non-zero */
-    if (cmdbuf->vk.level == VK_COMMAND_BUFFER_LEVEL_PRIMARY) {
-@@ -189,6 +232,8 @@
-    panvk_per_arch(panvk_instr_end_work)(
-       subqueue, cmdbuf, PANVK_INSTR_WORK_TYPE_CMDBUF, &instr_info_cmdbuf);
- 
-+   panvk_per_arch(kbase_mark_progress)(
-+      cmdbuf, subqueue, PANVK_KBASE_PROGRESS_CMDBUF_DONE);
-    cs_end(&cmdbuf->state.cs[subqueue].builder);
- }
- 
---- a/src/panfrost/vulkan/csf/panvk_vX_cmd_dispatch.c
-+++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_dispatch.c
-@@ -216,6 +216,9 @@
- 
-    struct cs_builder *b = panvk_get_cs_builder(cmdbuf, PANVK_SUBQUEUE_COMPUTE);
- 
-+   panvk_per_arch(kbase_mark_progress)(
-+      cmdbuf, PANVK_SUBQUEUE_COMPUTE,
-+      PANVK_KBASE_PROGRESS_COMPUTE_ENTER);
-    cs_update_compute_ctx(b) {
-       if (compute_state_dirty(cmdbuf, CS) ||
-           compute_state_dirty(cmdbuf, DESC_STATE))
-@@ -300,9 +303,16 @@
-       }
-    }
- 
-+   panvk_per_arch(kbase_mark_progress)(
-+      cmdbuf, PANVK_SUBQUEUE_COMPUTE,
-+      PANVK_KBASE_PROGRESS_COMPUTE_BEFORE_ITER);
-    cs_next_iter_sb(cmdbuf, PANVK_SUBQUEUE_COMPUTE,
-                    cs_scratch_reg_tuple(b, 0, 2));
- 
-+   panvk_per_arch(kbase_mark_progress)(
-+      cmdbuf, PANVK_SUBQUEUE_COMPUTE,
-+      PANVK_KBASE_PROGRESS_COMPUTE_BEFORE_RUN);
-+
-    panvk_cond_render(cmdbuf, b)
-    {
-       if (indirect) {
-@@ -329,8 +339,15 @@
-       }
-    }
- 
-+   panvk_per_arch(kbase_mark_progress)(
-+      cmdbuf, PANVK_SUBQUEUE_COMPUTE,
-+      PANVK_KBASE_PROGRESS_COMPUTE_AFTER_RUN);
-    panvk_per_arch(cmd_signal_barrier)(cmdbuf, info->barrier);
- 
-+   panvk_per_arch(kbase_mark_progress)(
-+      cmdbuf, PANVK_SUBQUEUE_COMPUTE,
-+      PANVK_KBASE_PROGRESS_COMPUTE_AFTER_SIGNAL);
-+
-    clear_dirty_after_dispatch(cmdbuf);
- }
- 
---- a/src/panfrost/vulkan/csf/panvk_cmd_buffer.h
-+++ b/src/panfrost/vulkan/csf/panvk_cmd_buffer.h
-@@ -58,6 +58,34 @@
-    uint32_t pad;
- };
- 
-+enum panvk_kbase_progress_marker {
-+   PANVK_KBASE_PROGRESS_CMDBUF_START = 0x001,
-+
-+   PANVK_KBASE_PROGRESS_VT_BEFORE_RUN_IDVS = 0b10,
-+   PANVK_KBASE_PROGRESS_VT_AFTER_RUN_IDVS = 0b100,
-+   PANVK_KBASE_PROGRESS_VT_BEFORE_FINISH_TILING = 0b1000,
-+   PANVK_KBASE_PROGRESS_VT_AFTER_FINISH_TILING = 0b10000,
-+   PANVK_KBASE_PROGRESS_VT_AFTER_VT_END = 0b100000,
-+   PANVK_KBASE_PROGRESS_VT_AFTER_SYNC_SIGNAL = 0b1000000,
-+
-+   PANVK_KBASE_PROGRESS_FRAG_ENTER = 1<<1,
-+   PANVK_KBASE_PROGRESS_FRAG_BEFORE_TILING_WAIT = 1<<2,
-+   PANVK_KBASE_PROGRESS_FRAG_AFTER_TILING_WAIT = 1<<3,
-+   PANVK_KBASE_PROGRESS_FRAG_BEFORE_RUN = 1<<4,
-+   PANVK_KBASE_PROGRESS_FRAG_AFTER_RUN = 1<<5,
-+   PANVK_KBASE_PROGRESS_FRAG_AFTER_FINISH = 1<<6,
-+
-+   PANVK_KBASE_PROGRESS_COMPUTE_ENTER = 1<<1,
-+   PANVK_KBASE_PROGRESS_COMPUTE_BEFORE_ITER = 1<<2,
-+   PANVK_KBASE_PROGRESS_COMPUTE_BEFORE_RUN = 1<<3,
-+   PANVK_KBASE_PROGRESS_COMPUTE_AFTER_RUN = 1<<4,
-+   PANVK_KBASE_PROGRESS_COMPUTE_AFTER_SIGNAL = 1<<5,
-+
-+   PANVK_KBASE_PROGRESS_FINISH_BEFORE_WAIT = 1<<28,
-+   PANVK_KBASE_PROGRESS_FINISH_AFTER_WAIT = 1<<29,
-+   PANVK_KBASE_PROGRESS_CMDBUF_DONE = 1<<30,
-+};
-+
- struct panvk_cs_desc_ringbuf {
-    uint64_t syncobj;
-    uint64_t ptr;
-@@ -566,7 +594,10 @@
-       struct panvk_cs_state cs[PANVK_SUBQUEUE_COUNT];
-       struct panvk_tls_state tls;
-       bool contains_timestamp_queries;
-       bool uses_poly_heap;
-+      /* CPU-side estimate used by the kbase queue to choose a conservative
-+       * tiler-heap renewal cadence. */
-+      uint64_t tiler_work_estimate;
- 
-       struct panvk_cond_render_state cond_render;
-    } state;
-@@ -1002,8 +1033,12 @@
- void panvk_per_arch(emit_barrier)(struct panvk_cmd_buffer *cmdbuf,
-                                   struct panvk_cs_deps deps);
- 
-+void panvk_per_arch(kbase_mark_progress)(
-+   struct panvk_cmd_buffer *cmdbuf, enum panvk_subqueue_id subqueue,
-+   enum panvk_kbase_progress_marker marker);
-+
- VkResult panvk_per_arch(cmd_init_poly_heap)(struct panvk_cmd_buffer *cmdbuf);
- 
- #if PAN_ARCH >= 14
- static inline void
- cs_emit_layer_fragment_state(struct cs_builder *b, struct cs_index fbd_ptr)
---- a/src/panfrost/vulkan/csf/panvk_cmd_buffer.h
-+++ b/src/panfrost/vulkan/csf/panvk_cmd_buffer.h
-@@ -223,6 +223,7 @@
-    } tiler_oom_ctx;
-    struct {
-       struct {
-          uint64_t cs;
-       } tracebuf;
-+   uint64_t kbase_progress_addr;
-    } debug;
---- a/src/panfrost/vulkan/panvk_vX_physical_device.c
-+++ b/src/panfrost/vulkan/panvk_vX_physical_device.c
-@@ -301,10 +301,13 @@
- void
- panvk_per_arch(get_physical_device_features)(
-    const struct panvk_instance *instance,
-    const struct panvk_physical_device *device, struct vk_features *features)
- {
-    const bool has_gralloc = vk_android_get_ugralloc() != NULL;
--   bool has_sparse = PAN_ARCH >= 10;
-+   /* The kbase backend does not have a sparse bind queue implementation yet.
-+    * Do not advertise sparse support there, otherwise CTS will exercise sparse
-+    * binding paths that can only fail at submit time. */
-+   bool has_sparse = PAN_ARCH >= 10 && !device->kbase_node_path[0];
- 
-    *features = (struct vk_features){
-       /* Vulkan 1.0 */

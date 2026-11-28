@@ -101,6 +101,56 @@ Rules:
 - No release from an unrecorded Mesa commit (`sources.lock` is normative).
 - P3 rebase target: pinned Mesa in `sources.lock` (27.0.0-devel/main).
 
+## Mesa 27 rebase (`651a12d3`): prefix checkpoint
+
+F2 is in progress, not a completed series or a release input. The first
+25 patches (`common`, `android`, `kbase-common`, `app-loader`, `wsi`, `csf`)
+and the next 13 `csf-v11` patches (018-025, 032, 038-041) have been regenerated for
+`651a12d357cefc7ee30f53f6bed0422d51202040`. Numbering, family order and
+overlay order are unchanged; no patch has been retired.
+
+The CSF queue port preserves upstream `141f953`'s final incremental-rendering
+FBD allocation, context pointer and cleanup instead of replacing or duplicating
+them. The Android WSI port retains the upstream `c11/time.h` include.
+The Kbase initialization call now follows the upstream instance-first extension
+API. The existing four-argument model selection adaptation moves from 235 to
+`kbase-common/004` so the core prefix can compile against the model API;
+235 retains its pending budget adaptations.
+Patch `kbase-common/017` additionally hides descriptor buffers and their feature
+bits until direct target validation; the new upstream default is not runtime
+evidence.
+
+The user selected geometry option A on 2026-11-27: preserve downstream
+`gpu_prerast` GS/tessellation/XFB on v11, not a migration to upstream GS.
+The memory-budget cache and approved reserve/legacy/headroom policy, Kbase
+heap renewal, and approved sync series remain required. See the
+[overlap decisions](../docs/engineering/mesa27-rebase/upstream-overlap-decisions.md).
+Historical patch headers are not new-pin hardware validation.
+
+The initial v11 port retains upstream SW VS and GS infrastructure, isolates
+downstream Poly lowering names, preserves WSI image state, and keeps the
+software VS available when required even without `GPU_PRERAST` debugging.
+The latter has a typed C regression test with an observed RED-to-GREEN cycle.
+The full option A geometry integration still requires the remaining GS/tess/XFB
+cluster; preserving its shared infrastructure does not complete that integration.
+
+Strict production replay applies these 38 patches and stops at
+`csf-v11/042`, where native and downstream GS enums, helpers and draw submission
+must be reconciled. Apart from removing the moved model hunk from 235,
+later v11 and sync patches have not been rebased. The recorded
+`patchSeriesId` remains the pre-F1 value until complete strict replay and F2
+closure. Do not package this intermediate mixed-base series.
+
+Validation at this checkpoint: strict 38-patch application, native host
+code-generator build, Android-only compilation/link and static Android ELF/ICD
+validation passed. The Android/X11 attempt failed to link because the XCB runtime
+loader supplied by later v11 patches is not yet present in this prefix.
+Host runtime-feature (23), consumer-compatibility (12) and three typed regression
+tests passed. The core host gate still fails its unchanged four-versus-six sync
+patch assertion; package self-checks fail the intentionally stale series ID.
+No full-series, glibc, package or device gate is passed. See the
+[checkpoint evidence](../docs/engineering/mesa27-rebase/upstream-overlap-decisions.md#prefix-implementation-checkpoint).
+
 Historical Mesa 27 migration checkpoints (before JM retirement):
 
 - Android patch 018 ports the native-buffer dma-buf fd search from historical

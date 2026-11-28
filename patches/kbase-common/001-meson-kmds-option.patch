@@ -10,32 +10,22 @@ Source/Reference: https://github.com/wonderkast02/panvk-g720-kbase-csf
  panfrost_kmds block), adapted to pinned Mesa (context verified identical).
 Tested GPU: none yet (build plumbing only).
 Tested Kbase UAPI: n/a.
-Mesa base range: 27.0.0-devel (pinned 13baeb70c066a9f82d2bcfb29f06e4865212affa).
+Mesa base range: 27.0.0-devel (651a12d357cefc7ee30f53f6bed0422d51202040).
 Dependencies: none.
 Validation test: meson setup configures with
  -Dpanfrost-kmds=panfrost,panthor,kbase; config shows HAVE_PAN_KMOD_KBASE.
 
-diff --git a/meson.options b/meson.options
---- a/meson.options
-+++ b/meson.options
-@@ -216,2 +216,11 @@
- option(
-+  'panfrost-kmds',
-+  type : 'array',
-+  value : ['panfrost', 'panthor'],
-+  choices : ['panfrost', 'panthor', 'kbase'],
-+  description : 'List of kernel-mode drivers to enable for panfrost ' +
-+                'gallium and vulkan driver',
-+)
-+
-+option(
-   'amd-options',
+Rebase validation: strict source application only; hardware evidence above predates this pin (pre-F2 series at 13baeb70).
+
+
 diff --git a/meson.build b/meson.build
+index 96695b5a9820c760ee75d4317fc47d2cf47de90f..6928b634aceca699db84cb23862d55261bc9d348 100644
 --- a/meson.build
 +++ b/meson.build
-@@ -340,2 +340,17 @@
+@@ -342,5 +342,20 @@ if freedreno_kmds.length() != 0 and freedreno_kmds != [ 'msm' ] and with_freedre
+   endif
  endif
- 
+
 +panfrost_kmds = get_option('panfrost-kmds')
 +if (with_gallium_panfrost or with_panfrost_vk) and panfrost_kmds.length() == 0
 +  error('At least one Panfrost KMD must be enabled when building Panfrost.')
@@ -52,3 +42,24 @@ diff --git a/meson.build b/meson.build
 +endif
 +
  # This has to be below the freedreno_kmds check since that can change system_has_kms_drm
+ with_gallium_kmsro = with_gallium_drm or (system_has_kms_drm and with_gallium_zink)
+diff --git a/meson.options b/meson.options
+index f3b9e887c45e1bb347b4d0a694ecc9ea6959ef34..9b3c98aa3ad6cdd3008092b775bd2f069c919296 100644
+--- a/meson.options
++++ b/meson.options
+@@ -213,6 +213,15 @@ option(
+                 'gallium and vulkan driver',
+ )
+
++option(
++  'panfrost-kmds',
++  type : 'array',
++  value : ['panfrost', 'panthor'],
++  choices : ['panfrost', 'panthor', 'kbase'],
++  description : 'List of kernel-mode drivers to enable for panfrost ' +
++                'gallium and vulkan driver',
++)
++
+ option(
+   'amd-options',
+   type : 'array',

@@ -1,13 +1,23 @@
+Mesa base range: 27.0.0-devel (651a12d357cefc7ee30f53f6bed0422d51202040).
+Rebase validation: strict source application only; hardware evidence above predates this pin (pre-F2 series at 13baeb70).
+
+Purpose: Preserve the downstream behavior described above on the new Mesa pin.
+Source/Reference: Pre-F2 G615 series at 13baeb70; Mesa 651a12d357cefc7ee30f53f6bed0422d51202040.
+Tested GPU: not executed for this rebase; historical evidence is unchanged.
+Tested Kbase UAPI: not executed for this rebase (target: CSF 1.21).
+Dependencies: preceding selected G615 patches in scripts/apply-patches.sh.
+Validation test: strict check and replay of the rebased prefix; build/runtime are separate gates.
+
 diff --git a/src/android_stub/hardware_stub.cpp b/src/android_stub/hardware_stub.cpp
-index 4cb973fd2ac..b20f8de9ccc 100644
+index 4cb973fd2acd4dd357e4270e943701032a9adba8..b20f8de9ccc0e3f63e6098192bb2da25cdbd4f42 100644
 --- a/src/android_stub/hardware_stub.cpp
 +++ b/src/android_stub/hardware_stub.cpp
 @@ -1,10 +1,13 @@
  #include <hardware/hardware.h>
 +#include <errno.h>
- 
+
  extern "C" {
- 
+
  int hw_get_module(const char *id, const struct hw_module_t **module)
  {
 -   return 0;
@@ -15,10 +25,10 @@ index 4cb973fd2ac..b20f8de9ccc 100644
 +      *module = nullptr;
 +   return -ENOENT;
  }
- 
+
  }
 diff --git a/src/android_stub/meson.build b/src/android_stub/meson.build
-index 0e3f27bc4a5..3d659491e5b 100644
+index 0e3f27bc4a5b4f00c3d4148b2cb15995d58a48bf..3d659491e5b0f5be9d5ac259559d0f42f331d0d6 100644
 --- a/src/android_stub/meson.build
 +++ b/src/android_stub/meson.build
 @@ -1,6 +1,6 @@
@@ -26,13 +36,13 @@ index 0e3f27bc4a5..3d659491e5b 100644
    stub_libs = []
 -  lib_names = ['hardware', 'log', 'nativewindow', 'sync']
 +  lib_names = ['log', 'nativewindow', 'sync']
- 
+
    if with_libbacktrace
      lib_names += ['backtrace']
 @@ -15,7 +15,16 @@ if with_android_stub
      )
    endforeach
- 
+
 +  stub_static_libs = [
 +    static_library(
 +      'hardware',

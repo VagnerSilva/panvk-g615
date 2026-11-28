@@ -11,14 +11,18 @@ Source/Reference: https://github.com/wonderkast02/panvk-g720-kbase-csf
  (src/panfrost/vulkan/panvk_vX_device.c).
 Tested GPU: Poco X6 Pro / G615.
 Tested Kbase UAPI: CSF 1.21.
-Mesa base range: 27.0.0-devel (pinned 13baeb70c066).
+Mesa base range: 27.0.0-devel (651a12d357cefc7ee30f53f6bed0422d51202040).
 Dependencies: 006 (helper).
 Validation test: Gate E compute with buffer access.
 
+Rebase validation: strict source application only; hardware evidence above predates this pin (pre-F2 series at 13baeb70).
+
+
 diff --git a/src/panfrost/vulkan/panvk_vX_device.c b/src/panfrost/vulkan/panvk_vX_device.c
+index 2f0d5bcf981e0d82708bc39a0edecc9dafbca6a7..c9ad0c346cadc9652c9962b22032a5dfb47958d4 100644
 --- a/src/panfrost/vulkan/panvk_vX_device.c
 +++ b/src/panfrost/vulkan/panvk_vX_device.c
-@@ -652,7 +652,7 @@
+@@ -652,7 +652,7 @@ panvk_per_arch(create_device)(struct panvk_physical_device *physical_device,
 
  #if PAN_ARCH >= 10
     const struct drm_panthor_csif_info *csif_info =

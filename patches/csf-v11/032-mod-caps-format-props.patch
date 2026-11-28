@@ -7,25 +7,29 @@ Source/Reference: Mesa 98ed811046b by Valentine Burley supplies the modifier
  capability queries in the pinned base; retain only the downstream BC gate.
 Tested GPU: none on Mesa 27 (revalidation pending).
 Tested Kbase UAPI: n/a.
-Mesa base range: 27.0.0-devel (pinned 13baeb70c066).
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Dependencies: csf-v11/022.
 Validation test: strict patch replay; format modifier queries on device.
 
+Rebase notes: historical validation predates this pin; runtime not revalidated.
+
+diff --git a/src/panfrost/vulkan/panvk_physical_device.c b/src/panfrost/vulkan/panvk_physical_device.c
+index f542c784f047be8e542c6c7818bdec65ab841699..a9966ccc78a755284205620a58387db6bdead914 100644
 --- a/src/panfrost/vulkan/panvk_physical_device.c
 +++ b/src/panfrost/vulkan/panvk_physical_device.c
-@@ -2129,7 +2129,7 @@
+@@ -2077,7 +2077,7 @@ panvk_GetPhysicalDeviceFormatProperties2(VkPhysicalDevice physicalDevice,
                                list->pDrmFormatModifierProperties,
                                &list->drmFormatModifierCount);
- 
+
 -      if (tex) {
 +      if (tex && !optimal_only) {
           for (uint32_t mi = 0; mi < ARRAY_SIZE(supported); mi++) {
              uint64_t mod = supported[mi];
              uint32_t caps =
-@@ -2163,7 +2163,7 @@
+@@ -2111,7 +2111,7 @@ panvk_GetPhysicalDeviceFormatProperties2(VkPhysicalDevice physicalDevice,
                                list2->pDrmFormatModifierProperties,
                                &list2->drmFormatModifierCount);
- 
+
 -      if (tex) {
 +      if (tex && !optimal_only) {
           for (uint32_t mi = 0; mi < ARRAY_SIZE(supported); mi++) {

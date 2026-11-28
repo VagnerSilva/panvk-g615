@@ -1,13 +1,24 @@
 From: panvk-kbase-android worker <panvk-worker@localhost>
 Subject: [PATCH kbase-common 017] panvk: hide unvalidated extensions
 
-Do not expose depth-clamp-zero-one, pipeline-binary, or robustness2 until
-their advertised behavior has direct workload coverage on the target.
+Do not expose depth-clamp-zero-one, pipeline-binary, robustness2 or descriptor
+buffers until their advertised behavior has direct workload coverage on the target.
+
+Mesa base range: 27.0.0-devel (651a12d357cefc7ee30f53f6bed0422d51202040).
+Rebase validation: strict source application only; hardware evidence above predates this pin (pre-F2 series at 13baeb70).
+
+Purpose: Preserve existing exposure gates and hide unvalidated descriptor buffers.
+Source/Reference: Pre-F2 G615 series at 13baeb70; Mesa 651a12d357cefc7ee30f53f6bed0422d51202040.
+Tested GPU: not executed for this rebase; historical evidence is unchanged.
+Tested Kbase UAPI: not executed for this rebase (target: CSF 1.21).
+Dependencies: preceding selected G615 patches in scripts/apply-patches.sh.
+Validation test: strict check and replay of the rebased prefix; build/runtime are separate gates.
 
 diff --git a/src/panfrost/vulkan/panvk_vX_physical_device.c b/src/panfrost/vulkan/panvk_vX_physical_device.c
+index 19296f9f9487dc7228217e376effa3f61e98e52a..b3c3a223ee91a5afd577b5ab6792f789d3832f38 100644
 --- a/src/panfrost/vulkan/panvk_vX_physical_device.c
 +++ b/src/panfrost/vulkan/panvk_vX_physical_device.c
-@@ -56,7 +56,7 @@ panvk_per_arch(get_device_extensions)(const struct panvk_physical_device *device)
+@@ -56,7 +56,7 @@ panvk_per_arch(get_physical_device_extensions)(
        .KHR_create_renderpass2 = true,
        .KHR_dedicated_allocation = true,
        .KHR_descriptor_update_template = true,
@@ -16,9 +27,7 @@ diff --git a/src/panfrost/vulkan/panvk_vX_physical_device.c b/src/panfrost/vulka
        .KHR_depth_stencil_resolve = true,
        .KHR_device_group = true,
        .KHR_draw_indirect_count = PAN_ARCH >= 10,
-@@ -90,14 +90,14 @@ panvk_per_arch(get_device_extensions)(const struct panvk_physical_device *device)
-       .KHR_maintenance9 = true,
-       .KHR_maintenance10 = true,
+@@ -92,12 +92,12 @@ panvk_per_arch(get_physical_device_extensions)(
        .KHR_maintenance11 = true,
        .KHR_map_memory2 = true,
        .KHR_multiview = true,
@@ -33,3 +42,25 @@ diff --git a/src/panfrost/vulkan/panvk_vX_physical_device.c b/src/panfrost/vulka
        .KHR_sampler_mirror_clamp_to_edge = true,
        .KHR_sampler_ycbcr_conversion = true,
        .KHR_separate_depth_stencil_layouts = true,
+@@ -164,7 +164,7 @@ panvk_per_arch(get_physical_device_extensions)(
+ #endif
+       .EXT_descriptor_indexing = PAN_ARCH >= 9,
+       .EXT_dynamic_rendering_unused_attachments = true,
+-      .EXT_descriptor_buffer = PAN_ARCH >= 9,
++      .EXT_descriptor_buffer = false,
+       .EXT_extended_dynamic_state = true,
+       .EXT_extended_dynamic_state2 = true,
+       .EXT_extended_dynamic_state3 = true,
+@@ -808,9 +808,9 @@ panvk_per_arch(get_physical_device_features)(
+       .extendedFlags = true,
+
+       /* VK_EXT_descriptor_buffer */
+-      .descriptorBuffer = PAN_ARCH >= 9,
++      .descriptorBuffer = false,
+       .descriptorBufferCaptureReplay = false,
+-      .descriptorBufferPushDescriptors = PAN_ARCH >= 9,
+-      .descriptorBufferImageLayoutIgnored = PAN_ARCH >= 9,
++      .descriptorBufferPushDescriptors = false,
++      .descriptorBufferImageLayoutIgnored = false,
+    };
+ }

@@ -12,27 +12,31 @@ Source/Reference: G615 bring-up forensics (MediaTek gralloc handle: data[0] is
  gralloc_extra, data[1] is dma-buf).
 Tested GPU: Poco X6 Pro / G615 (Gate G).
 Tested Kbase UAPI: CSF 1.21.
-Mesa base range: 27.0.0-devel (pinned 13baeb70).
+Mesa base range: 27.0.0-devel (651a12d357cefc7ee30f53f6bed0422d51202040).
 Dependencies: none (Android WSI code path).
 Validation test: Gate G allocate/query/import/bind/GPU-write/CPU-verify.
 
+Rebase validation: strict source application only; hardware evidence above predates this pin (pre-F2 series at 13baeb70).
+
+
 diff --git a/src/panfrost/vulkan/panvk_android.c b/src/panfrost/vulkan/panvk_android.c
+index 362c6f2c1f5d35e012af5e462fa7fda225e972c8..91fe72d5a337e79f6d052d910ec1cf4582c92153 100644
 --- a/src/panfrost/vulkan/panvk_android.c
 +++ b/src/panfrost/vulkan/panvk_android.c
 @@ -3,6 +3,9 @@
   * SPDX-License-Identifier: MIT
   */
- 
+
 +#include <sys/stat.h>
 +#include <unistd.h>
 +
  #include "panvk_android.h"
- 
+
  #include "panvk_device.h"
-@@ -248,6 +251,44 @@
+@@ -248,6 +251,44 @@ panvk_android_ahb_image_init(struct AHardwareBuffer *ahb,
     return VK_SUCCESS;
  }
- 
+
 +int
 +panvk_android_find_dma_buf_fd(VkDevice device,
 +                              const native_handle_t *handle,
@@ -74,7 +78,7 @@ diff --git a/src/panfrost/vulkan/panvk_android.c b/src/panfrost/vulkan/panvk_and
  static VkResult
  panvk_android_import_ahb_memory(VkDevice device,
                                  const VkMemoryAllocateInfo *pAllocateInfo,
-@@ -258,7 +299,10 @@
+@@ -258,7 +299,10 @@ panvk_android_import_ahb_memory(VkDevice device,
     VK_FROM_HANDLE(vk_device, dev, device);
     const native_handle_t *handle = AHardwareBuffer_getNativeHandle(ahb);
     assert(handle && handle->numFds > 0);
@@ -84,10 +88,10 @@ diff --git a/src/panfrost/vulkan/panvk_android.c b/src/panfrost/vulkan/panvk_and
 +   if (dma_buf_fd < 0)
 +      return VK_ERROR_INVALID_EXTERNAL_HANDLE;
     VkResult result;
- 
+
     VkImage img_handle = VK_NULL_HANDLE;
-@@ -391,3 +435,23 @@
- 
+@@ -391,3 +435,23 @@ panvk_android_allocate_ahb_memory(VkDevice device,
+
     return VK_SUCCESS;
  }
 +
@@ -111,12 +115,13 @@ diff --git a/src/panfrost/vulkan/panvk_android.c b/src/panfrost/vulkan/panvk_and
 +   return VK_SUCCESS;
 +}
 diff --git a/src/panfrost/vulkan/panvk_android.h b/src/panfrost/vulkan/panvk_android.h
+index c7edc1ae5a432c1b9cad6e52c39224ce3239cda5..cbd420334d5f2c1dd628200924438f76e32470c0 100644
 --- a/src/panfrost/vulkan/panvk_android.h
 +++ b/src/panfrost/vulkan/panvk_android.h
-@@ -27,10 +27,20 @@
- 
+@@ -27,10 +27,20 @@ VkResult panvk_android_get_wsi_memory(struct panvk_device *dev,
+
  bool panvk_android_is_ahb_memory(const VkMemoryAllocateInfo *pAllocateInfo);
- 
+
 +struct native_handle;
 +struct AHardwareBuffer;
 +
@@ -126,34 +131,34 @@ diff --git a/src/panfrost/vulkan/panvk_android.h b/src/panfrost/vulkan/panvk_and
  VkResult panvk_android_allocate_ahb_memory(
     VkDevice device, const VkMemoryAllocateInfo *pAllocateInfo,
     const VkAllocationCallbacks *pAllocator, VkDeviceMemory *pMemory);
- 
+
 +VkResult panvk_GetAndroidHardwareBufferPropertiesANDROID(
 +   VkDevice device_h, const struct AHardwareBuffer *buffer,
 +   VkAndroidHardwareBufferPropertiesANDROID *pProperties);
 +
  #else /* VK_USE_PLATFORM_ANDROID_KHR */
- 
+
  static inline bool
 diff --git a/src/vulkan/runtime/vk_android.c b/src/vulkan/runtime/vk_android.c
+index 11b856410967c0761a23d0dae510fd96104fbe0c..d52f7530bd00296035eb8ea62759b429bab7b618 100644
 --- a/src/vulkan/runtime/vk_android.c
 +++ b/src/vulkan/runtime/vk_android.c
-@@ -53,6 +53,7 @@
+@@ -53,5 +53,6 @@
  #endif
- 
+
  #include <unistd.h>
 +#include <sys/stat.h>
- 
+
  static struct u_gralloc *_gralloc;
- 
-@@ -1258,18 +1259,41 @@
+@@ -1257,18 +1258,41 @@ vk_common_GetAndroidHardwareBufferPropertiesANDROID(
     }
- 
+
     const native_handle_t *handle = AHardwareBuffer_getNativeHandle(buffer);
 -   assert(handle && handle->numFds > 0);
 -   pProperties->allocationSize = lseek(handle->data[0], 0, SEEK_END);
 +   if (!handle || handle->numFds <= 0)
 +      return VK_ERROR_INVALID_EXTERNAL_HANDLE;
- 
+
 +   int dma_buf = -1;
 +   off_t dma_buf_size = -1;
     VkMemoryFdPropertiesKHR fd_props = {
@@ -164,7 +169,7 @@ diff --git a/src/vulkan/runtime/vk_android.c b/src/vulkan/runtime/vk_android.c
 -      &fd_props);
 -   if (result != VK_SUCCESS)
 -      return result;
- 
+
 +   for (int i = 0; i < handle->numFds; i++) {
 +      int fd = handle->data[i];
 +      if (fd < 0)
@@ -192,16 +197,20 @@ diff --git a/src/vulkan/runtime/vk_android.c b/src/vulkan/runtime/vk_android.c
 +
 +   pProperties->allocationSize = (VkDeviceSize)dma_buf_size;
     pProperties->memoryTypeBits = fd_props.memoryTypeBits;
- 
+
     return VK_SUCCESS;
 diff --git a/src/vulkan/runtime/vk_android.h b/src/vulkan/runtime/vk_android.h
+index dd42c22a4ca80c455dc517b5cbc7acb24a10aa7a..bd5ab805ad8cc36d681abec5fe0eb4e310145d8c 100644
 --- a/src/vulkan/runtime/vk_android.h
 +++ b/src/vulkan/runtime/vk_android.h
-@@ -176,3 +176,7 @@
+@@ -175,6 +175,10 @@ vk_android_get_efr_pipeline_rendering_info(
+    VkPipelineRenderingCreateInfo *local_info,
     VkFormat *local_color_format);
- 
+
 +VkResult vk_common_GetAndroidHardwareBufferPropertiesANDROID(
 +   VkDevice device_h, const struct AHardwareBuffer *buffer,
 +   VkAndroidHardwareBufferPropertiesANDROID *pProperties);
 +
  #else /* defined(VK_USE_PLATFORM_ANDROID_KHR) && ANDROID_API_LEVEL >= 26 */
+
+ static inline uint64_t

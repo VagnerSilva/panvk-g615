@@ -24,13 +24,15 @@ Source/Reference: Mesa vk_meta at 5a07217f034b3e50d8c7c7794f97a2df1742613b;
  work/bcn_layer src/{s3tc,rgtc,bc6,bc7}.comp (MIT)
 Tested GPU: Mali-G615 MC6 (0xb8a31030, PAN_ARCH 11)
 Tested Kbase UAPI: 1.21
-Mesa base range: 5a07217f034b3e50d8c7c7794f97a2df1742613b
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Dependencies: csf-v11/019, csf-v11/021
 Validation test: tests/dxvk/vulkan/bc/bc_decode.c + bc_verify.py (16/16)
 
+Rebase notes: historical validation predates this pin; runtime not revalidated.
+
 diff --git a/src/panfrost/vulkan/bc/panvk_bc_bc6.comp b/src/panfrost/vulkan/bc/panvk_bc_bc6.comp
 new file mode 100644
-index 00000000000..1fb54c06636
+index 0000000000000000000000000000000000000000..1fb54c066369643783631e94d9535ddba7b1a359
 --- /dev/null
 +++ b/src/panfrost/vulkan/bc/panvk_bc_bc6.comp
 @@ -0,0 +1,895 @@
@@ -931,7 +933,7 @@ index 00000000000..1fb54c06636
 +}
 diff --git a/src/panfrost/vulkan/bc/panvk_bc_bc6_spv.h b/src/panfrost/vulkan/bc/panvk_bc_bc6_spv.h
 new file mode 100644
-index 00000000000..cefe0cfe05d
+index 0000000000000000000000000000000000000000..cefe0cfe05d34e250ffa0d073badd9b202c1dd43
 --- /dev/null
 +++ b/src/panfrost/vulkan/bc/panvk_bc_bc6_spv.h
 @@ -0,0 +1,2937 @@
@@ -3874,7 +3876,7 @@ index 00000000000..cefe0cfe05d
 +};
 diff --git a/src/panfrost/vulkan/bc/panvk_bc_bc7.comp b/src/panfrost/vulkan/bc/panvk_bc_bc7.comp
 new file mode 100644
-index 00000000000..3ce588ee1c9
+index 0000000000000000000000000000000000000000..3ce588ee1c92bb3e977ed9eae8550bb7eb811733
 --- /dev/null
 +++ b/src/panfrost/vulkan/bc/panvk_bc_bc7.comp
 @@ -0,0 +1,685 @@
@@ -4565,7 +4567,7 @@ index 00000000000..3ce588ee1c9
 +}
 diff --git a/src/panfrost/vulkan/bc/panvk_bc_bc7_spv.h b/src/panfrost/vulkan/bc/panvk_bc_bc7_spv.h
 new file mode 100644
-index 00000000000..672b6588c53
+index 0000000000000000000000000000000000000000..672b6588c53ed5b84de3dc8250155d647d59e01e
 --- /dev/null
 +++ b/src/panfrost/vulkan/bc/panvk_bc_bc7_spv.h
 @@ -0,0 +1,1552 @@
@@ -6123,7 +6125,7 @@ index 00000000000..672b6588c53
 +};
 diff --git a/src/panfrost/vulkan/bc/panvk_bc_rgtc.comp b/src/panfrost/vulkan/bc/panvk_bc_rgtc.comp
 new file mode 100644
-index 00000000000..60b4d2aaea5
+index 0000000000000000000000000000000000000000..60b4d2aaea5bf372144d5c26eb8ad87f6fa12629
 --- /dev/null
 +++ b/src/panfrost/vulkan/bc/panvk_bc_rgtc.comp
 @@ -0,0 +1,172 @@
@@ -6301,7 +6303,7 @@ index 00000000000..60b4d2aaea5
 +}
 diff --git a/src/panfrost/vulkan/bc/panvk_bc_rgtc_spv.h b/src/panfrost/vulkan/bc/panvk_bc_rgtc_spv.h
 new file mode 100644
-index 00000000000..2833708daa7
+index 0000000000000000000000000000000000000000..2833708daa7aa0d6cb8588d0422ade8ffbd8e058
 --- /dev/null
 +++ b/src/panfrost/vulkan/bc/panvk_bc_rgtc_spv.h
 @@ -0,0 +1,344 @@
@@ -6651,7 +6653,7 @@ index 00000000000..2833708daa7
 +};
 diff --git a/src/panfrost/vulkan/bc/panvk_bc_s3tc.comp b/src/panfrost/vulkan/bc/panvk_bc_s3tc.comp
 new file mode 100644
-index 00000000000..2e69304abd9
+index 0000000000000000000000000000000000000000..2e69304abd9b4a48621883f97c117ba9667b9a8a
 --- /dev/null
 +++ b/src/panfrost/vulkan/bc/panvk_bc_s3tc.comp
 @@ -0,0 +1,329 @@
@@ -6986,7 +6988,7 @@ index 00000000000..2e69304abd9
 +}
 diff --git a/src/panfrost/vulkan/bc/panvk_bc_s3tc_spv.h b/src/panfrost/vulkan/bc/panvk_bc_s3tc_spv.h
 new file mode 100644
-index 00000000000..d5b6bbe1ebb
+index 0000000000000000000000000000000000000000..d5b6bbe1ebbb858e2be850b37d097ed62e2a2753
 --- /dev/null
 +++ b/src/panfrost/vulkan/bc/panvk_bc_s3tc_spv.h
 @@ -0,0 +1,398 @@
@@ -7389,22 +7391,22 @@ index 00000000000..d5b6bbe1ebb
 +	0x0000011b,0x000200fe,0x0000011c,0x00010038
 +};
 diff --git a/src/panfrost/vulkan/panvk_image.c b/src/panfrost/vulkan/panvk_image.c
-index aeecd4ae2a8..a86597c8532 100644
+index e1ae24cb0bd30860205f5f83849b4853786bc373..7cb1e22afd0989f63aa4aef0495103f5d48855ac 100644
 --- a/src/panfrost/vulkan/panvk_image.c
 +++ b/src/panfrost/vulkan/panvk_image.c
 @@ -347,7 +347,7 @@ panvk_image_get_mod(struct panvk_image *image,
     }
- 
+
     /* legacy scanout (images without any external modifier info) should default to LINEAR. */
 -   if (iusage.legacy_scanout)
 +   if (iusage.legacy_scanout || image->bc_emul)
        return DRM_FORMAT_MOD_LINEAR;
- 
+
     /* Without external dependencies, pick the best modifier that supports the image. */
-@@ -520,6 +520,22 @@ panvk_image_init_layouts(struct panvk_image *image,
+@@ -520,5 +520,21 @@ panvk_image_init_layouts(struct panvk_image *image,
           plane_layout.offset_B += image->planes[plane].plane.layout.data_size_B;
     }
- 
+
 +   if (image->bc_emul) {
 +      struct pan_image *dec = &image->bc_decoded.image;
 +      enum pipe_format dec_pfmt =
@@ -7423,8 +7425,7 @@ index aeecd4ae2a8..a86597c8532 100644
 +
     return VK_SUCCESS;
  }
- 
-@@ -609,6 +625,10 @@ panvk_image_get_total_size(const struct panvk_image *image)
+@@ -609,5 +625,9 @@ panvk_image_get_total_size(const struct panvk_image *image)
     uint64_t size = 0;
     for (uint8_t plane = 0; plane < image->plane_count; plane++)
        size = MAX2(size, panvk_image_plane_size(image, plane));
@@ -7434,7 +7435,6 @@ index aeecd4ae2a8..a86597c8532 100644
 +   }
     return size;
  }
- 
 @@ -651,6 +671,10 @@ panvk_image_init(struct panvk_image *image,
  {
     /* Needs to happen early for some panvk_image_ helpers to work. */
@@ -7443,10 +7443,10 @@ index aeecd4ae2a8..a86597c8532 100644
 +      panvk_format_is_bc(image->vk.format) &&
 +      panvk_bc_emul_enabled(
 +         to_panvk_physical_device(image->vk.base.device->physical));
- 
-    /* Add any create/usage flags that might be needed for meta operations.
-     * This is run before the modifier selection because some
-@@ -1441,6 +1465,8 @@ panvk_image_bind(struct panvk_device *dev,
+
+    const struct wsi_image_create_info *wsi_info =
+       vk_find_struct_const(pCreateInfo->pNext, WSI_IMAGE_CREATE_INFO_MESA);
+@@ -1446,6 +1470,8 @@ panvk_image_bind(struct panvk_device *dev,
     } else {
        for (unsigned plane = 0; plane < image->plane_count; plane++)
           panvk_image_plane_bind_mem(dev, &image->planes[plane], mem, offset);
@@ -7456,22 +7456,24 @@ index aeecd4ae2a8..a86597c8532 100644
                                   VK_DEVICE_ADDRESS_BINDING_TYPE_BIND_EXT);
     }
 diff --git a/src/panfrost/vulkan/panvk_image.h b/src/panfrost/vulkan/panvk_image.h
-index 293d9ae9a32..4602e3b7b12 100644
+index cbf8f409b5a15f5a0122edab95ec522d49b2ec30..f5742432c7b224cb4a3707c0aee3b04ce52312e6 100644
 --- a/src/panfrost/vulkan/panvk_image.h
 +++ b/src/panfrost/vulkan/panvk_image.h
-@@ -48,6 +48,11 @@ struct panvk_image {
-    /* If an image can track validity of CRC even when external access is
+@@ -49,6 +49,10 @@ struct panvk_image {
      * possible. */
     bool crc_safe_external;
-+
-+   /* BCn on HW without BC texturing: planes[0] keeps the raw blocks (linear),
-+    * bc_decoded holds GPU-decoded texels (linear) used by sampled views. */
+
++   /* Raw BC blocks and GPU-decoded texels share one allocation. */
 +   bool bc_emul;
 +   struct panvk_image_plane bc_decoded;
++
+    /* Whether this image is part of a WSI swapchain. */
+    bool wsi_swapchain_image;
  };
- 
- VK_DEFINE_NONDISP_HANDLE_CASTS(panvk_image, vk.base, VkImage,
-@@ -57,3 +62,42 @@
+@@ -57,6 +61,45 @@ VK_DEFINE_NONDISP_HANDLE_CASTS(panvk_image, vk.base, VkImage,
+                                VK_OBJECT_TYPE_IMAGE)
+
+
 +static inline bool
 +panvk_format_is_bc(VkFormat format)
 +{
@@ -7515,19 +7517,18 @@ index 293d9ae9a32..4602e3b7b12 100644
  panvk_image_set_compression_props(VkImageCompressionPropertiesEXT *props,
                                    bool compressed)
 diff --git a/src/panfrost/vulkan/panvk_instance.c b/src/panfrost/vulkan/panvk_instance.c
-index d3448ea60d2..88f89cdf76e 100644
+index 117847203e01125bd141103226afe3ded8c91726..8758a92e41fae2929512acc741907e5dd9e46a7b 100644
 --- a/src/panfrost/vulkan/panvk_instance.c
 +++ b/src/panfrost/vulkan/panvk_instance.c
-@@ -62,6 +62,7 @@ static const struct debug_control panvk_debug_options[] = {
+@@ -62,5 +62,6 @@ static const struct debug_control panvk_debug_options[] = {
     {"no_crc", PANVK_DEBUG_NO_CRC},
     {"kbase_diag", PANVK_DEBUG_KBASE_DIAG},
     {"gpu_prerast", PANVK_DEBUG_GPU_PRERAST},
 +   {"bc_emul", PANVK_DEBUG_BC_EMUL},
     {NULL, 0},
  };
- 
 diff --git a/src/panfrost/vulkan/panvk_instance.h b/src/panfrost/vulkan/panvk_instance.h
-index d04530cfd74..4de917f0133 100644
+index a7432986bf8d9f8adb9d55cd057b5380339b680e..aded0f48ac0590d8a87a4efde1dbd8607d610827 100644
 --- a/src/panfrost/vulkan/panvk_instance.h
 +++ b/src/panfrost/vulkan/panvk_instance.h
 @@ -37,6 +37,7 @@ enum panvk_debug_flags {
@@ -7536,10 +7537,10 @@ index d04530cfd74..4de917f0133 100644
     PANVK_DEBUG_GPU_PRERAST = 1 << 21,
 +   PANVK_DEBUG_BC_EMUL = 1 << 22,
  };
- 
+
  extern uint64_t panvk_debug;
 diff --git a/src/panfrost/vulkan/panvk_meta.h b/src/panfrost/vulkan/panvk_meta.h
-index 119179112bf..eda6e273282 100644
+index 119179112bf87d8598fb1bc3257589b916dfa691..eda6e2732820757eece2f5d3b5439db8ee02cf98 100644
 --- a/src/panfrost/vulkan/panvk_meta.h
 +++ b/src/panfrost/vulkan/panvk_meta.h
 @@ -22,6 +22,8 @@ enum panvk_meta_object_key_type {
@@ -7549,16 +7550,16 @@ index 119179112bf..eda6e273282 100644
 +   PANVK_META_OBJECT_KEY_BC_DECODE_LAYOUT,
 +   PANVK_META_OBJECT_KEY_BC_DECODE_SHADER,
  };
- 
+
  static inline VkFormat
 diff --git a/src/panfrost/vulkan/panvk_physical_device.c b/src/panfrost/vulkan/panvk_physical_device.c
-index cc15fb139db..e5ed4733463 100644
+index afea575d2e8e1b503a829b81beca93a66f2e3164..f542c784f047be8e542c6c7818bdec65ab841699 100644
 --- a/src/panfrost/vulkan/panvk_physical_device.c
 +++ b/src/panfrost/vulkan/panvk_physical_device.c
-@@ -1807,6 +1807,20 @@ format_is_supported(struct panvk_physical_device *physical_device,
+@@ -1755,6 +1755,20 @@ format_is_supported(struct panvk_physical_device *physical_device,
     return true;
  }
- 
+
 +bool
 +panvk_bc_emul_enabled(const struct panvk_physical_device *physical_device)
 +{
@@ -7576,10 +7577,10 @@ index cc15fb139db..e5ed4733463 100644
  static VkFormatFeatureFlags2
  get_image_plane_format_features(struct panvk_physical_device *physical_device,
                                  VkFormat format)
-@@ -1816,6 +1830,20 @@ get_image_plane_format_features(struct panvk_physical_device *physical_device,
+@@ -1764,5 +1778,19 @@ get_image_plane_format_features(struct panvk_physical_device *physical_device,
     const struct pan_format fmt = physical_device->formats.all[pfmt];
     unsigned arch = pan_arch(physical_device->kmod.dev->props.gpu_id);
- 
+
 +   if (panvk_format_is_bc(format)) {
 +      if (!panvk_bc_emul_enabled(physical_device))
 +         return 0;
@@ -7596,11 +7597,10 @@ index cc15fb139db..e5ed4733463 100644
 +
     if (!format_is_supported(physical_device, fmt, pfmt))
        return 0;
- 
-@@ -2074,8 +2102,10 @@ panvk_GetPhysicalDeviceFormatProperties2(VkPhysicalDevice physicalDevice,
+@@ -2022,8 +2050,10 @@ panvk_GetPhysicalDeviceFormatProperties2(VkPhysicalDevice physicalDevice,
     VkFormatFeatureFlags buffer_legacy =
        vk_format_features2_to_features(buffer);
- 
+
 +   const bool optimal_only = panvk_format_is_bc(format);
 +
     pFormatProperties->formatProperties = (VkFormatProperties){
@@ -7609,7 +7609,7 @@ index cc15fb139db..e5ed4733463 100644
        .optimalTilingFeatures = tex_legacy,
        .bufferFeatures = buffer_legacy,
     };
-@@ -2083,7 +2113,7 @@ panvk_GetPhysicalDeviceFormatProperties2(VkPhysicalDevice physicalDevice,
+@@ -2031,7 +2061,7 @@ panvk_GetPhysicalDeviceFormatProperties2(VkPhysicalDevice physicalDevice,
     VkFormatProperties3 *formatProperties3 =
        vk_find_struct(pFormatProperties->pNext, FORMAT_PROPERTIES_3);
     if (formatProperties3) {
@@ -7618,10 +7618,10 @@ index cc15fb139db..e5ed4733463 100644
        formatProperties3->optimalTilingFeatures = tex;
        formatProperties3->bufferFeatures = buffer;
     }
-@@ -2272,6 +2302,19 @@ get_image_format_properties(struct panvk_physical_device *physical_device,
+@@ -2220,6 +2250,19 @@ get_image_format_properties(struct panvk_physical_device *physical_device,
     if (format_feature_flags == 0)
        goto unsupported;
- 
+
 +   if (panvk_format_is_bc(info->format) &&
 +       (info->tiling != VK_IMAGE_TILING_OPTIMAL ||
 +        info->type == VK_IMAGE_TYPE_1D ||
@@ -7639,26 +7639,26 @@ index cc15fb139db..e5ed4733463 100644
     case VK_IMAGE_TILING_LINEAR:
     case VK_IMAGE_TILING_OPTIMAL:
 diff --git a/src/panfrost/vulkan/panvk_physical_device.h b/src/panfrost/vulkan/panvk_physical_device.h
-index 317fd4648ab..f840aefcd3d 100644
+index b96880465869cbddb9be14092eb40efa92645438..d5d0c4dfa6c382c4cb3d68ce6bd33197f1d39b52 100644
 --- a/src/panfrost/vulkan/panvk_physical_device.h
 +++ b/src/panfrost/vulkan/panvk_physical_device.h
-@@ -141,6 +141,8 @@ panvk_get_max_resource_size(const struct panvk_physical_device *device);
+@@ -134,6 +134,8 @@ panvk_get_max_resource_size(const struct panvk_physical_device *device);
  VkDeviceSize
  panvk_get_max_buffer_size(const struct panvk_physical_device *device);
- 
+
 +bool panvk_bc_emul_enabled(const struct panvk_physical_device *device);
 +
  #ifdef PAN_ARCH
  void panvk_per_arch(get_physical_device_extensions)(
-    const struct panvk_physical_device *device,
+    const struct panvk_instance *instance,
 diff --git a/src/panfrost/vulkan/panvk_vX_cmd_meta.c b/src/panfrost/vulkan/panvk_vX_cmd_meta.c
-index 738b35a96fb..b858aeccac0 100644
+index 3190d1d4b404b9a7ed253b145f0769071ade6a2a..8d8b5872ccffd068f55b2e8ce723bee48e5756db 100644
 --- a/src/panfrost/vulkan/panvk_vX_cmd_meta.c
 +++ b/src/panfrost/vulkan/panvk_vX_cmd_meta.c
 @@ -13,6 +13,11 @@
  #include "csf/panvk_instr.h"
  #endif
- 
+
 +#include "bc/panvk_bc_bc6_spv.h"
 +#include "bc/panvk_bc_bc7_spv.h"
 +#include "bc/panvk_bc_rgtc_spv.h"
@@ -7667,10 +7667,10 @@ index 738b35a96fb..b858aeccac0 100644
  #include "panvk_cmd_precomp.h"
  #include "libpan.h"
  #include "libpan_copy.h"
-@@ -471,10 +476,229 @@ lower_copy_memory_to_image(
+@@ -496,10 +501,229 @@ lower_copy_memory_to_image(
     return true;
  }
- 
+
 +static void copy_memory_to_image_raw(
 +   VkCommandBuffer commandBuffer,
 +   const VkCopyDeviceMemoryImageInfoKHR *pCopyMemoryInfo);
@@ -7897,7 +7897,7 @@ index 738b35a96fb..b858aeccac0 100644
  {
     VK_FROM_HANDLE(panvk_cmd_buffer, cmdbuf, commandBuffer);
     struct panvk_device *dev = to_panvk_device(cmdbuf->vk.base.device);
-@@ -676,6 +900,37 @@ lower_copy_image(VkCommandBuffer commandBuffer,
+@@ -701,6 +925,37 @@ lower_copy_image(VkCommandBuffer commandBuffer,
  VKAPI_ATTR void VKAPI_CALL
  panvk_per_arch(CmdCopyImage2)(VkCommandBuffer commandBuffer,
                                const VkCopyImageInfo2 *pCopyImageInfo)
@@ -7936,13 +7936,13 @@ index 738b35a96fb..b858aeccac0 100644
     VK_FROM_HANDLE(panvk_cmd_buffer, cmdbuf, commandBuffer);
     struct panvk_device *dev = to_panvk_device(cmdbuf->vk.base.device);
 diff --git a/src/panfrost/vulkan/panvk_vX_image_view.c b/src/panfrost/vulkan/panvk_vX_image_view.c
-index d92e1aa8c36..46dc621f1a9 100644
+index 1363ad367164a32183d18bd0dbcbfc2958cc2700..80f25bf758a0a109330a61638a8ac7a4e47112cf 100644
 --- a/src/panfrost/vulkan/panvk_vX_image_view.c
 +++ b/src/panfrost/vulkan/panvk_vX_image_view.c
-@@ -429,6 +429,26 @@ panvk_per_arch(CreateImageView)(VkDevice _device,
+@@ -421,6 +421,26 @@ panvk_per_arch(CreateImageView)(VkDevice _device,
     else if (view->vk.aspects == VK_IMAGE_ASPECT_DEPTH_BIT)
        view->pview.format = panvk_image_depth_only_pfmt(image);
- 
+
 +   if (image->bc_emul && panvk_format_is_bc(view->vk.view_format)) {
 +      view->pview.format = vk_format_to_pipe_format(
 +         panvk_bc_decoded_format(view->vk.view_format));
@@ -7964,13 +7964,13 @@ index d92e1aa8c36..46dc621f1a9 100644
 +   }
 +
     VkImageUsageFlags2KHR tex_usage_mask = VK_IMAGE_USAGE_2_SAMPLED_BIT_KHR;
- 
+
  #if PAN_ARCH >= 9
 diff --git a/src/panfrost/vulkan/panvk_vX_physical_device.c b/src/panfrost/vulkan/panvk_vX_physical_device.c
-index 6d986830343..aa6e23ee04c 100644
+index b3c3a223ee91a5afd577b5ab6792f789d3832f38..e0d5965be23ae40e04d8f624e7d36395d7253010 100644
 --- a/src/panfrost/vulkan/panvk_vX_physical_device.c
 +++ b/src/panfrost/vulkan/panvk_vX_physical_device.c
-@@ -333,7 +333,8 @@ panvk_per_arch(get_physical_device_features)(
+@@ -334,7 +334,8 @@ panvk_per_arch(get_physical_device_features)(
        .samplerAnisotropy = true,
        .textureCompressionETC2 = has_texture_compression_etc2(device),
        .textureCompressionASTC_LDR = has_texture_compression_astc_ldr(device),

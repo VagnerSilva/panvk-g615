@@ -9,7 +9,7 @@ nir_lower_variable_initializers consumes constant_initializer after emitting
 stores in an entrypoint.
 Tested GPU: Mali-G615 MC2 (moto g86 5G, Android 16).
 Tested Kbase UAPI: CSF 1.21.
-Mesa base range: 13baeb70c066a9f82d2bcfb29f06e4865212affa (27.0.0-devel).
+Mesa base range: 27.0.0-devel (651a12d357cefc7ee30f53f6bed0422d51202040).
 Dependencies: None.
 Validation test: Recompile libpan triangle tess_gen and fused count_draw from
 unchanged SPIR-V; verify all 80 shared source bytes are initialized in each
@@ -22,12 +22,17 @@ retain shared global initializers until linking leaves a single entrypoint.
 This fixes the initializer lifetime rather than adding tessellator field
 stores or changing TLS sizes.
 
+Rebase validation: strict source application only; hardware evidence above predates this pin (pre-F2 series at 13baeb70).
+
+
+diff --git a/src/panfrost/clc/pan_compile.c b/src/panfrost/clc/pan_compile.c
+index 2502b986d478c90040c51f2e169036bf1b277628..d322fea4195fb7c1398a963f831a04ad2dd617cd 100644
 --- a/src/panfrost/clc/pan_compile.c
 +++ b/src/panfrost/clc/pan_compile.c
-@@ -133,9 +133,9 @@
+@@ -132,11 +132,11 @@ compile(void *memctx, const uint32_t *spirv, size_t spirv_size, unsigned arch)
+    /* We can't deal with constant data, get rid of it */
     nir_lower_constant_to_temp(nir);
--
-+
+
 -   /* We can go ahead and lower the rest of the constant initializers.  We do
 +   /* We can go ahead and lower the function-local constant initializers.  We do
      * this here so that nir_remove_dead_variables and split_per_member_structs
@@ -35,12 +40,14 @@ stores or changing TLS sizes.
      */
 -   NIR_PASS(_, nir, nir_lower_variable_initializers, ~0);
 +   NIR_PASS(_, nir, nir_lower_variable_initializers, nir_var_function_temp);
--
-+
+
     /* LLVM loves take advantage of the fact that vec3s in OpenCL are 16B
-@@ -378,4 +378,5 @@
+     * aligned and so it can just read/write them as vec4s.  This results in a
+@@ -378,6 +378,7 @@ main(int argc, const char **argv)
           nir_link_shader_functions(s, nir);
           NIR_PASS(_, s, nir_inline_functions);
           nir_remove_non_entrypoints(s);
 +         NIR_PASS(_, s, nir_lower_variable_initializers, ~0);
           NIR_PASS(_, s, nir_opt_deref);
+          NIR_PASS(_, s, nir_lower_vars_to_ssa);
+          NIR_PASS(_, s, nir_remove_dead_derefs);

@@ -15,15 +15,19 @@ Source/Reference: plan sec.6.1 + G52 lesson; upstream files
  patches/app-loader/files/.
 Tested GPU: none yet (Gate A static check after rebuild).
 Tested Kbase UAPI: n/a.
-Mesa base range: 26.3.0-devel (pinned 5a07217f).
+Mesa base range: 27.0.0-devel (651a12d357cefc7ee30f53f6bed0422d51202040).
 Dependencies: none.
 Validation test: scripts/validate-binary.sh --abi android asserts all
  three ICD exports visible and HMI still present.
 
+Rebase validation: strict source application only; hardware evidence above predates this pin (pre-F2 series at 13baeb70).
+
+
 diff --git a/src/vulkan/meson.build b/src/vulkan/meson.build
+index c4945c526a608db999735b57a52c0b2e8a36f4ed..04d6f0291b3506dc2263e011588eecb89861a46f 100644
 --- a/src/vulkan/meson.build
 +++ b/src/vulkan/meson.build
-@@ -9,8 +9,10 @@
+@@ -9,8 +9,10 @@ vulkan_icd_link_depends = []
  if with_platform_android
    vulkan_icd_symbols = files('vulkan-icd-android-symbols.txt')
    if with_ld_version_script

@@ -12,15 +12,24 @@ Source/Reference: https://github.com/wonderkast02/panvk-g720-kbase-csf
  only the kbase conditional appended.
 Tested GPU: none yet (build plumbing only).
 Tested Kbase UAPI: n/a.
-Mesa base range: 27.0.0-devel (pinned 13baeb70c066a9f82d2bcfb29f06e4865212affa).
+Mesa base range: 27.0.0-devel (651a12d357cefc7ee30f53f6bed0422d51202040).
 Dependencies: 001-meson-kmds-option.patch (panfrost_kmds variable).
 Validation test: meson setup + ninja build of pankmod_lib with kbase.
 
+Rebase validation: strict source application only; hardware evidence above predates this pin (pre-F2 series at 13baeb70).
+
+
 diff --git a/src/panfrost/lib/kmod/meson.build b/src/panfrost/lib/kmod/meson.build
+index 20ee6db8dbd8d58ab0e0c223c0be067bb7e0fefd..5a9f31bfd5e2eebb76c8aa445a4f01b77bbf35e0 100644
 --- a/src/panfrost/lib/kmod/meson.build
 +++ b/src/panfrost/lib/kmod/meson.build
-@@ -13,1 +13,5 @@
+@@ -10,6 +10,9 @@ libpankmod_lib_code = [
+   'panthor_kmod.c',
+ ]
+
 +if panfrost_kmds.contains('kbase')
 +  libpankmod_lib_code += 'kbase_kmod.c'
 +endif
  if with_panfrost_vdrm
+   libpankmod_lib_inc += [inc_virtio_gpu, inc_virtio_vdrm, include_directories('virtio')]
+   libpankmod_lib_args += '-DHAVE_PANFROST_VDRM'

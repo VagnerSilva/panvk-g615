@@ -7,10 +7,13 @@ Purpose: Restrict the compiled and registered physical KMD backends to those
 Source/Reference: Repository panfrost-kmds option and libpankmod backend table.
 Tested GPU: none for this patch.
 Tested Kbase UAPI: not tested.
-Mesa base range: 27.0.0-devel (13baeb70c066a9f82d2bcfb29f06e4865212affa).
+Mesa base range: 27.0.0-devel (651a12d357cefc7ee30f53f6bed0422d51202040).
 Dependencies: kbase-common 001, 002, 003.
 Validation test: strict series replay; Kbase-only cross-build and static symbol
  check; build the default DRM backend selection and virtual backend objects.
+
+Rebase validation: strict source application only; hardware evidence above predates this pin (pre-F2 series at 13baeb70).
+
 
 diff --git a/src/panfrost/lib/kmod/meson.build b/src/panfrost/lib/kmod/meson.build
 index 5a9f31bfd5e2eebb76c8aa445a4f01b77bbf35e0..391f8a52f4fc3cf7c8e5b6e1b90ad1cac09c0314 100644
@@ -23,8 +26,7 @@ index 5a9f31bfd5e2eebb76c8aa445a4f01b77bbf35e0..391f8a52f4fc3cf7c8e5b6e1b90ad1ca
 -  'panfrost_kmod.c',
 -  'panthor_kmod.c',
  ]
--
-+
+
 +if panfrost_kmds.contains('panfrost') or with_panfrost_vdrm
 +  libpankmod_lib_code += 'panfrost_kmod.c'
 +endif
@@ -35,14 +37,13 @@ index 5a9f31bfd5e2eebb76c8aa445a4f01b77bbf35e0..391f8a52f4fc3cf7c8e5b6e1b90ad1ca
    libpankmod_lib_code += 'kbase_kmod.c'
  endif
 diff --git a/src/panfrost/lib/kmod/pan_kmod.c b/src/panfrost/lib/kmod/pan_kmod.c
-index 25ed68fef78e292a0b59c36735d47d4f90e25eff..e82f05468243051d26006e0e2f6dc97d9d74dc8a 100644
+index 1b740fff8fa158f11545b4de0db086381ab07e27..db6d9b494a87fb918ae1a262049e77a4ff0cee6a 100644
 --- a/src/panfrost/lib/kmod/pan_kmod.c
 +++ b/src/panfrost/lib/kmod/pan_kmod.c
 @@ -13,8 +13,12 @@
  #include "pan_kmod.h"
  #include "pan_kmod_backend.h"
--
-+
+
 +#if defined(HAVE_PAN_KMOD_PANFROST)
  extern const struct pan_kmod_ops panfrost_kmod_ops;
 +#endif

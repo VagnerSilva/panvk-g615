@@ -19,26 +19,31 @@ Source/Reference: https://github.com/wonderkast02/panvk-g720-kbase-csf
  zero removed lines.
 Tested GPU: Poco X6 Pro / G615 (Gate G needs it).
 Tested Kbase UAPI: n/a (gralloc path).
-Mesa base range: 27.0.0-devel (pinned 13baeb70c066).
+Mesa base range: 27.0.0-devel (651a12d357cefc7ee30f53f6bed0422d51202040).
 Dependencies: none.
 Validation test: Gate G (AHB import shows real modifier, no crash).
 
+Rebase validation: strict source application only; hardware evidence above predates this pin (pre-F2 series at 13baeb70).
+
+
+diff --git a/src/util/u_gralloc/u_gralloc_fallback.c b/src/util/u_gralloc/u_gralloc_fallback.c
+index 44fb32d8cfd5caf3127ac3cb6bc86f18917df596..06c5eafabd8acd9d1340fb2fa9f8b5060f08b751 100644
 --- a/src/util/u_gralloc/u_gralloc_fallback.c
 +++ b/src/util/u_gralloc/u_gralloc_fallback.c
 @@ -5,6 +5,9 @@
   * SPDX-License-Identifier: MIT
   */
- 
+
 +#include <limits.h>
 +#include <stdlib.h>
 +#include <pthread.h>
  #include "u_gralloc_internal.h"
- 
+
  #include <hardware/gralloc.h>
-@@ -41,6 +44,269 @@
+@@ -41,6 +44,269 @@ get_native_buffer_fds(const native_handle_t *handle, int fds[3])
     return handle->numFds;
  }
- 
+
 +
 +typedef const native_handle_t *panvk_v19_buffer_handle_t;
 +typedef int32_t (*panvk_v19_import_fn)(const native_handle_t *, panvk_v19_buffer_handle_t *);
@@ -305,10 +310,10 @@ Validation test: Gate G (AHB import shows real modifier, no crash).
  static int
  fallback_gralloc_get_yuv_info(struct u_gralloc *gralloc,
                                struct u_gralloc_buffer_handle *hnd,
-@@ -156,6 +422,15 @@
+@@ -156,5 +422,14 @@ fallback_gralloc_get_buffer_info(struct u_gralloc *gralloc,
     }
  #endif
- 
+
 +
 +
 +   int stable_ret = panvk_v19_query_mapper(hnd->handle, out);
@@ -320,4 +325,3 @@ Validation test: Gate G (AHB import shows real modifier, no crash).
 +
     return 0;
  }
- 
