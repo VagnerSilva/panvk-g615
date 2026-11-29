@@ -87,7 +87,7 @@ diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/c
 index d01faed..b0d1156 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-@@ -5508,6 +5508,24 @@ gpu_prerast_chunk_loop(struct panvk_cmd_buffer *cmdbuf,
+@@ -5970,6 +5970,24 @@ gpu_prerast_chunk_loop(struct panvk_cmd_buffer *cmdbuf,
                        indirect ? draw->indirect.draw_index : 0);
     cs_wait_slots(b, dev->csf.sb.all_iters_mask);
  
@@ -112,7 +112,7 @@ index d01faed..b0d1156 100644
     /* No C-level exit from a cs_while body, it would leave the block open.
      * Allocation failures are recorded on the command buffer instead. */
     bool ok = true;
-@@ -5593,6 +5611,59 @@ gpu_prerast_chunk_loop(struct panvk_cmd_buffer *cmdbuf,
+@@ -6055,5 +6073,59 @@ gpu_prerast_chunk_loop(struct panvk_cmd_buffer *cmdbuf,
        vk_command_buffer_set_error(&cmdbuf->vk, VK_ERROR_OUT_OF_DEVICE_MEMORY);
  }
  
@@ -169,10 +169,10 @@ index d01faed..b0d1156 100644
 +   return true;
 +}
 +
- /* Returns true if the draw was split into draws that fit the arena. */
++/* Returns true if the draw was split into draws that fit the arena. */
  static bool
  gpu_prerast_split(struct panvk_cmd_buffer *cmdbuf,
-@@ -5622,12 +5693,20 @@ gpu_prerast_split(struct panvk_cmd_buffer *cmdbuf,
+@@ -6083,12 +6155,20 @@ gpu_prerast_split(struct panvk_cmd_buffer *cmdbuf,
     if (draw->prim == MESA_PRIM_PATCHES)
        return false;
  
@@ -195,7 +195,7 @@ index d01faed..b0d1156 100644
        for (uint32_t i = 0; i < draw->instance.count; i += step) {
           chunk.instance.base = draw->instance.base + i;
           chunk.instance.count = MIN2(step, draw->instance.count - i);
-@@ -5636,9 +5715,14 @@ gpu_prerast_split(struct panvk_cmd_buffer *cmdbuf,
+@@ -6097,9 +6177,14 @@ gpu_prerast_split(struct panvk_cmd_buffer *cmdbuf,
        return true;
     }
  

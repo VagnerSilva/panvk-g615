@@ -1,0 +1,41 @@
+From: PanVK G615 Migration <panvk-migration@localhost>
+Subject: [PATCH] panvk: check effective flags in BC image format queries
+
+Purpose: Apply BC image restrictions to the effective extended create and
+usage flags, including their replacement of legacy fields when flags2 are
+present, instead of consulting only VkPhysicalDeviceImageFormatInfo2 fields.
+Source/Reference: https://gitlab.freedesktop.org/mesa/mesa/-/commit/651a12d357cefc7ee30f53f6bed0422d51202040; vk_image_format_info_2_flags and vk_image_format_info_2_usage.
+Tested GPU: NOT EXECUTED.
+Tested Kbase UAPI: Not applicable; no UAPI change.
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040.
+Dependencies: Rebased csf-v11/150 through 241; no F3 sync dependency.
+Validation test: Source-backed host test exercises all rejected BC flags and
+usages, legacy fields, extended-field precedence, tiling and non-BC controls.
+
+diff --git a/src/panfrost/vulkan/panvk_physical_device.c b/src/panfrost/vulkan/panvk_physical_device.c
+index b4ba56a93959fbbd0d6ac68c68df51d5dba5b7b9..22cb54df76a52193ba5b800f8678e24323535cbb 100644
+--- a/src/panfrost/vulkan/panvk_physical_device.c
++++ b/src/panfrost/vulkan/panvk_physical_device.c
+@@ -2476,14 +2476,14 @@ get_image_format_properties(struct panvk_physical_device *physical_device,
+    if (panvk_format_is_bc(info->format) &&
+        (info->tiling != VK_IMAGE_TILING_OPTIMAL ||
+         info->type == VK_IMAGE_TYPE_1D ||
+-        (info->flags & (VK_IMAGE_CREATE_SPARSE_BINDING_BIT |
+-                        VK_IMAGE_CREATE_SPARSE_RESIDENCY_BIT |
+-                        VK_IMAGE_CREATE_SPARSE_ALIASED_BIT |
+-                        VK_IMAGE_CREATE_DISJOINT_BIT)) ||
+-        (info->usage & (VK_IMAGE_USAGE_HOST_TRANSFER_BIT |
+-                        VK_IMAGE_USAGE_STORAGE_BIT |
+-                        VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+-                        VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT))))
++        (image_flags & (VK_IMAGE_CREATE_2_SPARSE_BINDING_BIT_KHR |
++                        VK_IMAGE_CREATE_2_SPARSE_RESIDENCY_BIT_KHR |
++                        VK_IMAGE_CREATE_2_SPARSE_ALIASED_BIT_KHR |
++                        VK_IMAGE_CREATE_2_DISJOINT_BIT_KHR)) ||
++        (image_usage & (VK_IMAGE_USAGE_2_HOST_TRANSFER_BIT_KHR |
++                        VK_IMAGE_USAGE_2_STORAGE_BIT_KHR |
++                        VK_IMAGE_USAGE_2_COLOR_ATTACHMENT_BIT_KHR |
++                        VK_IMAGE_USAGE_2_INPUT_ATTACHMENT_BIT_KHR))))
+       goto unsupported;
+ 
+    switch (info->tiling) {

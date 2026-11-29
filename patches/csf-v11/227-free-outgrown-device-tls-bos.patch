@@ -26,7 +26,7 @@ diff --git a/src/panfrost/vulkan/csf/panvk_cmd_buffer.h b/src/panfrost/vulkan/cs
 index c1c24d60..fe562fee 100644
 --- a/src/panfrost/vulkan/csf/panvk_cmd_buffer.h
 +++ b/src/panfrost/vulkan/csf/panvk_cmd_buffer.h
-@@ -642,6 +642,11 @@ struct panvk_cmd_buffer {
+@@ -660,6 +660,11 @@ struct panvk_cmd_buffer {
     /* csf-v11/201: BC raw stores (struct panvk_bc_raw *) this command buffer
      * reads or writes, released when it is reset or freed. */
     struct util_dynarray bc_raw_refs;
@@ -113,7 +113,7 @@ index 157a1ed2..964a8d0d 100644
     simple_mtx_unlock(&dev->tls.lock);
  
     if (!addr)
-@@ -1053,6 +1096,7 @@ panvk_reset_cmdbuf(struct vk_command_buffer *vk_cmdbuf,
+@@ -1072,6 +1115,7 @@ panvk_reset_cmdbuf(struct vk_command_buffer *vk_cmdbuf,
  
     /* Not pending any more: BC timestamps are final. */
     panvk_per_arch(cmd_bc_release)(cmdbuf);
@@ -121,7 +121,7 @@ index 157a1ed2..964a8d0d 100644
  
     panvk_pool_reset(&cmdbuf->cs_pool);
     panvk_pool_reset(&cmdbuf->desc_pool);
-@@ -1090,6 +1134,8 @@ panvk_destroy_cmdbuf(struct vk_command_buffer *vk_cmdbuf)
+@@ -1109,6 +1153,8 @@ panvk_destroy_cmdbuf(struct vk_command_buffer *vk_cmdbuf)
        cs_builder_fini(&cmdbuf->state.cs[i].builder);
  
     panvk_per_arch(cmd_bc_release)(cmdbuf);

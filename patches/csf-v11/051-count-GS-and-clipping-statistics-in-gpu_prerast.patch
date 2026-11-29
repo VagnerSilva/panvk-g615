@@ -3,18 +3,19 @@ Subject: [PATCH csf-v11 051] panvk: count GS and clipping statistics in gpu_prer
 Generated-by: LLM
 
 Purpose: Count geometry and clipping work in GPU prerast; biblioklept
-Source/Reference: local fix, work/mesa d891837d442
-Tested GPU: Mali-G615 MC6 (0xb8a31030, PAN_ARCH 11)
-Tested Kbase UAPI: 1.21
-Mesa base range: 5a07217f034b3e50d8c7c7794f97a2df1742613b
+Source/Reference: local fix, work/mesa d891837d442 (historical)
+Tested GPU: historical Mali-G615 MC6 (0xb8a31030, PAN_ARCH 11; not revalidated)
+Tested Kbase UAPI: historical 1.21 (not revalidated)
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040 + csf-v11/050
 Dependencies: csf-v11/050
-Validation test: pipeline statistics smoke 12/12; integrated build NINJA_RC=0
+Validation test: strict post-050 replay without offsets/fuzz; historical
+  pipeline statistics smoke 12/12 and integrated build (not rerun)
 
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-index 06ce34fe394..23cdf6c7bda 100644
+index fa6a0b7a07cb69499a43e410ddce56ca6dee67a5..33f99dea7f43ea8c01a4ff3dea7984e09766e7f8 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-@@ -3683,6 +3683,19 @@ gpu_prerast_gs_run(struct panvk_cmd_buffer *cmdbuf,
+@@ -4148,6 +4148,19 @@ gpu_prerast_gs_run(struct panvk_cmd_buffer *cmdbuf,
                cmdbuf->vk.dynamic_graphics_state.rs.provoking_vertex ==
                   VK_PROVOKING_VERTEX_MODE_LAST_VERTEX_EXT);
     STORE_GS32(prim_id_base, source->gpu_prerast_prim_base);
@@ -35,7 +36,7 @@ index 06ce34fe394..23cdf6c7bda 100644
  #undef STORE_GS64
  
 diff --git a/src/panfrost/vulkan/panvk_gpu_prerast.h b/src/panfrost/vulkan/panvk_gpu_prerast.h
-index bd2e30a9c54..e6069d60d68 100644
+index bd2e30a9c545880c659cb32b51512f4dea33062a..e6069d60d687ca8bea2df33ed8daff15c8730743 100644
 --- a/src/panfrost/vulkan/panvk_gpu_prerast.h
 +++ b/src/panfrost/vulkan/panvk_gpu_prerast.h
 @@ -143,6 +143,10 @@ struct panvk_gpu_prerast_gs_params {
@@ -50,10 +51,10 @@ index bd2e30a9c54..e6069d60d68 100644
  
  static_assert(PANVK_GPU_PRERAST_GS_PARAMS_OFFSET +
 diff --git a/src/panfrost/vulkan/panvk_vX_shader.c b/src/panfrost/vulkan/panvk_vX_shader.c
-index ade8419b26f..ebfe1149b55 100644
+index 229748ec8e3ce27fe86fce8537b16c8883e64278..31f3d1a60bbf0edc4a8da80ad9ecaab9c3c96579 100644
 --- a/src/panfrost/vulkan/panvk_vX_shader.c
 +++ b/src/panfrost/vulkan/panvk_vX_shader.c
-@@ -1216,6 +1216,10 @@ struct panvk_gs_lower_state {
+@@ -1310,6 +1310,10 @@ struct panvk_gs_lower_state {
     const struct panvk_gpu_prerast_gs_info *gs;
     nir_variable *vcount;
     nir_variable *ipos;
@@ -64,7 +65,7 @@ index ade8419b26f..ebfe1149b55 100644
     nir_def *vin[6];
     unsigned nvin;
     nir_def *inst;
-@@ -1365,6 +1369,17 @@ panvk_gs_lower_intr(nir_builder *b, nir_intrinsic_instr *intr, void *data)
+@@ -1459,6 +1463,17 @@ panvk_gs_lower_intr(nir_builder *b, nir_intrinsic_instr *intr, void *data)
           nir_pop_if(b, NULL);
           nir_store_var(b, s->ipos, nir_iadd_imm(b, ip, 1), 1);
           nir_store_var(b, s->vcount, nir_iadd_imm(b, vc, 1), 1);
@@ -82,7 +83,7 @@ index ade8419b26f..ebfe1149b55 100644
        }
        nir_pop_if(b, NULL);
        return true;
-@@ -1376,6 +1391,7 @@ panvk_gs_lower_intr(nir_builder *b, nir_intrinsic_instr *intr, void *data)
+@@ -1470,6 +1485,7 @@ panvk_gs_lower_intr(nir_builder *b, nir_intrinsic_instr *intr, void *data)
           return true;
        nir_store_var(b, s->ipos, nir_iadd_imm(b, nir_load_var(b, s->ipos), 1),
                      1);
@@ -90,7 +91,7 @@ index ade8419b26f..ebfe1149b55 100644
        return true;
     }
  
-@@ -1447,6 +1463,9 @@ panvk_gpu_prerast_lower_gs(nir_shader *nir,
+@@ -1541,6 +1557,9 @@ panvk_gpu_prerast_lower_gs(nir_shader *nir,
     };
     s.vcount = nir_local_variable_create(impl, glsl_uint_type(), "gs_vcount");
     s.ipos = nir_local_variable_create(impl, glsl_uint_type(), "gs_ipos");
@@ -100,7 +101,7 @@ index ade8419b26f..ebfe1149b55 100644
  
     nir_def *gid = nir_load_global_invocation_id(b, 32);
     nir_def *j = nir_channel(b, gid, 0);
-@@ -1688,11 +1707,34 @@ panvk_gpu_prerast_lower_gs(nir_shader *nir,
+@@ -1782,11 +1801,34 @@ panvk_gpu_prerast_lower_gs(nir_shader *nir,
  
     nir_store_var(b, s.vcount, zero, 1);
     nir_store_var(b, s.ipos, zero, 1);

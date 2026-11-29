@@ -13,14 +13,30 @@ diff --git a/src/panfrost/vulkan/panvk_vX_shader.c b/src/panfrost/vulkan/panvk_v
 index 44a389bdc496f52a31890beda7aefaf8105131a2..549160add8927ea2c43af20915341ac489a58f09 100644
 --- a/src/panfrost/vulkan/panvk_vX_shader.c
 +++ b/src/panfrost/vulkan/panvk_vX_shader.c
-@@ -3559,8 +3559,8 @@
+@@ -3693,18 +3693,20 @@
+          struct pan_varying_layout varying_layout;
+-         pan_varying_collect_formats(&varying_layout, nir, PAN_ARCH,
+-                                     v == PANVK_VS_VARIANT_SW);
+-         pan_build_varying_layout_compact(&varying_layout, nir, PAN_ARCH);
+-         variant_inputs.varying_layout = &varying_layout;
++         if (!gpu_lower && !vp_loc) {
++            pan_varying_collect_formats(&varying_layout, nir, PAN_ARCH,
++                                        v == PANVK_VS_VARIANT_SW);
++            pan_build_varying_layout_compact(&varying_layout, nir, PAN_ARCH);
++            variant_inputs.varying_layout = &varying_layout;
++         }
+ 
  #if PAN_ARCH >= 10
+          if (v == PANVK_VS_VARIANT_HW) {
+             shader->gpu_prerast.io.varyings = varying_layout;
+             shader->gpu_prerast.io.varying_count = nir->num_outputs;
+          }
           if (vp_loc) {
              shader->gpu_prerast.vp_scissor_loc = vp_loc;
--            pan_varying_collect_formats(&vp_layout, nir, inputs.gpu_id);
--            pan_build_varying_layout_compact(&vp_layout, nir, inputs.gpu_id);
-+            pan_varying_collect_formats(&vp_layout, nir, inputs.arch);
-+            pan_build_varying_layout_compact(&vp_layout, nir, inputs.arch);
-             inputs.varying_layout = &vp_layout;
-             inputs.skip_viewport_transform = true;
+-            pan_varying_collect_formats(&vp_layout, nir, variant_inputs.gpu_id);
+-            pan_build_varying_layout_compact(&vp_layout, nir, variant_inputs.gpu_id);
++            pan_varying_collect_formats(&vp_layout, nir, PAN_ARCH, false);
++            pan_build_varying_layout_compact(&vp_layout, nir, PAN_ARCH);
+             variant_inputs.varying_layout = &vp_layout;
+             variant_inputs.skip_viewport_transform = true;
           } else if (v == PANVK_VS_VARIANT_GPU_PASSTHROUGH) {

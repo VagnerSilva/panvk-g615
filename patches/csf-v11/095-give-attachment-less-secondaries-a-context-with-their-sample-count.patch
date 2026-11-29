@@ -24,18 +24,15 @@ diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/c
 index 7f765a2c507..da41abcabf9 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-@@ -3051,12 +3051,19 @@ prepare_draw(struct panvk_cmd_buffer *cmdbuf,
+@@ -3329,8 +3329,19 @@ prepare_draw(struct panvk_cmd_buffer *cmdbuf,
         */
        if (!cmdbuf->state.gfx.render.bound_attachments) {
           assert(rasterization_samples > 0);
--         /* ponytail: only split a render context this command buffer owns;
--          * inherited contexts (secondaries, cross-cmdbuf resume) keep the
--          * sample count they were created with.
 +         /* Secondaries cannot change the context they run in, see
 +          * vmr_samples. A primary can when it knows the count of its context:
 +          * its own, or one it suspended and resumed. A context from another
 +          * command buffer has fb->sample_count 0 and keeps its count.
-           */
++          */
 -         if (!inherits_render_ctx(cmdbuf) && fb->sample_count != 0 &&
 -             fb->sample_count != rasterization_samples) {
 +         if (cmdbuf->vk.level == VK_COMMAND_BUFFER_LEVEL_SECONDARY) {
@@ -49,7 +46,7 @@ index 7f765a2c507..da41abcabf9 100644
              result = split_render_ctx(cmdbuf);
              if (result != VK_SUCCESS)
                 return result;
-@@ -5755,7 +5762,30 @@ panvk_per_arch(cmd_prepare_exec_cmd_for_draws)(
+@@ -6251,7 +6262,30 @@ panvk_per_arch(cmd_prepare_exec_cmd_for_draws)(
     if (!(secondary->flags & VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT))
        return VK_SUCCESS;
  
@@ -81,7 +78,7 @@ index 7f765a2c507..da41abcabf9 100644
        enum u_tristate first_provoking_vertex =
           secondary->state.gfx.render.first_provoking_vertex;
        set_provoking_vertex_mode(primary, first_provoking_vertex);
-@@ -6013,6 +6043,8 @@ panvk_per_arch(cmd_inherit_render_state)(
+@@ -6509,6 +6543,8 @@ panvk_per_arch(cmd_inherit_render_state)(
        return;
  
     assert(pBeginInfo->pInheritanceInfo);
@@ -94,7 +91,7 @@ diff --git a/src/panfrost/vulkan/panvk_cmd_draw.h b/src/panfrost/vulkan/panvk_cm
 index 8fc677e1e59..d88b68478a9 100644
 --- a/src/panfrost/vulkan/panvk_cmd_draw.h
 +++ b/src/panfrost/vulkan/panvk_cmd_draw.h
-@@ -110,6 +110,13 @@ struct panvk_rendering_state {
+@@ -111,6 +111,13 @@ struct panvk_rendering_state {
      * inherited context, and the primary command buffer needs to know. */
     bool invalidate_inherited_ctx;
  

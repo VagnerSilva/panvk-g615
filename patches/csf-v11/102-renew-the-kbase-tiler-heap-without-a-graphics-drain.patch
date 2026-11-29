@@ -31,7 +31,7 @@ diff --git a/src/panfrost/vulkan/csf/panvk_queue.h b/src/panfrost/vulkan/csf/pan
 index 37e87c2..1cab196 100644
 --- a/src/panfrost/vulkan/csf/panvk_queue.h
 +++ b/src/panfrost/vulkan/csf/panvk_queue.h
-@@ -97,6 +97,10 @@ struct panvk_subqueue {
+@@ -98,6 +98,10 @@ struct panvk_subqueue {
        uint32_t last_flush_id;
        uint64_t last_stream_addr;
  
@@ -42,7 +42,7 @@ index 37e87c2..1cab196 100644
        struct panvk_priv_mem init_cs;
        uint64_t init_stream_addr;
        uint32_t init_stream_size;
-@@ -138,12 +142,13 @@ struct panvk_gpu_queue {
+@@ -139,12 +143,13 @@ struct panvk_gpu_queue {
     uint32_t kbase_tiler_submit_count;
     uint64_t kbase_tiler_work_count;
     uint64_t kbase_gpu_waits[PANVK_SUBQUEUE_COUNT][PANVK_SUBQUEUE_COUNT];
@@ -116,7 +116,7 @@ index 86dbf2f..262b218 100644
  
           /* Initialize the ringbuf */
           cs_ctx->render.desc_ringbuf = (struct panvk_cs_desc_ringbuf){
-@@ -2189,10 +2218,10 @@ cleanup_tiler(struct panvk_gpu_queue *queue)
+@@ -2202,10 +2231,10 @@ cleanup_tiler(struct panvk_gpu_queue *queue)
  
  #ifdef HAVE_PAN_KMOD_KBASE
  /* Destroy the heap context retired by the previous renewal, provided every
@@ -131,7 +131,7 @@ index 86dbf2f..262b218 100644
   * it any earlier lets kbase free (and the custom-VA allocator reuse) its
   * chunks while a CS HEAP_SET register can still point at them: the firmware
   * then walks whatever now lives at the old chunk VAs as a chunk list and
-@@ -2207,9 +2236,9 @@ kbase_try_destroy_retired_heap(struct panvk_gpu_queue *queue)
+@@ -2220,9 +2249,9 @@ kbase_try_destroy_retired_heap(struct panvk_gpu_queue *queue)
     if (!queue->kbase_retired_heap.ctx)
        return true;
  
@@ -143,7 +143,7 @@ index 86dbf2f..262b218 100644
            queue->kbase_retired_heap.frag_jobs)
        return false;
  
-@@ -2230,10 +2259,11 @@ kbase_renew_tiler_heap(struct panvk_gpu_queue *queue)
+@@ -2243,10 +2272,11 @@ kbase_renew_tiler_heap(struct panvk_gpu_queue *queue)
     uint64_t new_ctx, first_chunk;
  
     /* Hold at most one retired context: if the previous one is still
@@ -158,7 +158,7 @@ index 86dbf2f..262b218 100644
  
     if (kbase_kmod_csf_tiler_heap_create(
            dev->kmod.dev, tiler_heap->chunk_size,
-@@ -2246,13 +2276,16 @@ kbase_renew_tiler_heap(struct panvk_gpu_queue *queue)
+@@ -2259,13 +2289,16 @@ kbase_renew_tiler_heap(struct panvk_gpu_queue *queue)
     uint64_t old_ctx = tiler_heap->context.dev_addr;
     tiler_heap->context.dev_addr = new_ctx;
  
@@ -177,7 +177,7 @@ index 86dbf2f..262b218 100644
  
     queue->kbase_retired_heap.ctx = old_ctx;
     queue->kbase_retired_heap.vt_jobs =
-@@ -2736,29 +2769,6 @@ kbase_wait_sync_targets(
+@@ -2753,29 +2786,6 @@ kbase_wait_sync_targets(
     return VK_SUCCESS;
  }
  
@@ -207,7 +207,7 @@ index 86dbf2f..262b218 100644
  /* Incoming CPU syncs are resolved before emission.  The new work itself is
   * only published here; completion is represented by the seqno snapshot and
   * consumed later by fence/semaphore waits. */
-@@ -2874,21 +2884,37 @@ panvk_queue_submit_ioctl_kbase(struct panvk_queue_submit *submit,
+@@ -2891,21 +2901,37 @@ panvk_queue_submit_ioctl_kbase(struct panvk_queue_submit *submit,
         (queue->kbase_tiler_submit_count >=
             kbase_tiler_heap_renew_interval() ||
          (renew_work && queue->kbase_tiler_work_count >= renew_work))) {

@@ -315,7 +315,7 @@ diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/c
 index 7b99e028de3..7f765a2c507 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-@@ -3649,6 +3649,10 @@ static bool gpu_prerast_vp_prepare(struct panvk_cmd_buffer *cmdbuf,
+@@ -4140,6 +4140,10 @@ static bool gpu_prerast_vp_prepare(struct panvk_cmd_buffer *cmdbuf,
                                     uint64_t arena,
                                     const struct panvk_draw_info *source,
                                     struct panlib_vp_runs_launch_args *args);
@@ -326,7 +326,7 @@ index 7b99e028de3..7f765a2c507 100644
  
  static void
  gpu_prerast_wait_compute(struct panvk_cmd_buffer *cmdbuf)
-@@ -4279,10 +4283,21 @@ gpu_prerast_draw(struct panvk_cmd_buffer *cmdbuf,
+@@ -4737,10 +4741,21 @@ gpu_prerast_draw(struct panvk_cmd_buffer *cmdbuf,
  {
     struct panvk_device *dev = to_panvk_device(cmdbuf->vk.base.device);
     const struct panvk_shader *shader = cmdbuf->state.gfx.vs.shader;
@@ -349,7 +349,7 @@ index 7b99e028de3..7f765a2c507 100644
     uint64_t arena = panvk_priv_mem_dev_addr(dev->gpu_prerast_arena);
     uint64_t records = arena + PANVK_GPU_PRERAST_RECORD_OFFSET;
     uint64_t indices = arena + PANVK_GPU_PRERAST_INDEX_OFFSET;
-@@ -5297,18 +5312,278 @@ gpu_prerast_wanted(const struct panvk_cmd_buffer *cmdbuf,
+@@ -5755,13 +5770,277 @@ gpu_prerast_wanted(const struct panvk_cmd_buffer *cmdbuf,
             cmdbuf->state.gfx.vs.shader->gpu_prerast.has_side_effects);
  }
  
@@ -616,7 +616,6 @@ index 7b99e028de3..7f765a2c507 100644
 +      vk_command_buffer_set_error(&cmdbuf->vk, VK_ERROR_OUT_OF_DEVICE_MEMORY);
 +}
 +
- /* Returns true if the draw was split into draws that fit the arena. */
  static bool
  gpu_prerast_split(struct panvk_cmd_buffer *cmdbuf,
                    const struct panvk_draw_info *draw)
@@ -625,15 +624,12 @@ index 7b99e028de3..7f765a2c507 100644
 -   const struct panvk_shader *gs = cmdbuf->state.gfx.gs.shader;
     struct panvk_draw_info chunk = *draw;
  
--   /* ponytail: indirect draws are lowered one at a time, and the arena caps
--    * in the kernels truncate an indirect draw that exceeds them. A CS loop
--    * over GPU-side chunks is the upgrade path if that shows up.
 +   /* A single indirect draw is chunked on the GPU, see
 +    * gpu_prerast_chunk_loop().
-     */
++    */
     if (draw->indirect.buffer_dev_addr) {
        if (draw->indirect.draw_count <= 1)
-@@ -5323,12 +5598,7 @@ gpu_prerast_split(struct panvk_cmd_buffer *cmdbuf,
+@@ -5776,12 +6055,7 @@ gpu_prerast_split(struct panvk_cmd_buffer *cmdbuf,
        return true;
     }
  
@@ -647,7 +643,7 @@ index 7b99e028de3..7f765a2c507 100644
  
     /* Tessellation chunks on the GPU, see gpu_prerast_tess(). */
     if (draw->prim == MESA_PRIM_PATCHES)
-@@ -5348,34 +5618,9 @@ gpu_prerast_split(struct panvk_cmd_buffer *cmdbuf,
+@@ -5801,30 +6075,9 @@ gpu_prerast_split(struct panvk_cmd_buffer *cmdbuf,
        return true;
     }
  
@@ -676,16 +672,13 @@ index 7b99e028de3..7f765a2c507 100644
 -      align = overlap = 2;
 -      break;
 -   default:
--      /* ponytail: fans and triangle strips with adjacency are not split by
--       * vertex range, the kernels need a first-vertex/strip-end input for
--       * that.
 +   if (!gpu_prerast_chunkable(draw->prim)) {
 +      /* ponytail: fans are not split by vertex range, the kernels need a
 +       * first-vertex input for that.
-        */
++       */
        if (!gpu_prerast_needed(cmdbuf, draw))
           return false;
-@@ -5383,19 +5628,23 @@ gpu_prerast_split(struct panvk_cmd_buffer *cmdbuf,
+@@ -5832,16 +6085,23 @@ gpu_prerast_split(struct panvk_cmd_buffer *cmdbuf,
        return true;
     }
  
@@ -693,9 +686,6 @@ index 7b99e028de3..7f765a2c507 100644
 +
     const uint32_t step =
        max_verts > overlap ? (max_verts - overlap) / align * align : 0;
--   /* ponytail: restart segments would straddle chunks, a restart-aware split
--    * needs the segment starts, which live in the index buffer.
--    */
 -   if (!step || (overlap && draw->index.index_size &&
 -                 draw->index.restart_enable)) {
 +   if (!step) {

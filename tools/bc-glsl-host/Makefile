@@ -10,7 +10,7 @@ O ?= out
 REF = -DHAVE_PTHREAD -DUTIL_ARCH_LITTLE_ENDIAN=1 -DUTIL_ARCH_BIG_ENDIAN=0 \
       -include stdlib.h -I$(MESA)/src -I$(MESA)/include
 
-all: $(O)/test_bc6 $(O)/test_bc7
+all: $(O)/test_bc6 $(O)/test_bc6_sign $(O)/test_bc7
 
 $(O)/ref_bptc.o: ref_bptc.c
 	@mkdir -p $(O)
@@ -31,6 +31,8 @@ $(O)/bc6blk.cpp: $(BC)/panvk_bc_bc6.comp glsl2cpp.py
 	python3 glsl2cpp.py $< bc6blk PANVK_BC_BLOCK > $@
 $(O)/test_bc6: test_bc6.cpp $(O)/bc6tex.cpp $(O)/bc6blk.cpp glsl_shim.hpp $(REFO)
 	g++ $(CXXFLAGS) $< $(REFO) -lm -o $@
+$(O)/test_bc6_sign: test_bc6_sign.cpp $(O)/bc6tex.cpp glsl_shim.hpp $(REFO)
+	g++ $(CXXFLAGS) $< $(REFO) -lm -o $@
 
 $(O)/bc7tex.cpp: $(BC)/panvk_bc_bc7.comp glsl2cpp.py
 	@mkdir -p $(O)
@@ -43,6 +45,7 @@ $(O)/test_bc7: test_bc7.cpp $(O)/bc7tex.cpp $(O)/bc7fast.cpp glsl_shim.hpp $(REF
 
 run: all
 	$(O)/test_bc6
+	$(O)/test_bc6_sign
 	$(O)/test_bc7
 
 clean:

@@ -48,7 +48,7 @@ index 12661b10e508b830eeda9eaa0a2361cb18efd1bb..69ad3d64e007581ed41b4819e1e803b6
  csf_inc_dir = ['csf']
  csf_files = [
    'csf/panvk_gpu_prerast.c',
-@@ -143,7 +143,7 @@
+@@ -144,7 +144,7 @@
    sha1_h,
  ]
  
@@ -119,7 +119,7 @@ diff --git a/src/panfrost/vulkan/panvk_physical_device.c b/src/panfrost/vulkan/p
 index 758faab61eca8303ace9695a08cae1c622b278f6..70b0a92da891435a904f23d8b4dce2619b02bb82 100644
 --- a/src/panfrost/vulkan/panvk_physical_device.c
 +++ b/src/panfrost/vulkan/panvk_physical_device.c
-@@ -75,13 +75,7 @@
+@@ -76,13 +76,7 @@
     void panvk_v##_ver##_destroy_device(                                        \
        struct panvk_device *device, const VkAllocationCallbacks *pAllocator)
  
@@ -133,7 +133,7 @@ index 758faab61eca8303ace9695a08cae1c622b278f6..70b0a92da891435a904f23d8b4dce261
  
  static VkResult
  create_kmod_dev(struct panvk_physical_device *device,
-@@ -1423,9 +1417,10 @@
+@@ -1370,9 +1364,10 @@
        goto fail_kbase;
     }
  

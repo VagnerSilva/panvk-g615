@@ -137,6 +137,32 @@ Do not duplicate detailed technical documentation in this file. Keep project-wid
 12. Never use destructive Git operations such as `git reset`, `git clean`, or forced checkout without explicit authorization.
 13. Never overwrite existing user changes or discard uncommitted work.
 
+### Local Mesa reuse and validation cleanup
+
+- Reuse the existing local Mesa Git object database. Do not download or clone
+  Mesa again for each correction or validation.
+- Start validation from a recorded clean local revision on a temporary branch
+  in a linked Git worktree. A branch alone does not isolate files; never switch
+  or reset the protected original checkout to run a validation.
+- Preserve required local deltas separately and verify their exact application
+  to the temporary worktree. Do not omit uncommitted inputs or copy build caches
+  into a source patch.
+- Reuse compatible build outputs where possible. Create only the source and
+  build workspace needed for the current gate, not another full repository.
+- After validation, preserve the reviewable patch, input identities and bounded
+  logs outside the temporary worktree. Remove only that validation's worktree,
+  temporary branch and disposable build outputs; never remove existing user
+  work or unrelated validation directories.
+- Fetch Mesa only for initial setup or when the locked revision is missing
+  locally, and only into an authorized disposable setup workspace.
+- Use `scripts/mesa-validation-worktree.sh` for this cycle:
+  `create <name> [--repo DIR] [--base REV] [--patch FILE]...` adds the
+  `validation/<name>` branch and linked worktree and applies each patch with
+  the exact check; `remove <name> [--build DIR]...` removes only that
+  worktree, branch and the listed Meson build directories of that worktree.
+  It refuses untracked files or tracked changes until they are preserved
+  (or `--discard-untracked`/`--discard-changes` is given explicitly).
+
 ## Patch Engineering
 
 - Every Mesa driver change targeting `work/mesa/` must be represented by a reviewable patch.
@@ -214,7 +240,8 @@ Do not modify compiler algorithms based only on theoretical expectations. Identi
 
 ## Build, Validation, and Test Commands
 
-Run builds from the repository root in a disposable workspace.
+Run builds from the repository root using a disposable validation workspace
+backed by the existing local Mesa checkout and a temporary linked worktree.
 
 Check prerequisites in the [README](README.md#building) and the [Poco X6 Pro build guide](docs/BUILD-POCO-X6-PRO.md).
 
@@ -231,6 +258,8 @@ The following is the established Android build sequence:
 ```
 
 This sequence must run only in a disposable workspace with the intended inputs.
+The fetch step is initial setup, not a step to repeat for every validation.
+For an available local revision, use the local-reuse workflow above instead.
 
 - For incremental Android builds after setup, run `ninja -C build/android-bionic`.
 - For the Linux/glibc variant, run `./scripts/build-glibc.sh --profile g615-v11-csf`.
@@ -299,6 +328,8 @@ Never report a gate as passed without evidence.
 - Use timeouts and small workloads.
 - Change one variable per experiment.
 - Preserve logs and the identity of the tested binary.
+- Capture short, filtered logs for analysis; never collect or read unbounded logs. Filter by process, tag, PID, time window, or error pattern at collection time, and inspect only bounded samples (for example `head`/`tail`/`grep -m`, with counts) while keeping the raw file on disk if needed. A large unfiltered dump is not conclusive evidence.
+- Never clear device log buffers (for example `adb logcat -c`) without explicit authorization; bound collection with `logcat -d -t`/`-T` and filters instead.
 - Do not substitute enumeration tests for execution tests.
 - Separate device compatibility from driver correctness.
 - Record failures at the first causal gate.

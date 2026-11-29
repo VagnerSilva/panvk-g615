@@ -50,7 +50,7 @@ diff --git a/src/panfrost/vulkan/panvk_physical_device.c b/src/panfrost/vulkan/p
 index 88e009fec90259b4225fc99f235fe93b6a7a1d8d..e4b927e7d0021740857ebe8281eddb54cd0c47ed 100644
 --- a/src/panfrost/vulkan/panvk_physical_device.c
 +++ b/src/panfrost/vulkan/panvk_physical_device.c
-@@ -1364,6 +1364,12 @@ fail:
+@@ -1311,6 +1311,12 @@ fail:
  }
  
  #if defined(HAVE_PAN_KMOD_KBASE)
@@ -63,7 +63,7 @@ index 88e009fec90259b4225fc99f235fe93b6a7a1d8d..e4b927e7d0021740857ebe8281eddb54
  VkResult
  panvk_physical_device_init_kbase(struct panvk_physical_device *device,
                                   struct panvk_instance *instance,
-@@ -1403,6 +1409,13 @@ panvk_physical_device_init_kbase(struct panvk_physical_device *device,
+@@ -1352,6 +1358,13 @@ panvk_physical_device_init_kbase(struct panvk_physical_device *device,
        goto fail_kbase;
     }
  

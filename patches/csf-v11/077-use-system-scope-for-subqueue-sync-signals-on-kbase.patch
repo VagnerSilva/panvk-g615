@@ -7,12 +7,12 @@ Purpose: Signal cross-subqueue sync objects with SYSTEM scope on kbase so CS SYN
 Source/Reference: local, work/mesa-p5 dx-p5 2d0a0c23af8
 Tested GPU: Mali-G615 MC6 (0xb8a31030, PAN_ARCH 11)
 Tested Kbase UAPI: 1.21
-Mesa base range: 5a07217f034b3e50d8c7c7794f97a2df1742613b
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040 + csf-v11/076
 Dependencies: csf-v11/076
-Validation test: CTS dEQP-VK.synchronization{,2}.{signal_order,basic}.* 1357 Pass 0 Fail 0 timeout (was 11-16 timeouts); renderpasses.dynamic_rendering attachment list 3x 0 DeviceLost (was 2 per run)
+Validation test: Historical CTS on prior Mesa base: dEQP-VK.synchronization{,2}.{signal_order,basic}.* 1357 Pass 0 Fail 0 timeout (was 11-16 timeouts); renderpasses.dynamic_rendering attachment list 3x 0 DeviceLost (was 2 per run). Rebase: strict application, unchanged added/removed lines, a focused host scope test and six AArch64/glibc object compilations; runtime/device validation not executed.
 
 diff --git a/src/panfrost/vulkan/csf/panvk_instr.h b/src/panfrost/vulkan/csf/panvk_instr.h
-index 788fcdad508..34d20705bb5 100644
+index 07df7628918b11e4f6b5d0e24376eddf6c3d33ec..f5c31b0ea00888fede50ec5215dd0e9a0b4507f9 100644
 --- a/src/panfrost/vulkan/csf/panvk_instr.h
 +++ b/src/panfrost/vulkan/csf/panvk_instr.h
 @@ -4,6 +4,7 @@
@@ -50,10 +50,10 @@ index 788fcdad508..34d20705bb5 100644
        struct panvk_instr_end_args instr_info = {                               \
           .sync = {.addr_regs = addr, .val_regs = val},                         \
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-index 201919746a5..56f40199713 100644
+index dc0544177c26ef96d310ecc66c99fdeaf907fbdf..383e314b64aa5f91dff1b8d35c24032f7d6eaafb 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-@@ -3657,7 +3657,7 @@ gpu_prerast_release_arena(struct panvk_cmd_buffer *cmdbuf, uint64_t arena)
+@@ -4148,7 +4148,7 @@ gpu_prerast_release_arena(struct panvk_cmd_buffer *cmdbuf, uint64_t arena)
     cs_move64_to(b, addr, arena + offsetof(struct panvk_gpu_prerast_arena,
                                            available));
     cs_move32_to(b, one, 1);
@@ -62,7 +62,7 @@ index 201919746a5..56f40199713 100644
  }
  
  static void
-@@ -4401,7 +4401,7 @@ gpu_prerast_sync32_give(struct panvk_cmd_buffer *cmdbuf,
+@@ -4858,7 +4858,7 @@ gpu_prerast_sync32_give(struct panvk_cmd_buffer *cmdbuf,
     cs_wait_slots(b, dev->csf.sb.all_iters_mask);
     cs_move64_to(b, addr, sync);
     cs_move32_to(b, value, 1);
@@ -71,7 +71,7 @@ index 201919746a5..56f40199713 100644
  }
  
  /* Loads a 32-bit flag into scratch register 0 for a loop exit test. */
-@@ -6265,7 +6265,7 @@ issue_fragment_jobs(struct panvk_cmd_buffer *cmdbuf)
+@@ -6738,7 +6738,7 @@ issue_fragment_jobs(struct panvk_cmd_buffer *cmdbuf)
  #endif
  
        if (free_render_descs) {
@@ -81,10 +81,10 @@ index 201919746a5..56f40199713 100644
        }
  
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_event.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_event.c
-index 45c8fd3fe24..511be875e56 100644
+index 4efaefea840dee169786ba2c6de3a35550f80171..53206ba9cc28dfe8038fc40e45628762008532f2 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_event.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_event.c
-@@ -156,9 +156,9 @@ panvk_per_arch(CmdSetEvent2)(VkCommandBuffer commandBuffer, VkEvent _event,
+@@ -158,9 +158,9 @@ panvk_per_arch(CmdSetEvent2)(VkCommandBuffer commandBuffer, VkEvent _event,
              }
  
              cs_move32_to(b, seqno, 1);

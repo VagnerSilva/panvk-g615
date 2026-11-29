@@ -14124,7 +14124,7 @@ index a3facfb68ede2eee6b2a22e35ccd45dea3954da2..a67b7cc5c3a308cd22a2eeb2e5b65458
     }
     return size;
  }
-@@ -671,10 +712,22 @@ panvk_image_init(struct panvk_image *image,
+@@ -671,15 +712,27 @@ panvk_image_init(struct panvk_image *image,
  {
     /* Needs to happen early for some panvk_image_ helpers to work. */
     image->plane_count = get_plane_count(image);
@@ -14149,9 +14149,14 @@ index a3facfb68ede2eee6b2a22e35ccd45dea3954da2..a67b7cc5c3a308cd22a2eeb2e5b65458
 +            : panvk_bc_decoded_format(image->vk.format);
 +   }
  
+    const struct wsi_image_create_info *wsi_info =
+       vk_find_struct_const(pCreateInfo->pNext, WSI_IMAGE_CREATE_INFO_MESA);
+ 
+    image->wsi_swapchain_image = (wsi_info != NULL);
+ 
     /* Add any create/usage flags that might be needed for meta operations.
      * This is run before the modifier selection because some
-@@ -910,6 +963,15 @@ panvk_CreateImage(VkDevice device, const VkImageCreateInfo *pCreateInfo,
+@@ -915,6 +968,15 @@ panvk_CreateImage(VkDevice device, const VkImageCreateInfo *pCreateInfo,
         VK_IMAGE_CREATE_2_MULTISAMPLED_RENDER_TO_SINGLE_SAMPLED_BIT_EXT)
        create_ms_images(dev, image, pCreateInfo, pAllocator);
  
@@ -14167,7 +14172,7 @@ index a3facfb68ede2eee6b2a22e35ccd45dea3954da2..a67b7cc5c3a308cd22a2eeb2e5b65458
     *pImage = panvk_image_to_handle(image);
     return VK_SUCCESS;
  
-@@ -933,6 +995,8 @@ panvk_DestroyImage(VkDevice _device, VkImage _image,
+@@ -938,6 +1000,8 @@ panvk_DestroyImage(VkDevice _device, VkImage _image,
     if (!image)
        return;
  
@@ -14176,7 +14181,7 @@ index a3facfb68ede2eee6b2a22e35ccd45dea3954da2..a67b7cc5c3a308cd22a2eeb2e5b65458
     if (image->vk.create_flags &
         VK_IMAGE_CREATE_2_MULTISAMPLED_RENDER_TO_SINGLE_SAMPLED_BIT_EXT) {
        for (uint32_t i = 0; i < ARRAY_SIZE(image->ms_imgs); ++i) {
-@@ -1466,8 +1530,16 @@ panvk_image_bind(struct panvk_device *dev,
+@@ -1471,8 +1535,16 @@ panvk_image_bind(struct panvk_device *dev,
     } else {
        for (unsigned plane = 0; plane < image->plane_count; plane++)
           panvk_image_plane_bind_mem(dev, &image->planes[plane], mem, offset);
@@ -14199,11 +14204,11 @@ diff --git a/src/panfrost/vulkan/panvk_image.h b/src/panfrost/vulkan/panvk_image
 index 9ff6de23b356bdead7f5c6fd63981ac43d253762..5bcac8124466e46ce0d85ed1d48de2ec05e8a7be 100644
 --- a/src/panfrost/vulkan/panvk_image.h
 +++ b/src/panfrost/vulkan/panvk_image.h
-@@ -50,9 +50,19 @@ struct panvk_image {
+@@ -50,11 +50,22 @@ struct panvk_image {
     bool crc_safe_external;
  
-    /* BCn on HW without BC texturing: planes[0] keeps the raw blocks (linear),
--    * bc_decoded holds GPU-decoded texels (linear) used by sampled views. */
+-   /* Raw BC blocks and GPU-decoded texels share one allocation. */
++   /* BCn on HW without BC texturing: planes[0] keeps the raw blocks (linear),
 +    * bc_decoded holds GPU-decoded texels used by sampled views, placed
 +    * bc_decoded_offset bytes after the image base.
 +    *
@@ -14217,10 +14222,13 @@ index 9ff6de23b356bdead7f5c6fd63981ac43d253762..5bcac8124466e46ce0d85ed1d48de2ec
     struct panvk_image_plane bc_decoded;
 +   uint64_t bc_decoded_offset;
 +   VkImage bc_shadow;
+ 
+    /* Whether this image is part of a WSI swapchain. */
+    bool wsi_swapchain_image;
  };
  
  VK_DEFINE_NONDISP_HANDLE_CASTS(panvk_image, vk.base, VkImage,
-@@ -98,6 +108,45 @@ panvk_bc_decoded_format(VkFormat format)
+@@ -101,6 +111,45 @@ panvk_bc_decoded_format(VkFormat format)
     }
  }
  
@@ -14323,7 +14331,7 @@ index ed024c5ffe1bf4e649dd41f54d228f4ac2329675..76960e66dfcf1ba37479f5c2fdd1e0ac
  #include "bc/panvk_bc_s3tc_spv.h"
  
  #include "panvk_cmd_precomp.h"
-@@ -506,6 +510,8 @@ struct panvk_bc_decode_push {
+@@ -525,6 +529,8 @@ struct panvk_bc_decode_push {
     int32_t height;
     int32_t depth;
     int32_t format;
@@ -14332,7 +14340,7 @@ index ed024c5ffe1bf4e649dd41f54d228f4ac2329675..76960e66dfcf1ba37479f5c2fdd1e0ac
  };
  
  struct panvk_bc_decode_key {
-@@ -513,6 +519,19 @@ struct panvk_bc_decode_key {
+@@ -532,6 +538,19 @@ struct panvk_bc_decode_key {
     uint32_t shader;
  };
  
@@ -14352,7 +14360,7 @@ index ed024c5ffe1bf4e649dd41f54d228f4ac2329675..76960e66dfcf1ba37479f5c2fdd1e0ac
  static uint32_t
  bc_decode_shader_index(VkFormat format)
  {
-@@ -581,6 +600,197 @@ get_bc_decode_pipeline(struct panvk_device *dev, uint32_t shader,
+@@ -600,6 +619,197 @@ get_bc_decode_pipeline(struct panvk_device *dev, uint32_t shader,
                                            sizeof(key), pipeline_out);
  }
  
@@ -14550,7 +14558,7 @@ index ed024c5ffe1bf4e649dd41f54d228f4ac2329675..76960e66dfcf1ba37479f5c2fdd1e0ac
  /* Decode raw BC blocks (planes[0]) of one copy region into bc_decoded. */
  static void
  bc_decode_region(struct panvk_cmd_buffer *cmdbuf, struct panvk_image *img,
-@@ -687,7 +897,7 @@ panvk_per_arch(cmd_bc_decode_zero_initialized)(
+@@ -706,7 +916,7 @@ panvk_per_arch(cmd_bc_decode_zero_initialized)(
     struct panvk_cmd_buffer *cmdbuf, const VkDependencyInfo *dep_info)
  {
     struct panvk_cmd_meta_compute_save_ctx save = {0};
@@ -14559,7 +14567,7 @@ index ed024c5ffe1bf4e649dd41f54d228f4ac2329675..76960e66dfcf1ba37479f5c2fdd1e0ac
  
     for (uint32_t i = 0; i < dep_info->imageMemoryBarrierCount; i++) {
        const VkImageMemoryBarrier2 *b = &dep_info->pImageMemoryBarriers[i];
-@@ -698,6 +908,11 @@ panvk_per_arch(cmd_bc_decode_zero_initialized)(
+@@ -717,6 +927,11 @@ panvk_per_arch(cmd_bc_decode_zero_initialized)(
            !img->bc_emul)
           continue;
  
@@ -14571,7 +14579,7 @@ index ed024c5ffe1bf4e649dd41f54d228f4ac2329675..76960e66dfcf1ba37479f5c2fdd1e0ac
        if (!started) {
           bc_decode_begin(cmdbuf, &save);
           started = true;
-@@ -720,12 +935,47 @@ panvk_per_arch(cmd_bc_decode_zero_initialized)(
+@@ -739,12 +954,47 @@ panvk_per_arch(cmd_bc_decode_zero_initialized)(
        }
     }
  
@@ -14621,7 +14629,7 @@ index ed024c5ffe1bf4e649dd41f54d228f4ac2329675..76960e66dfcf1ba37479f5c2fdd1e0ac
  }
  
  VKAPI_ATTR void VKAPI_CALL
-@@ -735,6 +985,37 @@ panvk_per_arch(CmdCopyMemoryToImageKHR)(
+@@ -754,6 +1004,37 @@ panvk_per_arch(CmdCopyMemoryToImageKHR)(
  {
     VK_FROM_HANDLE(panvk_image, bc_img, pCopyMemoryInfo->image);
  
@@ -14659,7 +14667,7 @@ index ed024c5ffe1bf4e649dd41f54d228f4ac2329675..76960e66dfcf1ba37479f5c2fdd1e0ac
     if (bc_img->bc_emul) {
        VK_FROM_HANDLE(panvk_cmd_buffer, cmdbuf, commandBuffer);
        struct panvk_cmd_meta_compute_save_ctx save = {0};
-@@ -969,9 +1250,34 @@ panvk_per_arch(CmdCopyImage2)(VkCommandBuffer commandBuffer,
+@@ -988,9 +1269,34 @@ panvk_per_arch(CmdCopyImage2)(VkCommandBuffer commandBuffer,
        return;
  
     VK_FROM_HANDLE(panvk_cmd_buffer, cmdbuf, commandBuffer);
@@ -14699,7 +14707,7 @@ diff --git a/src/panfrost/vulkan/panvk_vX_image_view.c b/src/panfrost/vulkan/pan
 index 72a18e1214617823905932150f245103f754867a..994dda8b23c37cd99b644e3c08de940e90564464 100644
 --- a/src/panfrost/vulkan/panvk_vX_image_view.c
 +++ b/src/panfrost/vulkan/panvk_vX_image_view.c
-@@ -433,8 +433,7 @@ panvk_per_arch(CreateImageView)(VkDevice _device,
+@@ -425,8 +425,7 @@ panvk_per_arch(CreateImageView)(VkDevice _device,
        view->pview.format = panvk_image_depth_only_pfmt(image);
  
     if (image->bc_emul && panvk_format_is_bc(view->vk.view_format)) {

@@ -42,11 +42,12 @@ diff --git a/src/panfrost/libpan/meson.build b/src/panfrost/libpan/meson.build
 index e266a478..ff65775a 100644
 --- a/src/panfrost/libpan/meson.build
 +++ b/src/panfrost/libpan/meson.build
-@@ -8,6 +8,7 @@ libpan_shader_files = files(
+@@ -8,7 +8,8 @@ libpan_shader_files = files(
    'draw_helper.cl',
    'fan_chunks.cl',
    'indirect_dispatch.cl',
 +  'tess_fast.cl',
+   'geometry.cl',
  )
  
  idep_libpan_per_arch = {}
@@ -224,7 +225,7 @@ diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/c
 index f3aad27a..02db20db 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-@@ -5136,6 +5136,17 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
+@@ -5597,6 +5597,17 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
     };
     const struct panlib_precomp_grid tess_grid =
        panlib_1d(DIV_ROUND_UP(max_patches, 64));
@@ -242,7 +243,7 @@ index f3aad27a..02db20db 100644
     const uint64_t prims_generated =
        gs ? 0 : cmdbuf->state.gfx.prims_generated_query.ptr;
     const uint32_t view_count =
-@@ -5263,15 +5274,27 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
+@@ -5724,15 +5735,27 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
                                   push.gpu, tsd, &tcs_dispatch);
        cs_wait_slots(b, dev->csf.sb.all_iters_mask);
  

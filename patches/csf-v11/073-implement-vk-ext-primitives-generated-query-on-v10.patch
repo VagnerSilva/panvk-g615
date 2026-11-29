@@ -3,19 +3,22 @@ Subject: [PATCH csf-v11 073] panvk: implement VK_EXT_primitives_generated_query 
 
 Generated-by: LLM
 
-Purpose: Implement VK_EXT_primitives_generated_query on v10+; GS primitives counted by the gpu_prerast GS kernel; biblioklept
-Source/Reference: local, work/mesa-p3 dx-p3 2360779d7f8
-Tested GPU: Mali-G615 MC6 (0xb8a31030, PAN_ARCH 11)
-Tested Kbase UAPI: 1.21
-Mesa base range: 5a07217f034b3e50d8c7c7794f97a2df1742613b
+Purpose: Implement VK_EXT_primitives_generated_query, counting GS output in
+  the gpu_prerast GS kernel.
+Source/Reference: local work/mesa-p3 dx-p3 2360779d7f8 (historical)
+Tested GPU: historical Mali-G615 MC6 (PAN_ARCH 11; not revalidated)
+Tested Kbase UAPI: historical 1.21 (not revalidated)
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040 + csf-v11/072
 Dependencies: csf-v11/072
-Validation test: CTS dEQP-VK.transform_feedback.primitives_generated_query.* 107866 cases 75206 Pass 0 Fail
+Validation test: strict post-072 replay; focused host regressions and isolated
+  AArch64/glibc PanVK v11 object compilation. Historical CTS results belong to
+  the previous base; full build and GPU not revalidated.
 
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-index f32f331e9dc..07c08a40601 100644
+index 756c17f8752feccc0f95197467c07843f6dc2aea..94b19d4d52a40cae9497a7d8dc80fc224033315f 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-@@ -2990,11 +2990,15 @@ update_prims_generated_query(struct panvk_cmd_buffer *cmdbuf,
+@@ -3262,11 +3262,15 @@ update_prims_generated_query(struct panvk_cmd_buffer *cmdbuf,
     if (!state->ptr)
        return;
  
@@ -32,7 +35,7 @@ index f32f331e9dc..07c08a40601 100644
     if (draw->index.index_size && ia->primitive_restart_enable) {
        struct panvk_precomp_ctx precomp_ctx = panvk_per_arch(precomp_cs)(cmdbuf);
  
-@@ -3719,6 +3723,7 @@ gpu_prerast_gs_run(struct panvk_cmd_buffer *cmdbuf,
+@@ -4181,6 +4185,7 @@ gpu_prerast_gs_run(struct panvk_cmd_buffer *cmdbuf,
        pstats, VK_QUERY_PIPELINE_STATISTIC_CLIPPING_INVOCATIONS_BIT, true));
     STORE_GS64(stats[3], panvk_pstats_counter_addr(
        pstats, VK_QUERY_PIPELINE_STATISTIC_CLIPPING_PRIMITIVES_BIT, true));
@@ -40,7 +43,7 @@ index f32f331e9dc..07c08a40601 100644
  #undef STORE_GS32
  #undef STORE_GS64
  
-@@ -4504,18 +4509,10 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
+@@ -4965,18 +4970,10 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
        panlib_1d(DIV_ROUND_UP(max_patches, 64));
     const uint64_t prims_generated =
        gs ? 0 : cmdbuf->state.gfx.prims_generated_query.ptr;
@@ -59,7 +62,7 @@ index f32f331e9dc..07c08a40601 100644
     const uint64_t c_invs =
        gs ? 0
           : panvk_pstats_counter_addr(
-@@ -4601,20 +4598,6 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
+@@ -5062,20 +5059,6 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
                 prerast_arena + PANVK_GPU_PRERAST_RECORD_OFFSET,
                 prerast_arena + PANVK_GPU_PRERAST_INDEX_OFFSET,
                 TD(gs_prim_base), PANVK_CSF_BARRIER_WAIT);
@@ -80,11 +83,16 @@ index f32f331e9dc..07c08a40601 100644
           }
           if (xfb) {
              gpu_prerast_xfb(cmdbuf, &out, prerast_arena, PANLIB_BARRIER_NONE);
-@@ -4805,8 +4788,12 @@ panvk_cmd_draw(struct panvk_cmd_buffer *cmdbuf, struct panvk_draw_info draw)
-    /* If there's no vertex shader, we can skip the draw. With tessellation,
-     * the TES rasterizes and the VS may be empty.
+@@ -5254,12 +5237,14 @@ panvk_cmd_draw(struct panvk_cmd_buffer *cmdbuf, struct panvk_draw_info draw)
+       raster_vs_variant(cmdbuf, draw.gpu_prerast_generated);
+    VkResult result;
+ 
+-   /* If there's no hardware vertex shader, then nothing is going to generate
+-    * positions so it's all undefined and we can skip the draw.  If we don't,
+-    * we can end up in a situation where the IDVS faults.
++   /* Without a hardware vertex shader, skip unless tessellation, transform
++    * feedback or a GS primitives query still needs the prerast work.
      */
-+   /* A GS that writes no outputs still generates primitives for the query. */
 +   const bool gs_counts_prims = cmdbuf->state.gfx.gs.shader &&
 +                                cmdbuf->state.gfx.prims_generated_query.ptr;
     if (draw.prim != MESA_PRIM_PATCHES && !panvk_priv_mem_check_alloc(vs->spd) &&
@@ -95,10 +103,10 @@ index f32f331e9dc..07c08a40601 100644
  
     /* Count once per API draw, before gpu_prerast splits or lowers it. */
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_query.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_query.c
-index 8334a8508c5..15d15b378f7 100644
+index eb28193d039f22e626cde5272505d5ffcb3c34b2..e57fde51c56ddfaec157b7aaec18aeeb4f5609b5 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_query.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_query.c
-@@ -717,13 +717,15 @@ panvk_cmd_end_prims_generated_query(
+@@ -728,13 +728,15 @@ panvk_cmd_end_prims_generated_query(
      *
      * No need to wait on iter_sb because all shader invocations to update the
      * counter use PANLIB_BARRIER_CSF_WAIT already, and all direct draws update
@@ -117,7 +125,7 @@ index 8334a8508c5..15d15b378f7 100644
     /* Signal the query syncobj after the flush is effective. */
     cs_move32_to(b, val, 1);
 diff --git a/src/panfrost/vulkan/panvk_gpu_prerast.h b/src/panfrost/vulkan/panvk_gpu_prerast.h
-index c19ecc33e7e..73f655d8df3 100644
+index c19ecc33e7e28f92539b8f9a06735e2740ee8783..73f655d8df3afc2b13a791afcc96b7633b5915ed 100644
 --- a/src/panfrost/vulkan/panvk_gpu_prerast.h
 +++ b/src/panfrost/vulkan/panvk_gpu_prerast.h
 @@ -187,6 +187,8 @@ struct panvk_gpu_prerast_gs_params {
@@ -130,10 +138,10 @@ index c19ecc33e7e..73f655d8df3 100644
  
  static_assert(PANVK_GPU_PRERAST_GS_PARAMS_OFFSET +
 diff --git a/src/panfrost/vulkan/panvk_vX_physical_device.c b/src/panfrost/vulkan/panvk_vX_physical_device.c
-index 1e77308e2a4..eec5c4a138d 100644
+index b93cdf177825cd928bd3dfad01c2dbd943206459..ab2db385d30aef5c4c362657495e4bb580b9e839 100644
 --- a/src/panfrost/vulkan/panvk_vX_physical_device.c
 +++ b/src/panfrost/vulkan/panvk_vX_physical_device.c
-@@ -205,6 +205,7 @@ panvk_per_arch(get_physical_device_extensions)(
+@@ -206,6 +206,7 @@ panvk_per_arch(get_physical_device_extensions)(
  #endif
        .EXT_private_data = true,
        .EXT_primitive_topology_list_restart = true,
@@ -141,7 +149,7 @@ index 1e77308e2a4..eec5c4a138d 100644
        .EXT_provoking_vertex = true,
        .EXT_queue_family_foreign = true,
        .EXT_rasterization_order_attachment_access = PAN_ARCH >= 10,
-@@ -629,6 +630,11 @@ panvk_per_arch(get_physical_device_features)(
+@@ -631,6 +632,11 @@ panvk_per_arch(get_physical_device_features)(
        .primitiveTopologyListRestart = true,
        .primitiveTopologyPatchListRestart = false,
  
@@ -154,10 +162,10 @@ index 1e77308e2a4..eec5c4a138d 100644
        .provokingVertexLast = true,
        .transformFeedbackPreservesProvokingVertex = false,
 diff --git a/src/panfrost/vulkan/panvk_vX_shader.c b/src/panfrost/vulkan/panvk_vX_shader.c
-index b25a12b0bbe..68fc6a34da8 100644
+index 0b11b037870b279f2f3f93c8a9701f83d096d1b1..718cb34205ee5302e054c5414a1206f0be97077d 100644
 --- a/src/panfrost/vulkan/panvk_vX_shader.c
 +++ b/src/panfrost/vulkan/panvk_vX_shader.c
-@@ -1946,6 +1946,17 @@ panvk_gpu_prerast_lower_gs(nir_shader *nir,
+@@ -2039,6 +2039,17 @@ panvk_gpu_prerast_lower_gs(nir_shader *nir,
                             .atomic_op = nir_atomic_op_iadd);
           nir_pop_if(b, NULL);
        }

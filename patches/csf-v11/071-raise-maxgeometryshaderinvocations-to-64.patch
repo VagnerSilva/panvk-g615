@@ -1,26 +1,39 @@
 From: abhay-byte <zenithblue.dev@gmail.com>
-Subject: [PATCH csf-v11 071] panvk: raise maxGeometryShaderInvocations to 64 on v10+
+Subject: [PATCH csf-v11 071] panvk: expose 64 geometry invocations on v11
 
 Generated-by: LLM
 
-Purpose: Raise maxGeometryShaderInvocations to 64 on v10+ (gpu_prerast GS); biblioklept
-Source/Reference: local, work/mesa-p3 dx-p3 33a113ff72e
-Tested GPU: Mali-G615 MC6 (0xb8a31030, PAN_ARCH 11)
-Tested Kbase UAPI: 1.21
-Mesa base range: 5a07217f034b3e50d8c7c7794f97a2df1742613b
+Purpose: Expose 64 geometry invocations on v11 gpu_prerast while preserving
+  upstream native-GS limits on other architectures and excluding its drirc
+  override from the distinct v11 path.
+Source/Reference: local work/mesa-p3 dx-p3 33a113ff72e (historical)
+Tested GPU: historical Mali-G615 MC6 (PAN_ARCH 11; not revalidated)
+Tested Kbase UAPI: historical 1.21 (not revalidated)
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040 + csf-v11/070
 Dependencies: csf-v11/070
-Validation test: CTS dEQP-VK.geometry.* 199 cases 193 Pass 0 Fail (geometry.instanced.* 20 Pass)
+Validation test: strict post-070 replay; focused host limits regression.
+  Historical CTS results belong to the previous base; GPU not revalidated.
 
 diff --git a/src/panfrost/vulkan/panvk_vX_physical_device.c b/src/panfrost/vulkan/panvk_vX_physical_device.c
-index 548613ff618..011f0112d6d 100644
+index a828d5c5af999941743320b1b645b4859ab5fde1..1ac0bbdd6b2995533e804175797ffb70686fb5e1 100644
 --- a/src/panfrost/vulkan/panvk_vX_physical_device.c
 +++ b/src/panfrost/vulkan/panvk_vX_physical_device.c
-@@ -963,7 +963,7 @@ panvk_per_arch(get_physical_device_properties)(
+@@ -971,7 +971,8 @@ panvk_per_arch(get_physical_device_properties)(
        .maxTessellationControlTotalOutputComponents = PAN_ARCH >= 10 ? 4096 : 0,
        .maxTessellationEvaluationInputComponents = PAN_ARCH >= 10 ? 128 : 0,
        .maxTessellationEvaluationOutputComponents = PAN_ARCH >= 10 ? 128 : 0,
 -      .maxGeometryShaderInvocations = PAN_ARCH >= 10 ? 32 : 0,
-+      .maxGeometryShaderInvocations = PAN_ARCH >= 10 ? 64 : 0,
++      .maxGeometryShaderInvocations =
++         PAN_ARCH == 11 ? 64 : PAN_ARCH >= 10 ? 32 : 0,
        .maxGeometryInputComponents = PAN_ARCH >= 10 ? 64 : 0,
        .maxGeometryOutputComponents = PAN_ARCH >= 10 ? 128 : 0,
        .maxGeometryOutputVertices = PAN_ARCH >= 10 ? 256 : 0,
+@@ -1470,7 +1471,7 @@ panvk_per_arch(get_physical_device_properties)(
+    snprintf(properties->driverInfo, VK_MAX_DRIVER_INFO_SIZE,
+             "Mesa " PACKAGE_VERSION MESA_GIT_SHA1);
+ 
+-   if (instance->drirc.misc.enable_gs_xfb) {
++   if (PAN_ARCH != 11 && instance->drirc.misc.enable_gs_xfb) {
+       properties->maxGeometryShaderInvocations = 32;
+       /* These are the same as maxVertexOutputComponents. GS outputs
+        * components is only limited by the HW VS limit. GS input is limited by

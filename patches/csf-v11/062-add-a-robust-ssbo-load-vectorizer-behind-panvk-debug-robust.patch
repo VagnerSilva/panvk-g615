@@ -2,19 +2,21 @@ From: abhay-byte <zenithblue.dev@gmail.com>
 Subject: [PATCH csf-v11 062] nir,panvk: add a robust SSBO load vectorizer behind PANVK_DEBUG=robust_ssbo_vec
 Generated-by: LLM
 
-Purpose: TBD; biblioklept
-Source/Reference: TBD, work/mesa a767c45c0bc
-Tested GPU: Mali-G615 MC6 (0xb8a31030, PAN_ARCH 11)
-Tested Kbase UAPI: 1.21
-Mesa base range: 5a07217f034b3e50d8c7c7794f97a2df1742613b
+Purpose: Vectorize robust fragment-shader SSBO loads behind an opt-in debug flag.
+Source/Reference: local fix, work/mesa a767c45c0bc (historical)
+Tested GPU: historical Mali-G615 MC6 (0xb8a31030, PAN_ARCH 11; not revalidated)
+Tested Kbase UAPI: historical 1.21 (not revalidated)
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040 + csf-v11/061
 Dependencies: csf-v11/061
-Validation test: TBD
+Validation test: strict post-061 replay, source-backed NIR ordering test and
+  isolated AArch64/glibc NIR and PanVK v11 object compilation; full build and
+  device validation not run for this rebase
 
 diff --git a/src/compiler/nir/meson.build b/src/compiler/nir/meson.build
-index 838142d4ddf..48fbce89c35 100644
+index 24917fedf655cde0c76ff8aac68fcb85ed992df6..9c2de4a84f3b1c3a9948bf745c136adc76132dbd 100644
 --- a/src/compiler/nir/meson.build
 +++ b/src/compiler/nir/meson.build
-@@ -281,6 +281,7 @@ else
+@@ -280,6 +280,7 @@ else
    'nir_opt_licm.c',
    'nir_opt_load_skip_helpers.c',
    'nir_opt_load_store_vectorize.c',
@@ -23,10 +25,10 @@ index 838142d4ddf..48fbce89c35 100644
    'nir_opt_loop_unroll.c',
    'nir_opt_memcpy.c',
 diff --git a/src/compiler/nir/nir.h b/src/compiler/nir/nir.h
-index d39b871a6d1..45560fd64d3 100644
+index 58fc66bbea37bad240b5b14101d59470ae848ff3..39377d7fcb4f887763786185d9fbd52e34542ce1 100644
 --- a/src/compiler/nir/nir.h
 +++ b/src/compiler/nir/nir.h
-@@ -6096,6 +6096,7 @@ typedef struct nir_load_store_vectorize_options {
+@@ -6111,6 +6111,7 @@ typedef struct nir_load_store_vectorize_options {
  } nir_load_store_vectorize_options;
  
  bool nir_opt_load_store_vectorize(nir_shader *shader, const nir_load_store_vectorize_options *options);
@@ -36,7 +38,7 @@ index d39b871a6d1..45560fd64d3 100644
  typedef bool (*nir_lower_shader_calls_should_remat_func)(nir_instr *instr, void *data);
 diff --git a/src/compiler/nir/nir_opt_vectorize_robust_ssbo_loads.c b/src/compiler/nir/nir_opt_vectorize_robust_ssbo_loads.c
 new file mode 100644
-index 00000000000..d3c8f580755
+index 0000000000000000000000000000000000000000..d3c8f580755356aa8579776b0fa698f503e720bc
 --- /dev/null
 +++ b/src/compiler/nir/nir_opt_vectorize_robust_ssbo_loads.c
 @@ -0,0 +1,395 @@
@@ -436,7 +438,7 @@ index 00000000000..d3c8f580755
 +   return progress;
 +}
 diff --git a/src/panfrost/vulkan/panvk_instance.c b/src/panfrost/vulkan/panvk_instance.c
-index cdf7e7c4709..e475174cc40 100644
+index 80a97be8736aa365bac703a1b9ac3a60d7781382..7a1707b3d7f578d0bafebc4e5e0eeca760a938ef 100644
 --- a/src/panfrost/vulkan/panvk_instance.c
 +++ b/src/panfrost/vulkan/panvk_instance.c
 @@ -64,6 +64,7 @@ static const struct debug_control panvk_debug_options[] = {
@@ -448,7 +450,7 @@ index cdf7e7c4709..e475174cc40 100644
  };
  
 diff --git a/src/panfrost/vulkan/panvk_instance.h b/src/panfrost/vulkan/panvk_instance.h
-index 0b8d10a07f5..d83af1f01f1 100644
+index 0b8d10a07f5ef2f9ab239f5a904b97f8e0068b21..d83af1f01f11c79356e74c270d1f1e41b6064f72 100644
 --- a/src/panfrost/vulkan/panvk_instance.h
 +++ b/src/panfrost/vulkan/panvk_instance.h
 @@ -39,6 +39,7 @@ enum panvk_debug_flags {
@@ -460,10 +462,10 @@ index 0b8d10a07f5..d83af1f01f1 100644
  
  extern uint64_t panvk_debug;
 diff --git a/src/panfrost/vulkan/panvk_vX_shader.c b/src/panfrost/vulkan/panvk_vX_shader.c
-index 618228c33ec..618ea1400de 100644
+index dcff5baf48e8b27ebc88c65c3fc0ca73aa894caf..bbd726fc4fe4687422388f2ad8c17a1a0ce25cdd 100644
 --- a/src/panfrost/vulkan/panvk_vX_shader.c
 +++ b/src/panfrost/vulkan/panvk_vX_shader.c
-@@ -1816,6 +1816,10 @@ panvk_hash_state(struct vk_physical_device *device,
+@@ -1910,6 +1910,10 @@ panvk_hash_state(struct vk_physical_device *device,
     const uint32_t gpu_prerast_abi = PANVK_GPU_PRERAST_ABI_VERSION;
     _mesa_blake3_update(&blake3_ctx, &gpu_prerast_abi, sizeof(gpu_prerast_abi));
  #endif
@@ -474,7 +476,7 @@ index 618228c33ec..618ea1400de 100644
  
     if (state != NULL) {
        /* This doesn't impact the shader compile but it does go in the
-@@ -2197,6 +2201,16 @@ panvk_lower_nir(struct panvk_device *dev, nir_shader *nir,
+@@ -2290,6 +2294,16 @@ panvk_lower_nir(struct panvk_device *dev, nir_shader *nir,
        NIR_PASS(_, nir, nir_opt_dce);
     }
  
@@ -488,6 +490,6 @@ index 618228c33ec..618ea1400de 100644
 +   }
 +#endif
 +
- #if PAN_ARCH >= 10
-    if (allow_merging_workgroups) {
-       /* Accesses that were uniform in the source shader may now be
+ #if PAN_ARCH >= 9
+    NIR_PASS(_, nir, nir_shader_intrinsics_pass, valhall_lower_get_ssbo_size,
+             nir_metadata_control_flow, NULL);

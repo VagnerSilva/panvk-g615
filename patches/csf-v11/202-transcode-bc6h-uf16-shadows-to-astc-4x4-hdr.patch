@@ -6347,7 +6347,7 @@ index f4b30f7..baf506d 100644
  /* PANVK_BC_RAW=store (default) | plane, PANVK_BC_RAW_MIN (bytes, default
   * 64 KiB): raw block planes at least that big go to the raw store. */
  static bool
-@@ -898,7 +924,17 @@ panvk_image_init(struct panvk_image *image,
+@@ -903,7 +929,17 @@ panvk_image_init(struct panvk_image *image,
         * in the raw store instead of the image memory. */
        const bool raw_store = !no_raw && panvk_bc_raw_store_wanted(image);
  
@@ -6382,7 +6382,7 @@ index 2fb52a8..057996c 100644
      * bc_no_raw: the image can never be read back (no TRANSFER_SRC or
      * HOST_TRANSFER usage), so planes[0] (the raw blocks) gets no memory and
      * is never written: uploads and copies go straight to the shadow. */
-@@ -89,6 +92,13 @@ struct panvk_image {
+@@ -92,6 +95,13 @@ struct panvk_image {
  VK_DEFINE_NONDISP_HANDLE_CASTS(panvk_image, vk.base, VkImage,
                                 VK_OBJECT_TYPE_IMAGE)
  
@@ -6400,7 +6400,7 @@ diff --git a/src/panfrost/vulkan/panvk_vX_cmd_meta.c b/src/panfrost/vulkan/panvk
 index 888e261..60ac82a 100644
 --- a/src/panfrost/vulkan/panvk_vX_cmd_meta.c
 +++ b/src/panfrost/vulkan/panvk_vX_cmd_meta.c
-@@ -865,6 +865,7 @@ bc_decode_region(struct panvk_cmd_buffer *cmdbuf, struct panvk_image *img,
+@@ -884,6 +884,7 @@ bc_decode_region(struct panvk_cmd_buffer *cmdbuf, struct panvk_image *img,
  /* BC lowmem transcoder (csf-v11/197), see bc/panvk_bc_etc2.comp. Included
   * here rather than at the top to keep the later series' hunks in place. */
  #include "bc/panvk_bc_etc2_spv.h"
@@ -6408,7 +6408,7 @@ index 888e261..60ac82a 100644
  #include "panvk_cmd_alloc.h"
  #include "util/os_misc.h"
  #include "vk_enum_to_str.h"
-@@ -906,6 +907,8 @@ bc_xcode_mode(VkFormat format)
+@@ -925,6 +926,8 @@ bc_xcode_mode(VkFormat format)
        return 5;
     case VK_FORMAT_BC5_UNORM_BLOCK:
        return 6;
@@ -6417,7 +6417,7 @@ index 888e261..60ac82a 100644
     default:
        assert(format == VK_FORMAT_BC5_SNORM_BLOCK);
        return 7;
-@@ -940,7 +943,7 @@ bc_xcode_wg(uint32_t wg[2])
+@@ -959,7 +962,7 @@ bc_xcode_wg(uint32_t wg[2])
   * specialization constants of panvk_bc_etc2.comp (2 and 3), next to the
   * workgroup size (0, 1). */
  static VkResult
@@ -6426,7 +6426,7 @@ index 888e261..60ac82a 100644
                        VkPipelineLayout *layout_out, VkPipeline *pipeline_out)
  {
     const enum panvk_meta_object_key_type layout_key =
-@@ -961,10 +964,12 @@ get_bc_xcode_pipeline(struct panvk_device *dev, uint32_t mode,
+@@ -980,10 +983,12 @@ get_bc_xcode_pipeline(struct panvk_device *dev, uint32_t mode,
        uint32_t wg[2];
        uint32_t mode;
        uint32_t opts;
@@ -6441,7 +6441,7 @@ index 888e261..60ac82a 100644
     };
     bc_xcode_wg(key.wg);
     VkPipeline cached = vk_meta_lookup_pipeline(&dev->meta, &key, sizeof(key));
-@@ -980,15 +985,15 @@ get_bc_xcode_pipeline(struct panvk_device *dev, uint32_t mode,
+@@ -999,15 +1004,15 @@ get_bc_xcode_pipeline(struct panvk_device *dev, uint32_t mode,
        {.constantID = 3, .offset = offsetof(__typeof__(key), opts), .size = 4},
     };
     const VkSpecializationInfo spec = {
@@ -6460,7 +6460,7 @@ index 888e261..60ac82a 100644
     };
     const VkComputePipelineCreateInfo info = {
        .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
-@@ -1007,7 +1012,7 @@ get_bc_xcode_pipeline(struct panvk_device *dev, uint32_t mode,
+@@ -1026,7 +1031,7 @@ get_bc_xcode_pipeline(struct panvk_device *dev, uint32_t mode,
  }
  
  /* Transcode the BC blocks of one region at src into the ETC2/EAC shadow of
@@ -6469,7 +6469,7 @@ index 888e261..60ac82a 100644
   * meta_compute_end(). */
  static void
  bc_xcode_region(struct panvk_cmd_buffer *cmdbuf, struct panvk_image *img,
-@@ -1024,14 +1029,15 @@ bc_xcode_region(struct panvk_cmd_buffer *cmdbuf, struct panvk_image *img,
+@@ -1043,14 +1048,15 @@ bc_xcode_region(struct panvk_cmd_buffer *cmdbuf, struct panvk_image *img,
     const uint32_t h = MIN2(extent.height + (offset.y - y0), mip.height - y0);
     const uint32_t layers = vk_image_subresource_layer_count(&img->vk, subres);
  
@@ -6488,7 +6488,7 @@ index 888e261..60ac82a 100644
     if (result != VK_SUCCESS) {
        vk_command_buffer_set_error(&cmdbuf->vk, result);
        return;
-@@ -1336,7 +1342,7 @@ panvk_per_arch(cmd_bc_decode_zero_initialized)(
+@@ -1355,7 +1361,7 @@ panvk_per_arch(cmd_bc_decode_zero_initialized)(
            !img->bc_emul)
           continue;
  
@@ -6497,7 +6497,7 @@ index 888e261..60ac82a 100644
           any_gfx = true;
           continue;
        }
-@@ -1360,7 +1366,7 @@ panvk_per_arch(cmd_bc_decode_zero_initialized)(
+@@ -1379,7 +1385,7 @@ panvk_per_arch(cmd_bc_decode_zero_initialized)(
           };
           const VkExtent3D extent = vk_image_mip_level_extent(&img->vk, level);
  
@@ -6506,7 +6506,7 @@ index 888e261..60ac82a 100644
              /* Transcode zero blocks: from the zeroed raw plane, or from a
               * zero row when the image has none. */
              const struct bc_decode_src src =
-@@ -1389,7 +1395,7 @@ panvk_per_arch(cmd_bc_decode_zero_initialized)(
+@@ -1408,7 +1414,7 @@ panvk_per_arch(cmd_bc_decode_zero_initialized)(
  
           if (b->oldLayout != VK_IMAGE_LAYOUT_ZERO_INITIALIZED_EXT ||
               b->newLayout == VK_IMAGE_LAYOUT_ZERO_INITIALIZED_EXT ||
@@ -6515,7 +6515,7 @@ index 888e261..60ac82a 100644
              continue;
  
           const uint32_t level_count =
-@@ -1434,7 +1440,7 @@ panvk_per_arch(CmdCopyMemoryToImageKHR)(
+@@ -1453,7 +1459,7 @@ panvk_per_arch(CmdCopyMemoryToImageKHR)(
        struct panvk_cmd_meta_graphics_save_ctx save = {0};
        struct panvk_cmd_meta_compute_save_ctx csave = {0};
        const uint32_t blk_B = vk_format_get_blocksize(bc_img->vk.format);
@@ -6524,7 +6524,7 @@ index 888e261..60ac82a 100644
        const uint32_t timing = bc_timing_begin(cmdbuf);
  
        uint64_t blocks = 0;
-@@ -1788,7 +1794,7 @@ bc_copy_image_no_raw(struct panvk_cmd_buffer *cmdbuf,
+@@ -1807,7 +1813,7 @@ bc_copy_image_no_raw(struct panvk_cmd_buffer *cmdbuf,
        };
     }
  
@@ -6533,7 +6533,7 @@ index 888e261..60ac82a 100644
  
     if (staged) {
        bc_decode_barrier(cmd,
-@@ -1849,7 +1855,7 @@ panvk_per_arch(CmdCopyImage2)(VkCommandBuffer commandBuffer,
+@@ -1868,7 +1874,7 @@ panvk_per_arch(CmdCopyImage2)(VkCommandBuffer commandBuffer,
     bc_timing_end(cmdbuf, timing, dst, r0->extent, pCopyImageInfo->regionCount,
                   vk_image_subresource_layer_count(&dst->vk,
                                                    &r0->dstSubresource),
@@ -6542,7 +6542,7 @@ index 888e261..60ac82a 100644
  }
  
  static void
-@@ -1887,7 +1893,7 @@ cmd_copy_image(VkCommandBuffer commandBuffer,
+@@ -1906,7 +1912,7 @@ cmd_copy_image(VkCommandBuffer commandBuffer,
  
     const bool src_blocks = vk_format_is_compressed(bc_src->vk.format);
  
@@ -6555,7 +6555,7 @@ diff --git a/src/panfrost/vulkan/panvk_vX_image_view.c b/src/panfrost/vulkan/pan
 index 994dda8..0547f74 100644
 --- a/src/panfrost/vulkan/panvk_vX_image_view.c
 +++ b/src/panfrost/vulkan/panvk_vX_image_view.c
-@@ -434,6 +434,9 @@ panvk_per_arch(CreateImageView)(VkDevice _device,
+@@ -426,6 +426,9 @@ panvk_per_arch(CreateImageView)(VkDevice _device,
  
     if (image->bc_emul && panvk_format_is_bc(view->vk.view_format)) {
        view->pview.format = panvk_bc_view_pfmt(image, view->vk.view_format);

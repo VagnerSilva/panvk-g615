@@ -32,13 +32,13 @@ diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c b/src/panfrost/vulkan
 index 9ed3f6f7..7ec296c2 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c
-@@ -513,8 +513,7 @@ collect_cs_deps(struct panvk_cmd_buffer *cmdbuf, const VkDependencyInfo *info,
+@@ -516,7 +516,7 @@ collect_cs_deps(struct panvk_cmd_buffer *cmdbuf, const VkDependencyInfo *info,
     uint32_t wait_masks[PANVK_SUBQUEUE_COUNT] = {0};
-    add_execution_dependency(
-       wait_masks, src.stages, dst.stages,
--      panvk_priv_mem_check_alloc(dev->gpu_prerast_arena) ||
--         panvk_priv_mem_check_alloc(dev->gpu_prerast_tess_arena));
-+      dev->gpu_prerast_wanted || dev->gpu_prerast_tess_wanted);
+    add_execution_dependency(dev, wait_masks, src.stages, dst.stages,
+-                            panvk_priv_mem_check_alloc(dev->gpu_prerast_arena) ||
+-                            panvk_priv_mem_check_alloc(dev->gpu_prerast_tess_arena));
++                            dev->gpu_prerast_wanted ||
++                               dev->gpu_prerast_tess_wanted);
  
     if (cmdbuf->state.gfx.render.tiler || inherits_render_ctx(cmdbuf)) {
        if (info->dependencyFlags & VK_DEPENDENCY_BY_REGION_BIT) {
@@ -46,7 +46,7 @@ diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/c
 index 1e32e82c..f3aad27a 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-@@ -4380,7 +4380,12 @@ gpu_prerast_draw(struct panvk_cmd_buffer *cmdbuf,
+@@ -4842,7 +4842,12 @@ gpu_prerast_draw(struct panvk_cmd_buffer *cmdbuf,
        return true;
     }
  
@@ -60,7 +60,7 @@ index 1e32e82c..f3aad27a 100644
     uint64_t records = arena + PANVK_GPU_PRERAST_RECORD_OFFSET;
     uint64_t indices = arena + PANVK_GPU_PRERAST_INDEX_OFFSET;
     const struct panvk_shader *gs = cmdbuf->state.gfx.gs.shader;
-@@ -4915,7 +4920,8 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
+@@ -5376,7 +5381,8 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
  
     if (!tcs || !tes || !tcs->gpu_prerast.tess.compiled ||
         !vs->gpu_prerast.lowered_vs_compiled ||
@@ -70,7 +70,7 @@ index 1e32e82c..f3aad27a 100644
        gpu_prerast_unhandled("tessellation shaders missing");
        return;
     }
-@@ -4988,7 +4994,8 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
+@@ -5449,7 +5455,8 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
                        panvk_gpu_prerast_gs_cap_slots(&gs->gpu_prerast.gs) /
                           MAX2(gs->gpu_prerast.gs.invocations, 1));
        range = verts / vpp * vpp;
@@ -80,7 +80,7 @@ index 1e32e82c..f3aad27a 100644
           gpu_prerast_unhandled("tessellation output range");
           return;
        }
-@@ -5529,7 +5536,13 @@ gpu_prerast_chunk_loop(struct panvk_cmd_buffer *cmdbuf,
+@@ -5991,7 +5998,13 @@ gpu_prerast_chunk_loop(struct panvk_cmd_buffer *cmdbuf,
     const bool indirect = draw->indirect.buffer_dev_addr != 0;
     const bool indexed = draw->index.index_size != 0;
     const bool fan = draw->prim == MESA_PRIM_TRIANGLE_FAN;

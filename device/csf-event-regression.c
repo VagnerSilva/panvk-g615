@@ -14,6 +14,11 @@
  *    packed render desc is 320 bytes. 1700 * 320 > 524288, so the pointer
  *    wraps inside the buffer. The counter is released per render, not per
  *    submit. Readback after each of two submits.
+ *  - vt_to_compute_in_renderpass: a side-effect-free vertex shader reads
+ *    4096 words and rasterizes points; a vertex shader with stores overwrites
+ *    them after a vertex-to-vertex memory barrier. On the G615 candidate the
+ *    latter is lowered to compute. The self-dependent render pass makes the
+ *    barrier valid without issuing a compute dispatch in a render pass.
  *
  * Host-notify of an evicted group (KBASE_IOCTL_CS_EVENT_SIGNAL) is not
  * covered. A wait whose only stages are HOST or TOP_OF_PIPE emits no
@@ -29,10 +34,16 @@
  * inlined:
  *   aarch64-linux-android35-clang -std=c11 -O2 -Wall -Wextra -Werror \
  *     device/csf-event-regression.c -ldl -o csf-event-regression
+ * Vertex shader headers:
+ *   glslangValidator -V --target-env vulkan1.1 --vn csf_vt_read_spv \
+ *     -o device/csf-event-vt-read.spv.h device/csf-event-vt-read.vert
+ *   glslangValidator -V --target-env vulkan1.1 --vn csf_vt_write_spv \
+ *     -o device/csf-event-vt-write.spv.h device/csf-event-vt-write.vert
  */
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -42,6 +53,8 @@
 
 #include "../tests/offscreen/tri.frag.spv.h"
 #include "../tests/offscreen/tri.vert.spv.h"
+#include "csf-event-vt-read.spv.h"
+#include "csf-event-vt-write.spv.h"
 
 typedef PFN_vkVoidFunction (*icd_gipa_fn)(VkInstance, const char *);
 
@@ -67,6 +80,10 @@ typedef PFN_vkVoidFunction (*icd_gipa_fn)(VkInstance, const char *);
 #define HOST_B 0x085000a2u
 #define GPU_A 0x085000b1u
 #define GPU_B 0x085000b2u
+#define VT_WIDTH 64u
+#define VT_HEIGHT 64u
+#define VT_VALUES (VT_WIDTH * VT_HEIGHT)
+#define VT_ITERATIONS 50
 
 static const uint32_t copy_spv[] = {
    0x07230203u, 0x00010000u, 0x0008000bu, 0x00000016u, 0x00000000u, 0x00020011u,
@@ -124,7 +141,8 @@ struct gpu
    VkDevice dev;
    VkQueue q0;
    uint32_t qi;
-   uint32_t mem_host, mem_local;
+   VkPhysicalDeviceMemoryProperties memory;
+   VkBool32 vertex_stores;
    VkCommandPool pool;
    PFN_vkGetDeviceProcAddr gdpa;
    PFN_vkCreateEvent CreateEvent;
@@ -193,6 +211,23 @@ struct buf
    void *p;
 };
 
+static uint32_t
+find_memory_type(const VkPhysicalDeviceMemoryProperties *memory, uint32_t bits,
+                 VkMemoryPropertyFlags required, VkMemoryPropertyFlags preferred)
+{
+   uint32_t fallback = UINT32_MAX;
+   for (uint32_t i = 0; i < memory->memoryTypeCount; i++) {
+      VkMemoryPropertyFlags flags = memory->memoryTypes[i].propertyFlags;
+      if (!(bits & (1u << i)) || (flags & required) != required)
+         continue;
+      if ((flags & preferred) == preferred)
+         return i;
+      if (fallback == UINT32_MAX)
+         fallback = i;
+   }
+   return fallback;
+}
+
 static int
 make_buf(struct gpu *g, VkDeviceSize sz, VkBufferUsageFlags usage, int host,
          struct buf *o)
@@ -204,9 +239,17 @@ make_buf(struct gpu *g, VkDeviceSize sz, VkBufferUsageFlags usage, int host,
    CK(g->CreateBuffer(g->dev, &bi, NULL, &o->b), "CreateBuffer");
    VkMemoryRequirements mr;
    g->GetBufferMemoryRequirements(g->dev, o->b, &mr);
+   VkMemoryPropertyFlags required = host ?
+      VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT : 0;
+   uint32_t memory_type = find_memory_type(&g->memory, mr.memoryTypeBits, required,
+                                           host ? 0 : VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+   if (memory_type == UINT32_MAX) {
+      printf("FAIL no compatible %s buffer memory type\n", host ? "host-coherent" : "device");
+      return 1;
+   }
    VkMemoryAllocateInfo mai = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
                                .allocationSize = mr.size,
-                               .memoryTypeIndex = host ? g->mem_host : g->mem_local};
+                               .memoryTypeIndex = memory_type};
    CK(g->AllocateMemory(g->dev, &mai, NULL, &o->m), "AllocateMemory");
    CK(g->BindBufferMemory(g->dev, o->b, o->m, 0), "BindBufferMemory");
    o->p = NULL;
@@ -494,9 +537,15 @@ case_ring(struct gpu *g)
    CK(g->CreateImage(g->dev, &ii, NULL, &img), "Image");
    VkMemoryRequirements mr;
    g->GetImageMemoryRequirements(g->dev, img, &mr);
+   uint32_t memory_type = find_memory_type(&g->memory, mr.memoryTypeBits, 0,
+                                           VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+   if (memory_type == UINT32_MAX) {
+      printf("FAIL no compatible ring image memory type\n");
+      return 1;
+   }
    VkMemoryAllocateInfo mai = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
                                .allocationSize = mr.size,
-                               .memoryTypeIndex = g->mem_local};
+                               .memoryTypeIndex = memory_type};
    VkDeviceMemory imem;
    CK(g->AllocateMemory(g->dev, &mai, NULL, &imem), "ImgMem");
    CK(g->BindImageMemory(g->dev, img, imem, 0), "BindImg");
@@ -683,6 +732,354 @@ case_ring(struct gpu *g)
 }
 
 static int
+case_vt_to_compute_in_renderpass(struct gpu *g)
+{
+   const char *name = "vt_to_compute_in_renderpass";
+   if (!g->vertex_stores) {
+      printf("SKIP csf_event case=%s reason=vertexPipelineStoresAndAtomics\n",
+             name);
+      return 0;
+   }
+
+   struct buf words, pixels;
+   if (make_buf(g, VT_VALUES * sizeof(uint32_t),
+                VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 1, &words) ||
+       make_buf(g, VT_VALUES * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT, 1, &pixels))
+      return 1;
+
+   VkDescriptorSetLayoutBinding binding = {
+      .binding = 0,
+      .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+      .descriptorCount = 1,
+      .stageFlags = VK_SHADER_STAGE_VERTEX_BIT,
+   };
+   VkDescriptorSetLayoutCreateInfo dlci = {
+      .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+      .bindingCount = 1,
+      .pBindings = &binding,
+   };
+   VkDescriptorSetLayout dsl;
+   CK(g->CreateDescriptorSetLayout(g->dev, &dlci, NULL, &dsl), "VT DSL");
+   VkDescriptorPoolSize pool_size = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1};
+   VkDescriptorPoolCreateInfo dpci = {
+      .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
+      .maxSets = 1,
+      .poolSizeCount = 1,
+      .pPoolSizes = &pool_size,
+   };
+   VkDescriptorPool pool;
+   CK(g->CreateDescriptorPool(g->dev, &dpci, NULL, &pool), "VT DPool");
+   VkDescriptorSetAllocateInfo dsai = {
+      .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+      .descriptorPool = pool,
+      .descriptorSetCount = 1,
+      .pSetLayouts = &dsl,
+   };
+   VkDescriptorSet set;
+   CK(g->AllocateDescriptorSets(g->dev, &dsai, &set), "VT DS");
+   VkDescriptorBufferInfo dbi = {words.b, 0, VT_VALUES * sizeof(uint32_t)};
+   VkWriteDescriptorSet write = {
+      .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+      .dstSet = set,
+      .dstBinding = 0,
+      .descriptorCount = 1,
+      .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+      .pBufferInfo = &dbi,
+   };
+   g->UpdateDescriptorSets(g->dev, 1, &write, 0, NULL);
+
+   VkPipelineLayoutCreateInfo plci = {
+      .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+      .setLayoutCount = 1,
+      .pSetLayouts = &dsl,
+   };
+   VkPipelineLayout layout;
+   CK(g->CreatePipelineLayout(g->dev, &plci, NULL, &layout), "VT layout");
+
+   VkAttachmentDescription attachment = {
+      .format = VK_FORMAT_R8G8B8A8_UNORM,
+      .samples = VK_SAMPLE_COUNT_1_BIT,
+      .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
+      .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
+      .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+      .finalLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+   };
+   VkAttachmentReference ref = {
+      .attachment = 0, .layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+   };
+   VkSubpassDescription subpass = {
+      .pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS,
+      .colorAttachmentCount = 1,
+      .pColorAttachments = &ref,
+   };
+   VkSubpassDependency deps[] = {
+      {
+         .srcSubpass = 0, .dstSubpass = 0,
+         .srcStageMask = VK_PIPELINE_STAGE_VERTEX_SHADER_BIT,
+         .dstStageMask = VK_PIPELINE_STAGE_VERTEX_SHADER_BIT,
+         .srcAccessMask = VK_ACCESS_SHADER_READ_BIT,
+         .dstAccessMask = VK_ACCESS_SHADER_WRITE_BIT,
+      },
+      {
+         .srcSubpass = 0, .dstSubpass = VK_SUBPASS_EXTERNAL,
+         .srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+         .dstStageMask = VK_PIPELINE_STAGE_TRANSFER_BIT,
+         .srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+         .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT,
+      },
+   };
+   VkRenderPassCreateInfo rpci = {
+      .sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO,
+      .attachmentCount = 1,
+      .pAttachments = &attachment,
+      .subpassCount = 1,
+      .pSubpasses = &subpass,
+      .dependencyCount = 2,
+      .pDependencies = deps,
+   };
+   VkRenderPass render_pass;
+   CK(g->CreateRenderPass(g->dev, &rpci, NULL, &render_pass), "VT render pass");
+
+   VkImageCreateInfo image_info = {
+      .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+      .imageType = VK_IMAGE_TYPE_2D,
+      .format = VK_FORMAT_R8G8B8A8_UNORM,
+      .extent = {VT_WIDTH, VT_HEIGHT, 1},
+      .mipLevels = 1,
+      .arrayLayers = 1,
+      .samples = VK_SAMPLE_COUNT_1_BIT,
+      .tiling = VK_IMAGE_TILING_OPTIMAL,
+      .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+               VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+      .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+   };
+   VkImage image;
+   CK(g->CreateImage(g->dev, &image_info, NULL, &image), "VT image");
+   VkMemoryRequirements requirements;
+   g->GetImageMemoryRequirements(g->dev, image, &requirements);
+   uint32_t memory_type = find_memory_type(&g->memory, requirements.memoryTypeBits, 0,
+                                           VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+   if (memory_type == UINT32_MAX) {
+      printf("FAIL csf_event case=%s no compatible image memory type\n", name);
+      return 1;
+   }
+   VkMemoryAllocateInfo image_alloc = {
+      .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+      .allocationSize = requirements.size,
+      .memoryTypeIndex = memory_type,
+   };
+   VkDeviceMemory image_memory;
+   CK(g->AllocateMemory(g->dev, &image_alloc, NULL, &image_memory), "VT image memory");
+   CK(g->BindImageMemory(g->dev, image, image_memory, 0), "VT image bind");
+   VkImageViewCreateInfo view_info = {
+      .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+      .image = image,
+      .viewType = VK_IMAGE_VIEW_TYPE_2D,
+      .format = VK_FORMAT_R8G8B8A8_UNORM,
+      .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
+   };
+   VkImageView view;
+   CK(g->CreateImageView(g->dev, &view_info, NULL, &view), "VT image view");
+   VkFramebufferCreateInfo fbci = {
+      .sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,
+      .renderPass = render_pass,
+      .attachmentCount = 1,
+      .pAttachments = &view,
+      .width = VT_WIDTH, .height = VT_HEIGHT, .layers = 1,
+   };
+   VkFramebuffer framebuffer;
+   CK(g->CreateFramebuffer(g->dev, &fbci, NULL, &framebuffer), "VT framebuffer");
+
+   VkShaderModuleCreateInfo sm = {
+      .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+      .codeSize = sizeof(csf_vt_read_spv),
+      .pCode = csf_vt_read_spv,
+   };
+   VkShaderModule read_vs, write_vs, fs;
+   CK(g->CreateShaderModule(g->dev, &sm, NULL, &read_vs), "VT read shader");
+   sm.codeSize = sizeof(csf_vt_write_spv);
+   sm.pCode = csf_vt_write_spv;
+   CK(g->CreateShaderModule(g->dev, &sm, NULL, &write_vs), "VT write shader");
+   sm.codeSize = sizeof(tri_frag_spv);
+   sm.pCode = tri_frag_spv;
+   CK(g->CreateShaderModule(g->dev, &sm, NULL, &fs), "VT fragment shader");
+   VkPipelineShaderStageCreateInfo stages[] = {
+      {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+       .stage = VK_SHADER_STAGE_VERTEX_BIT, .module = read_vs, .pName = "main"},
+      {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+       .stage = VK_SHADER_STAGE_FRAGMENT_BIT, .module = fs, .pName = "main"},
+   };
+   VkPipelineVertexInputStateCreateInfo vi = {
+      .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
+   };
+   VkPipelineInputAssemblyStateCreateInfo ia = {
+      .sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
+      .topology = VK_PRIMITIVE_TOPOLOGY_POINT_LIST,
+   };
+   VkViewport viewport = {0, 0, VT_WIDTH, VT_HEIGHT, 0, 1};
+   VkRect2D scissor = {{0, 0}, {VT_WIDTH, VT_HEIGHT}};
+   VkPipelineViewportStateCreateInfo vp = {
+      .sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
+      .viewportCount = 1, .pViewports = &viewport,
+      .scissorCount = 1, .pScissors = &scissor,
+   };
+   VkPipelineRasterizationStateCreateInfo rs = {
+      .sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
+      .polygonMode = VK_POLYGON_MODE_FILL,
+      .cullMode = VK_CULL_MODE_NONE,
+      .lineWidth = 1.0f,
+   };
+   VkPipelineMultisampleStateCreateInfo ms = {
+      .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
+      .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT,
+   };
+   VkPipelineColorBlendAttachmentState blend_attachment = {.colorWriteMask = 0xf};
+   VkPipelineColorBlendStateCreateInfo blend = {
+      .sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
+      .attachmentCount = 1, .pAttachments = &blend_attachment,
+   };
+   VkGraphicsPipelineCreateInfo gp = {
+      .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+      .stageCount = 2, .pStages = stages,
+      .pVertexInputState = &vi, .pInputAssemblyState = &ia,
+      .pViewportState = &vp, .pRasterizationState = &rs,
+      .pMultisampleState = &ms, .pColorBlendState = &blend,
+      .layout = layout, .renderPass = render_pass,
+   };
+   VkPipeline read_pipe, write_pipe;
+   CK(g->CreateGraphicsPipelines(g->dev, VK_NULL_HANDLE, 1, &gp, NULL, &read_pipe),
+      "VT read pipeline");
+   stages[0].module = write_vs;
+   gp.stageCount = 1;
+   rs.rasterizerDiscardEnable = VK_TRUE;
+   CK(g->CreateGraphicsPipelines(g->dev, VK_NULL_HANDLE, 1, &gp, NULL, &write_pipe),
+      "VT write pipeline");
+
+   VkCommandBufferAllocateInfo cai = {
+      .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+      .commandPool = g->pool,
+      .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
+      .commandBufferCount = 1,
+   };
+   VkCommandBuffer cmd;
+   CK(g->AllocateCommandBuffers(g->dev, &cai, &cmd), "VT command buffer");
+   VkCommandBufferBeginInfo begin = {
+      .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+   };
+   CK(g->BeginCommandBuffer(cmd, &begin), "VT begin");
+   VkMemoryBarrier2 host_write = {
+      .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
+      .srcStageMask = VK_PIPELINE_STAGE_2_HOST_BIT,
+      .srcAccessMask = VK_ACCESS_2_HOST_WRITE_BIT,
+      .dstStageMask = VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT,
+      .dstAccessMask = VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT,
+   };
+   VkDependencyInfo host_dep = {
+      .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+      .memoryBarrierCount = 1, .pMemoryBarriers = &host_write,
+   };
+   g->CmdPipelineBarrier2(cmd, &host_dep);
+   VkClearValue clear = {.color = {{0.0f, 0.0f, 0.0f, 0.0f}}};
+   VkRenderPassBeginInfo rpbi = {
+      .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
+      .renderPass = render_pass, .framebuffer = framebuffer,
+      .renderArea = {{0, 0}, {VT_WIDTH, VT_HEIGHT}},
+      .clearValueCount = 1, .pClearValues = &clear,
+   };
+   g->CmdBeginRenderPass(cmd, &rpbi, VK_SUBPASS_CONTENTS_INLINE);
+   g->CmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout,
+                            0, 1, &set, 0, NULL);
+   g->CmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, read_pipe);
+   g->CmdDraw(cmd, VT_VALUES, 1, 0, 0);
+   VkMemoryBarrier2 read_before_write = {
+      .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
+      .srcStageMask = VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT,
+      .srcAccessMask = VK_ACCESS_2_SHADER_READ_BIT,
+      .dstStageMask = VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT,
+      .dstAccessMask = VK_ACCESS_2_SHADER_WRITE_BIT,
+   };
+   VkDependencyInfo draw_dep = {
+      .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+      .memoryBarrierCount = 1, .pMemoryBarriers = &read_before_write,
+   };
+   g->CmdPipelineBarrier2(cmd, &draw_dep);
+   g->CmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, write_pipe);
+   g->CmdDraw(cmd, VT_VALUES, 1, 0, 0);
+   g->CmdEndRenderPass(cmd);
+   VkBufferImageCopy copy = {
+      .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+      .imageExtent = {VT_WIDTH, VT_HEIGHT, 1},
+   };
+   g->CmdCopyImageToBuffer(cmd, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                           pixels.b, 1, &copy);
+   VkMemoryBarrier2 host_reads[] = {
+      {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
+       .srcStageMask = VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT,
+       .srcAccessMask = VK_ACCESS_2_SHADER_WRITE_BIT,
+       .dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT,
+       .dstAccessMask = VK_ACCESS_2_HOST_READ_BIT},
+      {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
+       .srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT,
+       .srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT,
+       .dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT,
+       .dstAccessMask = VK_ACCESS_2_HOST_READ_BIT},
+   };
+   VkDependencyInfo readback_dep = {
+      .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+      .memoryBarrierCount = 2, .pMemoryBarriers = host_reads,
+   };
+   g->CmdPipelineBarrier2(cmd, &readback_dep);
+   CK(g->EndCommandBuffer(cmd), "VT end");
+
+   VkFenceCreateInfo fci = {.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+   VkFence fence;
+   CK(g->CreateFence(g->dev, &fci, NULL, &fence), "VT fence");
+   VkSubmitInfo submit = {
+      .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+      .commandBufferCount = 1, .pCommandBuffers = &cmd,
+   };
+   const double deadline = now_s() + 10.0;
+   uint32_t checksum = 0;
+   for (unsigned iteration = 0; iteration < VT_ITERATIONS; iteration++) {
+      uint32_t *values = words.p;
+      memset(pixels.p, 0, VT_VALUES * 4);
+      for (uint32_t i = 0; i < VT_VALUES; i++)
+         values[i] = 1;
+      CK(g->ResetFences(g->dev, 1, &fence), "VT reset fence");
+      CK(g->QueueSubmit(g->q0, 1, &submit, fence), "VT submit");
+      double remaining = deadline - now_s();
+      VkResult wait = remaining > 0
+         ? g->WaitForFences(g->dev, 1, &fence, VK_TRUE,
+                            (uint64_t)(remaining * 1000000000.0))
+         : VK_TIMEOUT;
+      if (wait != VK_SUCCESS) {
+         printf("FAIL csf_event case=%s iteration=%u wait=%d\n",
+                name, iteration, (int)wait);
+         return 1;
+      }
+
+      const uint8_t *rgba = pixels.p;
+      uint32_t mismatches = 0;
+      checksum = 0;
+      for (uint32_t i = 0; i < VT_VALUES; i++) {
+         const uint8_t *p = rgba + i * 4;
+         checksum += p[0];
+         if (values[i] != 0 || p[0] != 255 || p[1] != 0 ||
+             p[2] != 0 || p[3] != 255)
+            mismatches++;
+      }
+      if (mismatches || checksum != VT_VALUES * 255) {
+         printf("FAIL csf_event case=%s iteration=%u mismatch=%u checksum=%u\n",
+                name, iteration, mismatches, checksum);
+         return 1;
+      }
+   }
+   printf("PASS csf_event case=%s repetitions=%u checksum=%u\n",
+          name, VT_ITERATIONS, checksum);
+   return 0;
+}
+
+static int
 bind_pair(struct gpu *g, VkDescriptorSetLayout dsl, VkDescriptorPool pool,
           struct buf *a, struct buf *b, VkDescriptorSet *set)
 {
@@ -803,7 +1200,9 @@ main(int argc, char **argv)
    VkPhysicalDeviceFeatures2 f2 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
                                    .pNext = &got};
    GetPhysicalDeviceFeatures2(g.phys, &f2);
+   g.vertex_stores = f2.features.vertexPipelineStoresAndAtomics;
    printf("FEATURE synchronization2=%u\n", got.synchronization2);
+   printf("FEATURE vertexPipelineStoresAndAtomics=%u\n", g.vertex_stores);
    if (!got.synchronization2) {
 #ifdef PT_COMPAT_H
       printf("SKIP synchronization2 unsupported\nRESULT SKIP\n");
@@ -835,24 +1234,14 @@ main(int argc, char **argv)
    }
    (void)qc;
 
-   VkPhysicalDeviceMemoryProperties mp;
-   GetPhysicalDeviceMemoryProperties(g.phys, &mp);
-   g.mem_host = g.mem_local = ~0u;
-   for (uint32_t i = 0; i < mp.memoryTypeCount; i++) {
-      VkMemoryPropertyFlags f = mp.memoryTypes[i].propertyFlags;
-      if (g.mem_host == ~0u &&
-          (f & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) &&
-          (f & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT))
-         g.mem_host = i;
-      if (g.mem_local == ~0u && (f & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT))
-         g.mem_local = i;
-   }
-   if (g.mem_host == ~0u) {
+   GetPhysicalDeviceMemoryProperties(g.phys, &g.memory);
+   if (find_memory_type(&g.memory, UINT32_MAX,
+                        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                           VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                        0) == UINT32_MAX) {
       printf("FAIL no host-coherent memory\n");
       return 1;
    }
-   if (g.mem_local == ~0u)
-      g.mem_local = g.mem_host;
 
     float prio = 1.0f;
    VkDeviceQueueCreateInfo qci = {.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
@@ -862,10 +1251,14 @@ main(int argc, char **argv)
    VkPhysicalDeviceSynchronization2Features en = {
       .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES,
       .synchronization2 = VK_TRUE};
+   VkPhysicalDeviceFeatures features = {
+      .vertexPipelineStoresAndAtomics = g.vertex_stores,
+   };
    VkDeviceCreateInfo dci = {.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
                              .pNext = &en,
                              .queueCreateInfoCount = 1,
-                             .pQueueCreateInfos = &qci};
+                             .pQueueCreateInfos = &qci,
+                             .pEnabledFeatures = &features};
    CK(CreateDevice(g.phys, &dci, NULL, &g.dev), "CreateDevice");
    GetDeviceQueue(g.dev, g.qi, 0, &g.q0);
    g.gdpa = GetDeviceProcAddr;
@@ -957,9 +1350,14 @@ main(int argc, char **argv)
        (r = case_host(&g, cp, pl, hs, &hin, &hout, he, HOST_B, 1)) ||
        (r = case_gpu(&g, cp, pl, prod, cons, &gsrc, &gmid, &gout, ge, GPU_A, 0)) ||
        (r = case_gpu(&g, cp, pl, prod, cons, &gsrc, &gmid, &gout, ge, GPU_B, 1)) ||
-       (r = case_ring(&g))) {
+       (r = case_ring(&g)) ||
+       (r = case_vt_to_compute_in_renderpass(&g))) {
       printf("RESULT FAIL %d\n", r);
       return r;
+   }
+   if (!g.vertex_stores) {
+      printf("RESULT SKIP\n");
+      return 0;
    }
    printf("RESULT PASS\n");
    return 0;

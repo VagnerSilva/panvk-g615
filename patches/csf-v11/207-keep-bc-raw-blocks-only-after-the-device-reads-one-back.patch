@@ -410,7 +410,7 @@ index 7ebed15d..af6bd0da 100644
        p_atomic_set(&min_B,
                     (mode && !strcmp(mode, "plane")) ? INT64_MAX : MAX2(v, 0));
     }
-@@ -915,6 +933,7 @@ panvk_image_init(struct panvk_image *image,
+@@ -920,6 +938,7 @@ panvk_image_init(struct panvk_image *image,
     image->bc_lowmem = 0;
     image->bc_no_raw = false;
     image->bc_raw_store = false;
@@ -418,7 +418,7 @@ index 7ebed15d..af6bd0da 100644
     if (image->bc_gfx && panvk_bc_lowmem_enabled(phys_dev) &&
         panvk_bc_lowmem_allowed(image, pCreateInfo)) {
        const VkFormat lm_format = panvk_bc_lowmem_format(image->vk.format);
-@@ -935,10 +954,18 @@ panvk_image_init(struct panvk_image *image,
+@@ -940,10 +959,18 @@ panvk_image_init(struct panvk_image *image,
           image->bc_no_raw = no_raw;
           image->bc_raw_store = raw_store;
        } else if (lm_format != VK_FORMAT_UNDEFINED) {
@@ -443,10 +443,13 @@ diff --git a/src/panfrost/vulkan/panvk_image.h b/src/panfrost/vulkan/panvk_image
 index a52770cf..992232b5 100644
 --- a/src/panfrost/vulkan/panvk_image.h
 +++ b/src/panfrost/vulkan/panvk_image.h
-@@ -87,6 +87,13 @@ struct panvk_image {
+@@ -87,9 +87,16 @@ struct panvk_image {
     /* Set by panvk_image_init() when the image gets a raw store (bc_raw is
      * created by vkCreateImage). The raw blocks take no image memory. */
     bool bc_raw_store;
+ 
+    /* Whether this image is part of a WSI swapchain. */
+    bool wsi_swapchain_image;
 +   /* csf-v11/207, PANVK_BC_RAW=lazy (default): a readable (TRANSFER_SRC)
 +    * 2D BC1-BC5 lowmem image created before the device ever read a BC
 +    * image back keeps no raw blocks either (bc_no_raw is set too). A BC ->
@@ -474,7 +477,7 @@ diff --git a/src/panfrost/vulkan/panvk_vX_cmd_meta.c b/src/panfrost/vulkan/panvk
 index 1f40dba8..894493a9 100644
 --- a/src/panfrost/vulkan/panvk_vX_cmd_meta.c
 +++ b/src/panfrost/vulkan/panvk_vX_cmd_meta.c
-@@ -866,6 +866,7 @@ bc_decode_region(struct panvk_cmd_buffer *cmdbuf, struct panvk_image *img,
+@@ -885,6 +885,7 @@ bc_decode_region(struct panvk_cmd_buffer *cmdbuf, struct panvk_image *img,
   * here rather than at the top to keep the later series' hunks in place. */
  #include "bc/panvk_bc_etc2_spv.h"
  #include "bc/panvk_bc_astc_spv.h"
@@ -482,7 +485,7 @@ index 1f40dba8..894493a9 100644
  #define PANVK_BC_EAC_NO_DATA 1
  #include "bc/panvk_bc_eac_lut.h"
  #include "panvk_priv_bo.h"
-@@ -1659,6 +1660,18 @@ copy_memory_to_image_raw(
+@@ -1678,6 +1679,18 @@ copy_memory_to_image_raw(
     }
  }
  
@@ -501,7 +504,7 @@ index 1f40dba8..894493a9 100644
  VKAPI_ATTR void VKAPI_CALL
  panvk_per_arch(CmdCopyImageToMemoryKHR)(
     VkCommandBuffer commandBuffer,
-@@ -1671,6 +1684,12 @@ panvk_per_arch(CmdCopyImageToMemoryKHR)(
+@@ -1690,6 +1703,12 @@ panvk_per_arch(CmdCopyImageToMemoryKHR)(
        panvk_meta_copy_get_image_properties(img, false, false);
     struct panvk_cmd_meta_compute_save_ctx save = {0};
  
@@ -514,7 +517,7 @@ index 1f40dba8..894493a9 100644
     /* Raw blocks of a raw-store image (csf-v11/201). */
     if (!bc_raw_use(cmdbuf, img, false, false))
        return;
-@@ -1929,6 +1948,153 @@ bc_copy_image_no_raw(struct panvk_cmd_buffer *cmdbuf,
+@@ -1948,6 +1967,153 @@ bc_copy_image_no_raw(struct panvk_cmd_buffer *cmdbuf,
     STACK_ARRAY_FINISH(srcs);
  }
  
@@ -668,7 +671,7 @@ index 1f40dba8..894493a9 100644
  static void cmd_copy_image(VkCommandBuffer commandBuffer,
                             const VkCopyImageInfo2 *pCopyImageInfo);
  
-@@ -1962,6 +2128,17 @@ cmd_copy_image(VkCommandBuffer commandBuffer,
+@@ -1981,6 +2147,17 @@ cmd_copy_image(VkCommandBuffer commandBuffer,
     VK_FROM_HANDLE(panvk_image, bc_dst, pCopyImageInfo->dstImage);
     VK_FROM_HANDLE(panvk_cmd_buffer, cmdbuf, commandBuffer);
  

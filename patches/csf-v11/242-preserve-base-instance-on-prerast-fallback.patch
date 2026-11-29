@@ -1,0 +1,54 @@
+From: PanVK G615 Migration <panvk-migration@localhost>
+Subject: [PATCH] panvk: preserve base instance when prerast cannot lower
+
+Purpose: Leave a direct draw unsplit when its shader or topology cannot use
+gpu_prerast, so the IDVS fallback receives the original firstInstance and
+instance-divisor semantics. Reject an unexpectedly unlowerable split chunk
+instead of changing firstInstance silently.
+Source/Reference: https://gitlab.freedesktop.org/mesa/mesa/-/commit/651a12d357cefc7ee30f53f6bed0422d51202040; csf-v11/191 prerast instance-split implementation.
+Tested GPU: NOT EXECUTED.
+Tested Kbase UAPI: Not applicable; no UAPI change.
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040.
+Dependencies: Rebased csf-v11/191 through 241; no F3 sync dependency.
+Validation test: Source-backed host regressions for missing shader variants,
+valid instance/fan splits, unchanged indirect tessellation and defensive
+error reporting; cumulative Android build. GPU behavior not validated.
+
+diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
+index 9152b10d4a50c042cb135c523e830dc679eefb4a..58d657bd73c543518659731aa134a337a2db870a 100644
+--- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
+@@ -6417,6 +6417,15 @@ gpu_prerast_split(struct panvk_cmd_buffer *cmdbuf,
+    if (draw->prim == MESA_PRIM_PATCHES)
+       return false;
+ 
++   /* If a split chunk cannot be lowered, leave the original draw intact for
++    * IDVS instead of changing its base instance on each fallback chunk.
++    * Test shader and topology support independently of arena capacity.
++    */
++   struct panvk_draw_info probe = *draw;
++   probe.vertex.count = probe.instance.count = 1;
++   if (!gpu_prerast_lowers(cmdbuf, &probe))
++      return false;
++
+    /* The chunk loop caps the instances of the other topologies. */
+    const bool fan = draw->prim == MESA_PRIM_TRIANGLE_FAN;
+    const bool fan_insts =
+@@ -6540,13 +6549,12 @@ panvk_cmd_draw(struct panvk_cmd_buffer *cmdbuf, struct panvk_draw_info draw)
+    if (gpu_prerast_wanted(cmdbuf, &draw) && gpu_prerast_split(cmdbuf, &draw))
+       return;
+ 
+-   /* A split chunk that falls back to IDVS has no instance ID offset: shift
+-    * the base instead, which keeps gl_InstanceIndex but not gl_BaseInstance.
+-    */
++   /* IDVS cannot represent the split offset independently of baseInstance. */
+    if (cmdbuf->state.gpu_prerast_inst_base && !draw.gpu_prerast_generated &&
+        (draw.prim == MESA_PRIM_PATCHES || !gpu_prerast_lowers(cmdbuf, &draw))) {
+-      draw.instance.base += cmdbuf->state.gpu_prerast_inst_base;
+-      cmdbuf->state.gpu_prerast_inst_base = 0;
++      mesa_loge("panvk: cannot lower split draw without changing baseInstance");
++      vk_command_buffer_set_error(&cmdbuf->vk, VK_ERROR_UNKNOWN);
++      return;
+    }
+ 
+    if (draw.indirect.buffer_dev_addr)

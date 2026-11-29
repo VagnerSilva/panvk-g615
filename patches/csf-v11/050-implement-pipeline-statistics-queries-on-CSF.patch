@@ -3,15 +3,16 @@ Subject: [PATCH csf-v11 050] panvk: implement pipeline statistics queries on CSF
 Generated-by: LLM
 
 Purpose: Implement GPU query accounting and pool operations; biblioklept
-Source/Reference: local fix, work/mesa c0d49182bde
-Tested GPU: Mali-G615 MC6 (0xb8a31030, PAN_ARCH 11)
-Tested Kbase UAPI: 1.21
-Mesa base range: 5a07217f034b3e50d8c7c7794f97a2df1742613b
+Source/Reference: local fix, work/mesa c0d49182bde (historical)
+Tested GPU: historical Mali-G615 MC6 (0xb8a31030, PAN_ARCH 11; not revalidated)
+Tested Kbase UAPI: historical 1.21 (not revalidated)
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040 + csf-v11/049
 Dependencies: csf-v11/049
-Validation test: pipeline statistics smoke 12/12; integrated build NINJA_RC=0
+Validation test: strict post-049 replay without offsets/fuzz; historical
+  pipeline statistics smoke 12/12 and integrated build (not rerun)
 
 diff --git a/src/panfrost/libpan/draw_helper.cl b/src/panfrost/libpan/draw_helper.cl
-index a61aa32965d..501081cf1de 100644
+index 0c18596980014b0936d04a6b363a0393be4d55ec..c798ada07c9ddbb2268149becdb52da11b7e5ef4 100644
 --- a/src/panfrost/libpan/draw_helper.cl
 +++ b/src/panfrost/libpan/draw_helper.cl
 @@ -70,6 +70,84 @@ panlib_update_prims_generated_query_indirect(
@@ -100,7 +101,7 @@ index a61aa32965d..501081cf1de 100644
  #elif PAN_ARCH < 9
  
 diff --git a/src/panfrost/libpan/query_pool.cl b/src/panfrost/libpan/query_pool.cl
-index 8075f1cbf1d..5c9439d0bda 100644
+index 5edc48309c6e4927c0c554c42c4f057cb1ae053b..5b845eee1625700e3d9cd35b09f3f9f57ffe8b06 100644
 --- a/src/panfrost/libpan/query_pool.cl
 +++ b/src/panfrost/libpan/query_pool.cl
 @@ -90,7 +90,36 @@ panlib_copy_ts_query_result(uint64_t pool_addr, global uint32_t *available_addr,
@@ -141,10 +142,10 @@ index 8075f1cbf1d..5c9439d0bda 100644
  
  static inline void
 diff --git a/src/panfrost/vulkan/csf/panvk_cmd_buffer.h b/src/panfrost/vulkan/csf/panvk_cmd_buffer.h
-index 4a116e9ca88..1c615134de0 100644
+index ca47075ad759e361d997237090262bbdfd843fd8..063eca5861bc2b32de6b1f983df0bc908af9d6c4 100644
 --- a/src/panfrost/vulkan/csf/panvk_cmd_buffer.h
 +++ b/src/panfrost/vulkan/csf/panvk_cmd_buffer.h
-@@ -1038,8 +1038,20 @@ void panvk_per_arch(kbase_mark_progress)(
+@@ -1083,8 +1083,20 @@ void panvk_per_arch(kbase_mark_progress)(
     struct panvk_cmd_buffer *cmdbuf, enum panvk_subqueue_id subqueue,
     enum panvk_kbase_progress_marker marker);
  
@@ -166,10 +167,10 @@ index 4a116e9ca88..1c615134de0 100644
  static inline void
  cs_emit_layer_fragment_state(struct cs_builder *b, struct cs_index fbd_ptr)
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c
-index d91d759ea62..ebfc59edda3 100644
+index 5dd7f20f3ef4df0d2490f46892f8cff77b2272d7..6d71670ef4c1cea41ebd42db84e104e3e7a60bdf 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c
-@@ -1229,6 +1229,18 @@ panvk_per_arch(CmdExecuteCommands)(VkCommandBuffer commandBuffer,
+@@ -1247,6 +1247,18 @@ panvk_per_arch(CmdExecuteCommands)(VkCommandBuffer commandBuffer,
         * correctly detect that an oq has ended in EndRendering. */
        primary->state.gfx.render.oq = secondary->state.gfx.render.oq;
  
@@ -189,7 +190,7 @@ index d91d759ea62..ebfc59edda3 100644
         * invalidated, reset the FB/tiler descs and treat things as if we
         * suspended the render pass, since those descriptors have been
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_dispatch.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_dispatch.c
-index ff0178c00fb..b4382122833 100644
+index 5238495b2ad0290259ed135b2ea93f73236caa8e..6026ad2c78cf0f03fdac65126aab8e9c681c7d2b 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_dispatch.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_dispatch.c
 @@ -423,6 +423,8 @@ cmd_dispatch(struct panvk_cmd_buffer *cmdbuf, struct panvk_dispatch_info *info)
@@ -202,10 +203,10 @@ index ff0178c00fb..b4382122833 100644
                                         cmdbuf->state.compute.push_uniforms,
                                         tsd, info);
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-index bf45f148686..06ce34fe394 100644
+index d4e9c0fe63341f81d66090feaf09ad019b6f8434..fa6a0b7a07cb69499a43e410ddce56ca6dee67a5 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-@@ -4166,6 +4166,12 @@ panvk_cmd_draw(struct panvk_cmd_buffer *cmdbuf, struct panvk_draw_info draw)
+@@ -4623,6 +4623,12 @@ panvk_cmd_draw(struct panvk_cmd_buffer *cmdbuf, struct panvk_draw_info draw)
     if (!panvk_priv_mem_check_alloc(vs->spd))
        return;
  
@@ -218,7 +219,7 @@ index bf45f148686..06ce34fe394 100644
     if (gpu_prerast_needed(cmdbuf, &draw) && gpu_prerast_split(cmdbuf, &draw))
        return;
  
-@@ -5571,6 +5577,11 @@ panvk_per_arch(CmdEndRendering)(VkCommandBuffer commandBuffer)
+@@ -6047,6 +6053,11 @@ panvk_per_arch(CmdEndRendering2KHR)(VkCommandBuffer commandBuffer)
           return;
     }
  
@@ -231,7 +232,7 @@ index bf45f148686..06ce34fe394 100644
            sizeof(cmdbuf->state.gfx.render.fbds));
     memset(&cmdbuf->state.gfx.render.oq, 0, sizeof(cmdbuf->state.gfx.render.oq));
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_query.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_query.c
-index bcd83884a49..e252cdd159e 100644
+index 3387914be64122b561ab0b150d30dff2d04efd88..2ebe3e962bf462c445809abdd074589e6ed90041 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_query.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_query.c
 @@ -17,6 +17,8 @@
@@ -286,7 +287,7 @@ index bcd83884a49..e252cdd159e 100644
  
     /* If the render pass is active, we let EndRendering take care of the
      * occlusion query end when the fragment job is issued. */
-@@ -717,6 +730,420 @@ panvk_cmd_end_prims_generated_query(
+@@ -728,6 +741,420 @@ panvk_cmd_end_prims_generated_query(
                   cs_defer(SB_MASK(DEFERRED_FLUSH), SB_ID(DEFERRED_SYNC)));
  }
  
@@ -707,7 +708,7 @@ index bcd83884a49..e252cdd159e 100644
  VKAPI_ATTR void VKAPI_CALL
  panvk_per_arch(CmdResetQueryPool)(VkCommandBuffer commandBuffer,
                                    VkQueryPool queryPool, uint32_t firstQuery,
-@@ -730,7 +1157,8 @@ panvk_per_arch(CmdResetQueryPool)(VkCommandBuffer commandBuffer,
+@@ -741,7 +1168,8 @@ panvk_per_arch(CmdResetQueryPool)(VkCommandBuffer commandBuffer,
  
     switch (pool->vk.query_type) {
     case VK_QUERY_TYPE_OCCLUSION:
@@ -717,7 +718,7 @@ index bcd83884a49..e252cdd159e 100644
        panvk_cmd_reset_queries(cmd, pool, firstQuery, queryCount);
        break;
     }
-@@ -764,6 +1192,10 @@ panvk_per_arch(CmdBeginQueryIndexedEXT)(VkCommandBuffer commandBuffer,
+@@ -775,6 +1203,10 @@ panvk_per_arch(CmdBeginQueryIndexedEXT)(VkCommandBuffer commandBuffer,
        panvk_cmd_begin_prims_generated_query(cmd, pool, query, flags);
        break;
     }
@@ -728,7 +729,7 @@ index bcd83884a49..e252cdd159e 100644
     default:
        UNREACHABLE("Unsupported query type");
     }
-@@ -789,6 +1221,10 @@ panvk_per_arch(CmdEndQueryIndexedEXT)(VkCommandBuffer commandBuffer,
+@@ -800,6 +1232,10 @@ panvk_per_arch(CmdEndQueryIndexedEXT)(VkCommandBuffer commandBuffer,
        panvk_cmd_end_prims_generated_query(cmd, pool, query);
        break;
     }
@@ -739,7 +740,7 @@ index bcd83884a49..e252cdd159e 100644
     default:
        UNREACHABLE("Unsupported query type");
     }
-@@ -824,6 +1260,11 @@ panvk_per_arch(CmdCopyQueryPoolResults)(
+@@ -835,6 +1271,11 @@ panvk_per_arch(CmdCopyQueryPoolResults)(
                                 dst_buffer_addr, stride, flags);
        break;
     }
@@ -752,10 +753,10 @@ index bcd83884a49..e252cdd159e 100644
     case VK_QUERY_TYPE_TIMESTAMP: {
        panvk_copy_timestamp_query_results(cmd, pool, firstQuery, queryCount,
 diff --git a/src/panfrost/vulkan/panvk_cmd_draw.h b/src/panfrost/vulkan/panvk_cmd_draw.h
-index 90d58924c71..83964f086e1 100644
+index 78c5a9ad1f71a42d50162dea0c184bb12d4d14da..fc0d32231a516c06fe137b8f7a76150a0a4388b3 100644
 --- a/src/panfrost/vulkan/panvk_cmd_draw.h
 +++ b/src/panfrost/vulkan/panvk_cmd_draw.h
-@@ -128,6 +128,11 @@ struct panvk_rendering_state {
+@@ -129,6 +129,11 @@ struct panvk_rendering_state {
        uint64_t last;
     } oq;
  
@@ -767,7 +768,7 @@ index 90d58924c71..83964f086e1 100644
     struct {
        uint64_t fbds[3];
     } ir;
-@@ -159,6 +164,7 @@ struct panvk_cmd_graphics_state {
+@@ -166,6 +171,7 @@ struct panvk_cmd_graphics_state {
     struct panvk_occlusion_query_state occlusion_query;
  #if PAN_ARCH >= 10
     struct panvk_prims_generated_query_state prims_generated_query;
@@ -775,7 +776,7 @@ index 90d58924c71..83964f086e1 100644
  #endif
     struct panvk_graphics_sysvals sysvals;
  
-@@ -452,6 +458,8 @@ struct panvk_draw_info {
+@@ -520,6 +526,8 @@ struct panvk_draw_info {
  
     enum mesa_prim prim;
     bool gpu_prerast_generated;
@@ -785,7 +786,7 @@ index 90d58924c71..83964f086e1 100644
  
  #if PAN_ARCH < 9
 diff --git a/src/panfrost/vulkan/panvk_cmd_query.h b/src/panfrost/vulkan/panvk_cmd_query.h
-index e3f190b4685..f4184fd613a 100644
+index e3f190b4685ac27a45174291add7bb5b0be734bd..f4184fd613a2e542017aa61ef5d7c52828010eb4 100644
 --- a/src/panfrost/vulkan/panvk_cmd_query.h
 +++ b/src/panfrost/vulkan/panvk_cmd_query.h
 @@ -10,6 +10,8 @@
@@ -837,7 +838,7 @@ index e3f190b4685..f4184fd613a 100644
  
  #endif
 diff --git a/src/panfrost/vulkan/panvk_vX_query_pool.c b/src/panfrost/vulkan/panvk_vX_query_pool.c
-index e85e3e83bf5..d616627cb8c 100644
+index e85e3e83bf5ec83f2392ab4e819dcd5c6bdc9a0b..d616627cb8c79eb0e3724041ec1da77b4bee1352 100644
 --- a/src/panfrost/vulkan/panvk_vX_query_pool.c
 +++ b/src/panfrost/vulkan/panvk_vX_query_pool.c
 @@ -71,6 +71,12 @@ panvk_per_arch(CreateQueryPool)(VkDevice _device,

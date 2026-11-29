@@ -25,7 +25,7 @@ Measured on a G925 (gpu_id 0xd8300015, MC12):
 
 --- a/src/panfrost/vulkan/panvk_physical_device.c
 +++ b/src/panfrost/vulkan/panvk_physical_device.c
-@@ -1206,6 +1206,28 @@
+@@ -1153,6 +1153,28 @@
     vk_physical_device_finish(&device->vk);
  }
  
@@ -54,7 +54,7 @@ Measured on a G925 (gpu_id 0xd8300015, MC12):
  VkResult
  panvk_physical_device_init(struct panvk_physical_device *device,
                             struct panvk_instance *instance,
-@@ -1266,7 +1288,8 @@
+@@ -1213,7 +1235,8 @@
     device->formats.all = pan_format_table(arch);
     device->formats.blendable = pan_blendable_format_table(arch);
  
@@ -64,7 +64,7 @@ Measured on a G925 (gpu_id 0xd8300015, MC12):
  
     result = get_core_masks(device, instance);
     if (result != VK_SUCCESS)
-@@ -1419,7 +1442,8 @@
+@@ -1368,7 +1391,8 @@
        pan_query_core_count(&device->kmod.dev->props);
  
     memset(device->name, 0, sizeof(device->name));

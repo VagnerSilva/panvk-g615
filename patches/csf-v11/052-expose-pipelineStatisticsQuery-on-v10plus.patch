@@ -3,18 +3,19 @@ Subject: [PATCH csf-v11 052] panvk: expose pipelineStatisticsQuery on v10+
 Generated-by: LLM
 
 Purpose: Advertise the implemented query feature; biblioklept
-Source/Reference: local fix, work/mesa ba6e2fbcdcb
-Tested GPU: Mali-G615 MC6 (0xb8a31030, PAN_ARCH 11)
-Tested Kbase UAPI: 1.21
-Mesa base range: 5a07217f034b3e50d8c7c7794f97a2df1742613b
+Source/Reference: local fix, work/mesa ba6e2fbcdcb (historical)
+Tested GPU: historical Mali-G615 MC6 (0xb8a31030, PAN_ARCH 11; not revalidated)
+Tested Kbase UAPI: historical 1.21 (not revalidated)
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040 + csf-v11/051
 Dependencies: csf-v11/051
-Validation test: pipeline statistics smoke 12/12; integrated build NINJA_RC=0
+Validation test: strict post-051 replay without offsets/fuzz; historical
+  pipeline statistics smoke 12/12 and integrated build (not rerun)
 
 diff --git a/src/panfrost/vulkan/panvk_vX_physical_device.c b/src/panfrost/vulkan/panvk_vX_physical_device.c
-index 499e13d4413..f51d215217d 100644
+index d86271aa4e11baf26a52bad065dea02aa4934545..3a8fe324a9dc5e1c84dadd0c15b8f546372376ed 100644
 --- a/src/panfrost/vulkan/panvk_vX_physical_device.c
 +++ b/src/panfrost/vulkan/panvk_vX_physical_device.c
-@@ -336,7 +336,7 @@ panvk_per_arch(get_physical_device_features)(
+@@ -337,7 +337,7 @@ panvk_per_arch(get_physical_device_features)(
        .textureCompressionBC = has_texture_compression_bc(device) ||
                                panvk_bc_emul_enabled(device),
        .occlusionQueryPrecise = true,

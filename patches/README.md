@@ -42,12 +42,13 @@ The remaining 38 `jm-v9`/`jm-v7` patches have also been retired. Their
 dependencies extracted into 235-240 and the evidence for dropping each
 legacy implementation. Other architecture families are not selected.
 
-The G615-only series contains 199 patches by default, including sync
+The G615-only series contains 201 patches by default, including sync
 002-005, 007 and 008. PanVK builds only v11 and checks the actual Kbase CSF context in
 addition to the G615 product ID. The six replacement patches follow their
 late v11 prerequisites: Kbase/model APIs (235), varying architecture (236),
 EXEC/JIT and ION (237), build/discovery policy (238), XCB symbols (239), and
-the shared draw-chunk instance cap (240).
+the shared draw-chunk instance cap (240). Patches 242-244 follow patch 241;
+their addition does not mean the incomplete F2 series has passed strict replay.
 
 Patch 241 enables private BO accounting in the default memory budget and
 subtracts a configurable reserve before using 85% of the remaining available
@@ -87,6 +88,55 @@ paging can affect latency; no FPS or latency improvement was measured here.
 Raw logs, exact device/kernel identity and binary hashes were not supplied
 with this report, so these observations are user-reported evidence, not
 agent-executed validation or release qualification.
+
+### Patches 242-244: fallback and mutable BC fixes (2026-11-28)
+
+- **242** preserves the original `firstInstance` when a direct draw cannot be
+  lowered by `gpu_prerast`; an unexpectedly unlowerable split chunk reports an
+  error instead of silently changing draw semantics. Source-backed host
+  regressions and the cumulative Android build passed; GPU behavior was not
+  tested for this patch.
+- **243** applies BC image-format restrictions to the effective extended
+  create/usage flags, including `flags2` precedence. Source-backed query
+  regressions and the cumulative Android build passed; GPU behavior was not
+  tested for this patch.
+- **244** preserves raw blocks and creates a second decoded plane when a
+  mutable BC4/BC5/BC6H image may be viewed with the opposite signedness.
+  On the Moto G86, the alternate-view compute cases passed 6/6; BC4/5 and
+  BC6H_SFLOAT passed the graphics checks, while BC6H_UFLOAT stayed within the
+  test's 1/64 tolerance. The 1024x1024, 11-mip memory requirement increased
+  from 2.33 to 3.95 MB for BC4, 4.53 to 7.67 MB for BC5, and 5.60 to
+  19.04 MB for BC6H_UFLOAT in lowmem mode. These results are specific to the
+  recorded Moto G86 run and do not qualify other GPUs.
+
+Host image copy for emulated BC remains a known limitation, independent of
+patches 242-244. On the Moto G86, VK-GL-CTS 1.4.7.0 (with the Mesa CI Android
+platform backport) ran the focused 117-case list in `tests/vulkan-cts/` using
+the ICD with SHA-256 `7f97b91f9376ac16e20ea759a5ff71334cec233d141a8bb8a02619cdc8dee4f0`.
+All 16 BC `format_properties` and 96 BC `image_format_properties` cases
+passed. The host-image-copy properties case passed; the two linear BC5/BC7
+queries were `NotSupported` because linear tiling lacks sampled-image
+support; both optimal BC5-SNORM and BC7-UNORM queries failed because
+`VK_FORMAT_FEATURE_2_HOST_IMAGE_TRANSFER_BIT` (reported by CTS under its
+`_EXT` alias) is absent. Totals: 113 passed, 2 failed, 2
+`NotSupported`, 0 warnings. The QPA and complete console log are retained with
+the run metadata outside the repository. CTS used the explicit-library-path
+adapter in `tests/vulkan-cts/`, so this run validates the selected ICD, not
+Android system-loader integration.
+
+This confirms the Vulkan 1.4 conformance gap: PanVK reports `hostImageCopy`
+and sampled-image support for emulated BC, but omits the required
+`VK_FORMAT_FEATURE_2_HOST_IMAGE_TRANSFER_BIT`. The focused cases validate
+property/query behavior only; they do not execute BC host-to-image or
+image-to-host copies. Copy cases were outside the selected list, and CTS would
+report them as `NotSupported` while the feature bit is absent.
+Patches 242-244 do not change this behavior. Keep the BC feature bit disabled
+until a separate patch implements the required host-transfer path end to end;
+enabling the bit alone is not a fix. Since the BC formats are emulated, that
+patch must first establish the required block conversion and layout handling.
+
+The strict full-series replay and `patchSeriesId` update remain pending under
+F2; these patches are not release qualification.
 
 `kbase-common/018` supersedes the unconditional physical backend build in
 `kbase-common/002`: `panfrost-kmds` now controls both compilation and
@@ -134,12 +184,104 @@ The latter has a typed C regression test with an observed RED-to-GREEN cycle.
 The full option A geometry integration still requires the remaining GS/tess/XFB
 cluster; preserving its shared infrastructure does not complete that integration.
 
-Strict production replay applies these 38 patches and stops at
-`csf-v11/042`, where native and downstream GS enums, helpers and draw submission
-must be reconciled. Apart from removing the moved model hunk from 235,
-later v11 and sync patches have not been rebased. The recorded
-`patchSeriesId` remains the pre-F1 value until complete strict replay and F2
-closure. Do not package this intermediate mixed-base series.
+The isolated prerast prototype also has a replay correction for indirect
+instance-rate attributes: every execution derives the offset from immutable
+vertex input state, including when `firstInstance` returns to zero. The
+source-backed regression `test_indirect_attribute_offsets_are_replayable` in
+[`tests/test_g615_shared_fixes.py`](../tests/test_g615_shared_fixes.py) observed
+RED then GREEN. Six selected replay/arena host tests and compilation of the
+changed v11 translation unit for Android/Bionic and Linux/glibc pass; no new
+ICD link or device execution is established by these checks. This candidate
+is not in the production patch series and does not fix or validate global
+arena acquisition or simultaneous command-buffer use.
+
+The candidate strict replay now applies through `csf-v11/063` on the pinned
+`651a12d357cefc7ee30f53f6bed0422d51202040` tree. The refreshed 042 contains
+ten PanVK driver files, drops three extra file diffs, and contains no generated
+cache or subproject files. Both 042 and 043 pass strict replay and
+`git apply --check --whitespace=error`; 045 also passes both checks after its
+call signature and dependency were rebased. Patch 046 has also been rebased and
+passes strict replay and `git apply --check --whitespace=error`. Patch 047 is
+rebased to the exact post-046 tree and passes strict sequential application and
+`git apply --check --whitespace=error`. Four source-backed host regressions
+pass for non-fill side effects, native-GS routing and dynamic polygon-mode
+variant selection. The focused `test_g615_raster_variant_preserves_downstream_gs`
+passes on the patched tree.
+Patch 044 was retired because its sole VS shader pointer `const` qualification
+is already supplied by the rebased 018 and remains present after 043. Its
+number is not reused. Patch 048 was rebased onto the post-047 feature expression
+and now applies strictly without offsets or fuzz. Patches 050-054 and 056-060
+were rebased over the cumulative prefix; 049, 055 and 061 also apply strictly
+without changes. The 056 cache uses the upstream `vk_memory_budget` field and
+logs a failed system-memory query. On the post-061 tree, four polygon-mode,
+one cache/failure and four source-backed pipeline-statistics host tests pass.
+Patch 062 places its opt-in vectorizer after robust access lowering and before
+Valhall's SSBO size and resource-index lowering, so the generated size query
+still sees the two-component resource. A source-backed ordering/cache-key test
+passes, and its NIR and PanVK v11 objects compile in isolation for
+AArch64/glibc. Patches 063 and 064 apply strictly without offsets or fuzz.
+Patch 064 changes the dynamic fullscreen run to select all layers in the full
+tiler descriptors; its focused source-backed regression test passes. Patch 065
+was rebased over that prefix while preserving the geometry debug gate and native
+GS routing. Strict replay and ten focused host regressions pass; five PanVK/CSF
+v11 objects compile in isolation for AArch64/glibc. Patches 066-073 have also
+been rebased over the cumulative prefix. The 066 merge preserves native-GS
+routing when transform feedback is active. The 071 geometry invocation limit
+is 64 only for v11; native GS retains the upstream limit and its drirc override
+is excluded from v11. Focused host regressions pass for these paths, multi-draw,
+empty-GS queries and the geometry feature gates. Selected v11 PanVK objects
+and 066 OpenCL shaders compile in isolation with the existing AArch64/glibc
+build's generated headers.
+
+Patch 074 now ends the render context when an attachment-less pass suspends,
+then clears `RESUMING` on the resumed pass so it can emit a context with its own
+`rasterizationSamples`. Splitting an owned context also clears the inherited
+context marker. The focused host regressions for sample-count changes and
+attachment-less suspend/resume pass. Strict sequential replay from the 38-patch
+F2 prefix through 074 passed, applying 042, 043 and 045-074 (044 remains
+retired) with offsets and fuzz rejected; the resulting 074 source matches the
+saved candidate. Prefix tree `120fdf57afc28a451a31ed4fa3578391752ac609`
+matches the tree of pinned Mesa commit
+`651a12d357cefc7ee30f53f6bed0422d51202040`.
+Full-series replay was attempted and stopped at 075; after rebasing 075-077,
+the cumulative replay reached the 078 drift. The 075 rebase preserves its
+original additions and removals, and selected Kbase sync host tests and three
+AArch64/glibc object compilations passed. Its KCPU export still has an
+unresolved partial-enqueue rollback contract and the previously documented
+sync_file limitations.
+
+The 076 rebase reconciles the GS raster-variant selection and viewport push
+uniform invalidation with the current prefix. Two stage-specific host tests
+passed, as did four AArch64/glibc object compilations. The 077 rebase preserves
+its original additions and removals; one stage-specific signal-scope host test
+and six AArch64/glibc object compilations passed. Its temporary promotion of
+instrumented CSG signals to SYSTEM is superseded by experimental sync 008,
+which remains later in the selected series and has not yet been replayed on
+this prefix.
+
+The 078 rebase remains a candidate. Its VS-side-effects path can split a
+triangle strip into overlapping vertex ranges: a source-backed host
+diagnostic with six vertices and capacity four observes vertices 2 and 3 in
+both chunks. The candidate runs the lowered VS for each chunk, so repeated
+stores or atomics are a correctness risk; shader outputs may also depend on
+atomic return values. Reusing the previous results or another correct
+approach needs investigation before promoting this candidate. The host
+diagnostic does not establish Vulkan conformance or device behavior.
+
+These are partial validations, not full builds or runtime results. CTS and
+device validation on this rebased prefix were not executed.
+The recomputed interim `patchSeriesId` is
+`sha256:4492de099a892491e5412ae66ad14412f0845cc37eb075b04e6d073b30e9b729`;
+it is not promoted as the recorded series ID until full strict replay completes.
+
+No full build or device validation was run for 047-073. The 057 CPU timer
+frequency is not proof of the GPU timestamp rate on the target, 059's GPU waits
+remain opt-in with known faults, and 060's 4-byte SSBO alignment is not yet
+validated with the selected compiler. Full-series replay, build and device
+validation remain open.
+Other later v11 and sync patches remain unrebased in the official series. The
+recorded `patchSeriesId` remains the pre-F1 value until complete strict replay
+and F2 closure. Do not package this intermediate mixed-base series.
 
 Validation at this checkpoint: strict 38-patch application, native host
 code-generator build, Android-only compilation/link and static Android ELF/ICD

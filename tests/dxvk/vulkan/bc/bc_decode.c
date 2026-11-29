@@ -1,6 +1,11 @@
 /* DX6 BC1-BC7 device test. Direct ICD load. GPU upload/copy/blit/sample,
  * host readback only. Dumps inputs and sampled texels to OUTDIR for
- * bc_verify.py (host reference decode). */
+ * bc_verify.py (host reference decode).
+ * BC_VIEW_OTHER=1: BC4/BC5/BC6H only; MUTABLE_FORMAT images of each format
+ * sampled through views of the other signedness. Dumps are named after the
+ * view format, whose decode of the same blocks is the reference; the blit
+ * (which decodes as the image format) is not compared. Also reports the
+ * memory requirements of the images with and without MUTABLE_FORMAT. */
 #include <dlfcn.h>
 #include <execinfo.h>
 #include <signal.h>
@@ -53,6 +58,24 @@ static const struct {
    {VK_FORMAT_BC7_SRGB_BLOCK, "BC7_SRGB"},
 };
 
+static VkFormat
+other_sign(VkFormat f)
+{
+   switch (f) {
+   case VK_FORMAT_BC4_UNORM_BLOCK: return VK_FORMAT_BC4_SNORM_BLOCK;
+   case VK_FORMAT_BC4_SNORM_BLOCK: return VK_FORMAT_BC4_UNORM_BLOCK;
+   case VK_FORMAT_BC5_UNORM_BLOCK: return VK_FORMAT_BC5_SNORM_BLOCK;
+   case VK_FORMAT_BC5_SNORM_BLOCK: return VK_FORMAT_BC5_UNORM_BLOCK;
+   case VK_FORMAT_BC6H_UFLOAT_BLOCK: return VK_FORMAT_BC6H_SFLOAT_BLOCK;
+   case VK_FORMAT_BC6H_SFLOAT_BLOCK: return VK_FORMAT_BC6H_UFLOAT_BLOCK;
+   default: return VK_FORMAT_UNDEFINED;
+   }
+}
+
+static const char *
+fmt_name(VkFormat f);
+
+static VkImageCreateFlags img_flags;
 static icd_gipa_fn gipa;
 static VkInstance inst;
 static VkDevice dev;
@@ -121,6 +144,7 @@ mkimg(VkFormat f, uint32_t w, uint32_t h, uint32_t mips, uint32_t layers,
 {
    struct img r;
    VkImageCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+                           .flags = img_flags,
                            .imageType = VK_IMAGE_TYPE_2D,
                            .format = f,
                            .extent = {w, h, 1},
@@ -397,10 +421,48 @@ main(int argc, char **argv)
       return 0;
    }
 
+   const int view_other = getenv("BC_VIEW_OTHER") && atoi(getenv("BC_VIEW_OTHER"));
    int fails = 0;
    for (unsigned fi = 0; fi < sizeof(fmts) / sizeof(fmts[0]); fi++) {
       const VkFormat f = fmts[fi].f;
-      const char *name = fmts[fi].name;
+      const VkFormat vf = view_other ? other_sign(f) : f;
+      if (vf == VK_FORMAT_UNDEFINED)
+         continue;
+      /* dumps are judged as the view format */
+      const char *name = fmt_name(vf);
+      img_flags = view_other ? VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT : 0;
+      if (view_other) {
+         /* memory cost of MUTABLE_FORMAT: test size and a 1024x1024 full chain */
+         const VkImageUsageFlags mu = VK_IMAGE_USAGE_SAMPLED_BIT |
+                                      VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+                                      VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+         static const uint32_t dims[2][3] = {{IW, IH, MIPS}, {1024, 1024, 11}};
+         for (int d = 0; d < 2; d++) {
+            VkDeviceSize sz[2];
+            for (int m = 0; m < 2; m++) {
+               VkImageCreateInfo ci = {
+                  .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+                  .flags = m ? VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT : 0,
+                  .imageType = VK_IMAGE_TYPE_2D, .format = f,
+                  .extent = {dims[d][0], dims[d][1], 1},
+                  .mipLevels = dims[d][2], .arrayLayers = d ? 1 : LAYERS,
+                  .samples = VK_SAMPLE_COUNT_1_BIT,
+                  .tiling = VK_IMAGE_TILING_OPTIMAL, .usage = mu,
+                  .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED};
+               VkImage im;
+               CK(vkCreateImage(dev, &ci, NULL, &im), "MemProbe");
+               VkMemoryRequirements mr;
+               vkGetImageMemoryRequirements(dev, im, &mr);
+               sz[m] = mr.size;
+               vkDestroyImage(dev, im, NULL);
+            }
+            printf("MEM %s %ux%u mips=%u plain=%llu mutable=%llu ratio=%.3f\n",
+                   fmts[fi].name, dims[d][0], dims[d][1], dims[d][2],
+                   (unsigned long long)sz[0], (unsigned long long)sz[1],
+                   (double)sz[1] / sz[0]);
+         }
+         printf("VIEW %s image=%s\n", name, fmts[fi].name);
+      }
       const uint32_t bb = (f <= VK_FORMAT_BC1_RGBA_SRGB_BLOCK ||
                            f == VK_FORMAT_BC4_UNORM_BLOCK ||
                            f == VK_FORMAT_BC4_SNORM_BLOCK) ? 8 : 16;
@@ -436,7 +498,7 @@ main(int argc, char **argv)
          .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
          .image = a.i,
          .viewType = VK_IMAGE_VIEW_TYPE_2D_ARRAY,
-         .format = f,
+         .format = vf,
          .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, MIPS, 0, LAYERS}};
       CK(vkCreateImageView(dev, &vci, NULL, &va), "ViewA");
       vci.image = b.i;
@@ -561,13 +623,13 @@ main(int argc, char **argv)
       const float *o = out.p;
       int raw_ok = !memcmp(raw.p, in.p, in_B);
       int cp_ok = !memcmp(o, o + TEXELS * 4, TEXELS * 16);
-      int blit_ok = !memcmp(blit.p, o, IW * IH * 16);
+      int blit_ok = view_other || !memcmp(blit.p, o, IW * IH * 16);
       int nonzero = 0;
       for (int k = 0; k < TEXELS * 4; k++)
          nonzero += o[k] != 0.0f;
       printf("CASE %s raw=%s copy=%s blit=%s nonzero=%d\n", name,
              raw_ok ? "PASS" : "FAIL", cp_ok ? "PASS" : "FAIL",
-             blit_ok ? "PASS" : "FAIL", nonzero);
+             view_other ? "SKIP" : blit_ok ? "PASS" : "FAIL", nonzero);
       fails += !raw_ok + !cp_ok + !blit_ok + (nonzero == 0);
       if (!dump(outdir, name, "in", in.p, in_B) ||
           !dump(outdir, name, "sub", sub.p, sub_B) ||
@@ -592,4 +654,13 @@ main(int argc, char **argv)
    }
    printf("BC_DEVICE_FAILS=%d\n", fails);
    return fails ? 1 : 0;
+}
+
+static const char *
+fmt_name(VkFormat f)
+{
+   for (unsigned i = 0; i < sizeof(fmts) / sizeof(fmts[0]); i++)
+      if (fmts[i].f == f)
+         return fmts[i].name;
+   return "?";
 }

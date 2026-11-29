@@ -53,7 +53,7 @@ diff --git a/src/panfrost/compiler/bifrost/bifrost_nir.c b/src/panfrost/compiler
 index 5c961e9..0a9d7eb 100644
 --- a/src/panfrost/compiler/bifrost/bifrost_nir.c
 +++ b/src/panfrost/compiler/bifrost/bifrost_nir.c
-@@ -812,6 +812,104 @@ nir_shader_has_local_variables(const nir_shader *nir)
+@@ -799,6 +799,104 @@ nir_shader_has_local_variables(const nir_shader *nir)
     return false;
  }
  
@@ -158,7 +158,7 @@ index 5c961e9..0a9d7eb 100644
  static bool pan_nir_lower_buf_image_access(nir_shader *nir, unsigned arch);
  static bool bi_should_idvs(nir_shader *nir, const struct pan_compile_inputs *inputs);
  static bool bifrost_nir_lower_vs_atomics(nir_shader *nir);
-@@ -828,6 +926,13 @@ bifrost_postprocess_nir(nir_shader *nir,
+@@ -815,6 +913,13 @@ bifrost_postprocess_nir(nir_shader *nir,
     if (gpu_arch >= 9)
        NIR_PASS(_, nir, pan_nir_lower_image_64bit);
  
@@ -172,7 +172,7 @@ index 5c961e9..0a9d7eb 100644
     NIR_PASS(_, nir, nir_lower_image_atomics_to_global, NULL, NULL);
  
     /* on Bifrost, lower MSAA load/stores to 3D load/stores */
-@@ -1107,7 +1212,7 @@ lower_buf_image_access(nir_builder *b, nir_intrinsic_instr *intr, void *data)
+@@ -1130,7 +1235,7 @@ lower_buf_image_access(nir_builder *b, nir_intrinsic_instr *intr, void *data)
     nir_def *texel_addr, *icd;
     if (*arch >= 9) {
        texel_addr = nir_lea_buf_pan(b, res_handle, buf_index);
@@ -265,7 +265,7 @@ diff --git a/src/panfrost/vulkan/panvk_vX_physical_device.c b/src/panfrost/vulka
 index a9f6300..bf68afe 100644
 --- a/src/panfrost/vulkan/panvk_vX_physical_device.c
 +++ b/src/panfrost/vulkan/panvk_vX_physical_device.c
-@@ -664,7 +664,7 @@ panvk_per_arch(get_physical_device_features)(
+@@ -666,7 +666,7 @@ panvk_per_arch(get_physical_device_features)(
        .pipelineExecutableInfo = true,
  
        /* VK_KHR_robustness2 */

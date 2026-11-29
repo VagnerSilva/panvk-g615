@@ -32,7 +32,7 @@ index 90ed3daa229..9eb316fa1b6 100644
  /* We reserve one ubo for push constant, one for sysvals and one per-set for the
   * descriptor metadata  */
  #define RESERVED_UBO_COUNT                   6
-@@ -1414,7 +1418,8 @@
+@@ -1482,7 +1486,8 @@ panvk_per_arch(get_physical_device_properties)(
  
     snprintf(properties->driverName, VK_MAX_DRIVER_NAME_SIZE, "panvk");
     snprintf(properties->driverInfo, VK_MAX_DRIVER_INFO_SIZE,
@@ -40,7 +40,7 @@ index 90ed3daa229..9eb316fa1b6 100644
 +            "PanVK-kbase " PANVK_KBASE_RELEASE " (Mesa " PACKAGE_VERSION
 +            MESA_GIT_SHA1 ")");
  
-    /* VK_EXT_physical_device_drm */
-    if (device->drm.primary_rdev) {
+    if (PAN_ARCH != 11 && instance->drirc.misc.enable_gs_xfb) {
+       properties->maxGeometryShaderInvocations = 32;
 --
 2.51.0

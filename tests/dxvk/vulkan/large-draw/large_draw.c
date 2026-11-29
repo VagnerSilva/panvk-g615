@@ -255,7 +255,6 @@ static VkPipeline
 make_pipe(struct dx7 *t, const struct pipe_desc *d)
 {
    VkShaderModule vs = dx7_module(t, d->vs, d->vs_size);
-   VkShaderModule fs = dx7_module(t, fs_white, sizeof(fs_white));
    VkShaderModule gs = d->gs ? dx7_module(t, d->gs, d->gs_size) : VK_NULL_HANDLE;
    VkShaderModule tcs = d->tcs ? dx7_module(t, d->tcs, d->tcs_size) : VK_NULL_HANDLE;
    VkShaderModule tes = d->tes ? dx7_module(t, d->tes, d->tes_size) : VK_NULL_HANDLE;
@@ -273,7 +272,7 @@ make_pipe(struct dx7 *t, const struct pipe_desc *d)
       STAGE(VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT, tes);
    if (gs)
       STAGE(VK_SHADER_STAGE_GEOMETRY_BIT, gs);
-   STAGE(VK_SHADER_STAGE_FRAGMENT_BIT, fs);
+   /* Rasterizer discard requires omitting the fragment stage (VUID 06894). */
 #undef STAGE
 
    VkPipelineVertexInputStateCreateInfo vi = {

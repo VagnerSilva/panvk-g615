@@ -50,7 +50,7 @@ diff --git a/src/panfrost/vulkan/csf/panvk_cmd_buffer.h b/src/panfrost/vulkan/cs
 index fe562fee..9d8110e6 100644
 --- a/src/panfrost/vulkan/csf/panvk_cmd_buffer.h
 +++ b/src/panfrost/vulkan/csf/panvk_cmd_buffer.h
-@@ -1136,6 +1136,11 @@ cs_emit_layer_fragment_state(struct cs_builder *b, struct cs_index fbd_ptr)
+@@ -1182,7 +1182,12 @@ cs_emit_layer_fragment_state(struct cs_builder *b, struct cs_index fbd_ptr)
  }
  #endif /* PAN_ARCH >= 14 */
  
@@ -59,7 +59,8 @@ index fe562fee..9d8110e6 100644
 +void panvk_per_arch(cmd_copy_tls_to_tsd)(struct panvk_cmd_buffer *cmdbuf,
 +                                         struct cs_builder *b, uint64_t tsd);
 +
- void panvk_per_arch(collect_crc_invalidation_deps)(const VkDependencyInfo *info,
+ void panvk_per_arch(collect_crc_invalidation_deps)(struct panvk_device *dev,
+                                                    const VkDependencyInfo *info,
                                                     struct panvk_cs_deps *deps,
                                                     uint64_t *crc_addrs);
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c
@@ -166,7 +167,7 @@ diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/c
 index 00c5c5f3..078158f6 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-@@ -3753,11 +3753,7 @@ gpu_prerast_launch_cs_desc(struct panvk_cmd_buffer *cmdbuf,
+@@ -4248,11 +4248,7 @@ gpu_prerast_launch_cs_desc(struct panvk_cmd_buffer *cmdbuf,
     if (cs->info.tls_size) {
        struct cs_builder *b =
           panvk_get_cs_builder(cmdbuf, PANVK_SUBQUEUE_COMPUTE);

@@ -48,7 +48,7 @@ index da41abcabf9..8c905bdf464 100644
  static bool
  render_needs_zs_crc_ext(struct panvk_cmd_buffer *cmdbuf)
  {
-@@ -6601,7 +6617,8 @@ flush_tiling(struct panvk_cmd_buffer *cmdbuf)
+@@ -7107,7 +7123,8 @@ flush_tiling(struct panvk_cmd_buffer *cmdbuf)
                  offsetof(struct panvk_cs_subqueue_context, syncobjs));
  
     cs_move64_to(b, add_val, 1);
@@ -58,7 +58,7 @@ index da41abcabf9..8c905bdf464 100644
     panvk_instr_sync64_add(cmdbuf, PANVK_SUBQUEUE_VERTEX_TILER, true,
                            MALI_CS_SYNC_SCOPE_CSG, add_val, sync_addr,
                            cs_defer_indirect());
-@@ -6618,7 +6635,8 @@ flush_tiling(struct panvk_cmd_buffer *cmdbuf)
+@@ -7124,7 +7141,8 @@ flush_tiling(struct panvk_cmd_buffer *cmdbuf)
     cs_move64_to(b, add_val, 1);
  
     cs_match_iter_sb(b, x, iter_sb, cmp_scratch) {
@@ -68,7 +68,7 @@ index da41abcabf9..8c905bdf464 100644
        panvk_instr_sync64_add(cmdbuf, PANVK_SUBQUEUE_VERTEX_TILER, true,
                               MALI_CS_SYNC_SCOPE_CSG, add_val, sync_addr,
                               cs_defer(SB_WAIT_ITER(x), SB_ID(DEFERRED_SYNC)));
-@@ -7030,7 +7048,9 @@ issue_fragment_jobs(struct panvk_cmd_buffer *cmdbuf)
+@@ -7517,7 +7535,9 @@ issue_fragment_jobs(struct panvk_cmd_buffer *cmdbuf)
           cs_defer(SB_WAIT_ITER(sb_upd_ctx.cur_sb), SB_ITER(sb_upd_ctx.next_sb));
  #endif
  

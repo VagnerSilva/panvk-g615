@@ -39,7 +39,7 @@ G925: gs_viewport_depth 10/10, PanProbe Run all 36/36.
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-@@ -4561,8 +4561,16 @@
+@@ -5023,8 +5023,16 @@
            * A launch here is recorded after that loop, past TESS_FREE.
            */
           if (!vp_launch) {

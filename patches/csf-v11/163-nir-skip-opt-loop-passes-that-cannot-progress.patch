@@ -16,7 +16,7 @@ captures; host time of the 65 large synthetic shaders: preprocess
 diff --git a/src/panfrost/compiler/bifrost/bifrost_nir.c b/src/panfrost/compiler/bifrost/bifrost_nir.c
 --- a/src/panfrost/compiler/bifrost/bifrost_nir.c
 +++ b/src/panfrost/compiler/bifrost/bifrost_nir.c
-@@ -227,53 +227,61 @@ mem_vectorize_cb(unsigned align_mul, unsigned align_offset, unsigned bit_size,
+@@ -228,53 +228,61 @@ mem_vectorize_cb(unsigned align_mul, unsigned align_offset, unsigned bit_size,
     return bytes <= combined_align;
  }
  
@@ -99,7 +99,7 @@ diff --git a/src/panfrost/compiler/bifrost/bifrost_nir.c b/src/panfrost/compiler
        progress |= loop_progress;
  
        if (loop_progress) {
-@@ -281,24 +289,27 @@ bi_optimize_loop(nir_shader *nir, uint64_t gpu_id, bool allow_copies)
+@@ -282,24 +290,27 @@ bi_optimize_loop(nir_shader *nir, uint64_t gpu_id, bool allow_copies)
            * if we want any hope of nir_opt_if or nir_opt_loop_unroll to make
            * progress.
            */

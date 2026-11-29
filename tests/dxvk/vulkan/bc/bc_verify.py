@@ -3,7 +3,8 @@
 
 References: Pillow BCn decoder (BC1-3), Mesa CPU BPTC decoder via bc_ref
 (BC6H, BC7), and a spec-direct decoder below (BC4/BC5 unorm+snorm).
-usage: bc_verify.py <dump_dir> <bc_ref_binary>
+usage: bc_verify.py <dump_dir> <bc_ref_binary> [FMT,...]
+(the optional list restricts the formats, e.g. for BC_VIEW_OTHER=1 dumps)
 """
 import math
 import os
@@ -156,8 +157,9 @@ def load_f4(path):
 
 def main():
     d, bc_ref = sys.argv[1], sys.argv[2]
+    names = sys.argv[3].split(",") if len(sys.argv) > 3 else FMTS
     fails = 0
-    for name in FMTS:
+    for name in names:
         blocks = open("%s/%s.in" % (d, name), "rb").read()
         sub = open("%s/%s.sub" % (d, name), "rb").read()
         e1 = expected(name, blocks, None, bc_ref)

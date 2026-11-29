@@ -128,6 +128,15 @@ fails explicitly, without a per-subqueue fallback. This supersedes the CSI0
 layout and its compatibility note from
 `kbase-common/006-device-queue-wsi-kbase.patch` on this profile.
 
+For an in-render-pass dependency, the vertex/tiler self-wait must still be
+retained when another subqueue waits on vertex/tiler work; the local scoreboard
+alone does not establish that cross-subqueue dependency. Job-completion signals
+used across queues remain `SYSTEM` scoped. The Mesa 27 rebase candidate has
+source-backed host checks for these invariants, but binding a CSI does not prove
+that it executes. Its two-draw regression has passed with Lavapipe and the
+Khronos validation layer, not on the target GPU; synchronization validation did
+not detect removal of the draw barrier in a negative control.
+
 Evidence comes from a diagnostic build of the same change plus per-second
 counters (ICD SHA-256
 `09006f33a7c286ad13a5899fc06a4e3bc255bbc6bc86136e052c81d9fe2688ea`) on the

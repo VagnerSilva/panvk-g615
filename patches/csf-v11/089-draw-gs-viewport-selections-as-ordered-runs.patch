@@ -674,7 +674,7 @@ index 0e9bc667b35..2f06e59a365 100644
  #include "util/bitscan.h"
  #include "vk_android.h"
  #include "vk_format.h"
-@@ -895,8 +896,8 @@ panvk_full_fb_box(const struct panvk_cmd_buffer *cmdbuf,
+@@ -1182,8 +1183,8 @@ panvk_full_fb_box(const struct panvk_cmd_buffer *cmdbuf,
  }
  
  static void
@@ -685,7 +685,7 @@ index 0e9bc667b35..2f06e59a365 100644
  {
     const struct vk_viewport_state *vp = &cmdbuf->vk.dynamic_graphics_state.vp;
  
-@@ -908,25 +909,30 @@ panvk_prerast_depth_union(const struct panvk_cmd_buffer *cmdbuf,
+@@ -1195,25 +1196,30 @@ panvk_prerast_depth_union(const struct panvk_cmd_buffer *cmdbuf,
  
     const struct vk_rasterization_state *rs =
        &cmdbuf->vk.dynamic_graphics_state.rs;
@@ -732,7 +732,7 @@ index 0e9bc667b35..2f06e59a365 100644
     }
  }
  
-@@ -1035,9 +1041,7 @@ prepare_vp(struct panvk_cmd_buffer *cmdbuf)
+@@ -1322,9 +1328,7 @@ prepare_vp(struct panvk_cmd_buffer *cmdbuf)
              cfg.max_x = CLAMP(maxx, 0, UINT16_MAX);
              cfg.max_y = CLAMP(maxy, 0, UINT16_MAX);
  
@@ -743,7 +743,7 @@ index 0e9bc667b35..2f06e59a365 100644
           }
           cfg.min_depth = z_min;
           cfg.max_depth = z_max;
-@@ -1132,9 +1136,7 @@ prepare_vp(struct panvk_cmd_buffer *cmdbuf)
+@@ -1419,9 +1423,7 @@ prepare_vp(struct panvk_cmd_buffer *cmdbuf)
        if (indexed)
           panvk_prerast_depth_union(cmdbuf, &z_min, &z_max);
        else
@@ -754,7 +754,7 @@ index 0e9bc667b35..2f06e59a365 100644
        cs_move32_to(b, cs_sr_reg32(b, IDVS, LOW_DEPTH_CLAMP), fui(z_min));
        cs_move32_to(b, cs_sr_reg32(b, IDVS, HIGH_DEPTH_CLAMP), fui(z_max));
     }
-@@ -3256,10 +3258,12 @@ launch_draw(struct panvk_cmd_buffer *cmdbuf,
+@@ -3747,10 +3749,12 @@ launch_draw(struct panvk_cmd_buffer *cmdbuf,
  
     cs_update_vt_ctx(b) {
        cs_move32_to(b, cs_sr_reg32(b, IDVS, GLOBAL_ATTRIBUTE_OFFSET), 0);
@@ -769,7 +769,7 @@ index 0e9bc667b35..2f06e59a365 100644
        cs_move32_to(b, cs_sr_reg32(b, IDVS, VERTEX_OFFSET), draw->vertex.base);
        /* NIR expects zero-based instance ID, but even if it did have an
         * intrinsic to load the absolute instance ID, we'd want to keep it
-@@ -3625,9 +3629,12 @@ launch_indirect_draw(struct panvk_cmd_buffer *cmdbuf,
+@@ -4116,9 +4120,12 @@ launch_indirect_draw(struct panvk_cmd_buffer *cmdbuf,
  
  static void panvk_cmd_draw(struct panvk_cmd_buffer *cmdbuf,
                             struct panvk_draw_info draw);
@@ -783,7 +783,7 @@ index 0e9bc667b35..2f06e59a365 100644
  
  static void
  gpu_prerast_wait_compute(struct panvk_cmd_buffer *cmdbuf)
-@@ -4289,16 +4296,97 @@ gpu_prerast_draw(struct panvk_cmd_buffer *cmdbuf,
+@@ -4747,16 +4754,97 @@ gpu_prerast_draw(struct panvk_cmd_buffer *cmdbuf,
        gpu_prerast_xfb(cmdbuf, source, arena, PANLIB_BARRIER_CSF_SYNC);
  
     gpu_prerast_wait_compute(cmdbuf);
@@ -883,7 +883,7 @@ index 0e9bc667b35..2f06e59a365 100644
  {
     const struct panvk_shader *gs = cmdbuf->state.gfx.gs.shader;
     uint64_t indices = arena + PANVK_GPU_PRERAST_INDEX_OFFSET;
-@@ -4359,6 +4447,137 @@ gpu_prerast_draw_generated(struct panvk_cmd_buffer *cmdbuf,
+@@ -4817,6 +4905,137 @@ gpu_prerast_draw_generated(struct panvk_cmd_buffer *cmdbuf,
     }
      generated.gpu_prerast_generated = true;
  
@@ -1021,7 +1021,7 @@ index 0e9bc667b35..2f06e59a365 100644
      gfx_state_set_dirty(cmdbuf, VS);
      gfx_state_set_dirty(cmdbuf, VS_PUSH_UNIFORMS);
      panvk_cmd_draw(cmdbuf, generated);
-@@ -4489,9 +4708,74 @@ gpu_prerast_cond_render_pass(struct panvk_cmd_buffer *cmdbuf,
+@@ -4946,9 +5165,74 @@ gpu_prerast_cond_render_pass(struct panvk_cmd_buffer *cmdbuf,
   * iteration. The vertex/tiler iteration then draws that range. Nothing is
   * dropped: the loop runs until every patch and index is drawn.
   */
@@ -1097,7 +1097,7 @@ index 0e9bc667b35..2f06e59a365 100644
  {
     struct panvk_device *dev = to_panvk_device(cmdbuf->vk.base.device);
     const struct vk_dynamic_graphics_state *dyns =
-@@ -4864,10 +5148,45 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
+@@ -5321,10 +5605,45 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
                 prerast_arena + PANVK_GPU_PRERAST_INDEX_OFFSET,
                 TD(gs_prim_base), PANVK_CSF_BARRIER_WAIT);
           }
@@ -1144,7 +1144,7 @@ index 0e9bc667b35..2f06e59a365 100644
           cmdbuf->state.gfx.vs.shader = vs;
           gfx_state_set_dirty(cmdbuf, VS);
           gfx_state_set_dirty(cmdbuf, VS_PUSH_UNIFORMS);
-@@ -4904,7 +5223,7 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
+@@ -5361,7 +5680,7 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
           cs_if(vt, MALI_CS_CONDITION_NEQUAL, pred) {
              if (nested)
                 gpu_prerast_draw_generated(cmdbuf, &raster, prerast_arena,
@@ -1153,10 +1153,9 @@ index 0e9bc667b35..2f06e59a365 100644
              else
                 panvk_cmd_draw(cmdbuf, raster);
           }
-@@ -5130,7 +5449,14 @@ panvk_cmd_draw(struct panvk_cmd_buffer *cmdbuf, struct panvk_draw_info draw)
-       return;
- 
-    if (!draw.gpu_prerast_generated && draw.prim == MESA_PRIM_PATCHES) {
+@@ -5597,5 +5916,12 @@ panvk_cmd_draw(struct panvk_cmd_buffer *cmdbuf, struct panvk_draw_info draw)
+    if (PAN_ARCH == 11 && !draw.gpu_prerast_generated &&
+        draw.prim == MESA_PRIM_PATCHES) {
 -      gpu_prerast_tess(cmdbuf, &draw);
 +      struct panlib_vp_runs_launch_args vp_args;
 +      uint64_t prerast = panvk_priv_mem_dev_addr(
@@ -1173,7 +1172,7 @@ diff --git a/src/panfrost/vulkan/panvk_cmd_draw.h b/src/panfrost/vulkan/panvk_cm
 index 5baa459a753..b5438b83ae0 100644
 --- a/src/panfrost/vulkan/panvk_cmd_draw.h
 +++ b/src/panfrost/vulkan/panvk_cmd_draw.h
-@@ -522,6 +522,8 @@ struct panvk_draw_info {
+@@ -592,6 +592,8 @@ struct panvk_draw_info {
  
     enum mesa_prim prim;
     bool gpu_prerast_generated;

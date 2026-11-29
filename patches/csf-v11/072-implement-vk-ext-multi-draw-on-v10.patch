@@ -3,19 +3,20 @@ Subject: [PATCH csf-v11 072] panvk: implement VK_EXT_multi_draw on v10+
 
 Generated-by: LLM
 
-Purpose: Implement VK_EXT_multi_draw on v10+ via the direct draw path, gl_DrawID per draw; biblioklept
-Source/Reference: local, work/mesa-p3 dx-p3 0805ba77c88
-Tested GPU: Mali-G615 MC6 (0xb8a31030, PAN_ARCH 11)
-Tested Kbase UAPI: 1.21
-Mesa base range: 5a07217f034b3e50d8c7c7794f97a2df1742613b
+Purpose: Implement VK_EXT_multi_draw through direct draws with per-draw IDs.
+Source/Reference: local work/mesa-p3 dx-p3 0805ba77c88 (historical)
+Tested GPU: historical Mali-G615 MC6 (PAN_ARCH 11; not revalidated)
+Tested Kbase UAPI: historical 1.21 (not revalidated)
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040 + csf-v11/071
 Dependencies: csf-v11/071
-Validation test: CTS dEQP-VK.draw.*multi_draw* 20048 cases 12704 Pass 0 Fail
+Validation test: strict post-071 replay; focused direct-draw host regression.
+  Historical CTS results belong to the previous base; GPU not revalidated.
 
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-index a0017f857c0..f32f331e9dc 100644
+index b330dc6d94c0b30c62422dde367ffa30d5f9fe59..756c17f8752feccc0f95197467c07843f6dc2aea 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-@@ -3153,6 +3153,13 @@ launch_draw(struct panvk_cmd_buffer *cmdbuf,
+@@ -3648,6 +3648,13 @@ launch_draw(struct panvk_cmd_buffer *cmdbuf,
  
     panvk_cond_render(cmdbuf, b)
     {
@@ -29,7 +30,7 @@ index a0017f857c0..f32f331e9dc 100644
        if (idvs_count > 1 || dynamic_idvs_count) {
           struct cs_index counter_reg = cs_scratch_reg32(b, 4);
           struct cs_index tiler_ctx_addr = cs_sr_reg64(b, IDVS, TILER_CTX);
-@@ -3174,13 +3181,13 @@ launch_draw(struct panvk_cmd_buffer *cmdbuf,
+@@ -3669,13 +3676,13 @@ launch_draw(struct panvk_cmd_buffer *cmdbuf,
           cs_while(b, MALI_CS_CONDITION_GREATER, counter_reg) {
  #if PAN_ARCH >= 12
              cs_trace_run_idvs2(b, tracing_ctx, tracing_scratch_regs,
@@ -45,7 +46,7 @@ index a0017f857c0..f32f331e9dc 100644
  #endif
  
              cs_add_imm32(b, counter_reg, counter_reg, -1);
-@@ -3200,13 +3207,13 @@ launch_draw(struct panvk_cmd_buffer *cmdbuf,
+@@ -3695,13 +3702,13 @@ launch_draw(struct panvk_cmd_buffer *cmdbuf,
        } else {
  #if PAN_ARCH >= 12
           cs_trace_run_idvs2(b, tracing_ctx, tracing_scratch_regs,
@@ -61,7 +62,7 @@ index a0017f857c0..f32f331e9dc 100644
  #endif
        }
     }
-@@ -4534,7 +4541,7 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
+@@ -4995,7 +5002,7 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
        gpu_prerast_acquire_arena(cmdbuf, prerast_arena);
     panlib_tess_setup(&ctx, panlib_1d(1), PANLIB_BARRIER_NONE, td.gpu, src,
                       draw->indirect.count_buffer_dev_addr,
@@ -70,7 +71,7 @@ index a0017f857c0..f32f331e9dc 100644
     cs_wait_slots(b, dev->csf.sb.all_iters_mask);
  
     /* No C-level exit from a cs_while body, it would leave the block open.
-@@ -4946,6 +4953,86 @@ panvk_per_arch(CmdDrawIndexed)(VkCommandBuffer commandBuffer,
+@@ -5438,6 +5445,86 @@ panvk_per_arch(CmdDrawIndexed)(VkCommandBuffer commandBuffer,
     panvk_cmd_draw(cmdbuf, draw);
  }
  
@@ -158,10 +159,10 @@ index a0017f857c0..f32f331e9dc 100644
  panvk_per_arch(CmdDrawIndirect)(VkCommandBuffer commandBuffer, VkBuffer _buffer,
                                  VkDeviceSize offset, uint32_t drawCount,
 diff --git a/src/panfrost/vulkan/panvk_vX_physical_device.c b/src/panfrost/vulkan/panvk_vX_physical_device.c
-index 011f0112d6d..1e77308e2a4 100644
+index 1ac0bbdd6b2995533e804175797ffb70686fb5e1..b93cdf177825cd928bd3dfad01c2dbd943206459 100644
 --- a/src/panfrost/vulkan/panvk_vX_physical_device.c
 +++ b/src/panfrost/vulkan/panvk_vX_physical_device.c
-@@ -194,6 +194,7 @@ panvk_per_arch(get_physical_device_extensions)(
+@@ -195,6 +195,7 @@ panvk_per_arch(get_physical_device_extensions)(
        .EXT_non_seamless_cube_map = true,
        .EXT_mutable_descriptor_type = PAN_ARCH >= 9,
        .EXT_multisampled_render_to_single_sampled = true,
@@ -169,7 +170,7 @@ index 011f0112d6d..1e77308e2a4 100644
        .EXT_physical_device_drm = true,
        .EXT_pipeline_creation_cache_control = true,
        .EXT_pipeline_creation_feedback = true,
-@@ -808,6 +809,7 @@ panvk_per_arch(get_physical_device_features)(
+@@ -810,6 +811,7 @@ panvk_per_arch(get_physical_device_features)(
        .rasterizationOrderColorAttachmentAccess = PAN_ARCH >= 10,
        .rasterizationOrderDepthAttachmentAccess = PAN_ARCH >= 10,
        .rasterizationOrderStencilAttachmentAccess = PAN_ARCH >= 10,
@@ -177,7 +178,7 @@ index 011f0112d6d..1e77308e2a4 100644
  
        /* VK_ANDROID_external_format_resolve */
        .externalFormatResolve = has_gralloc && PAN_ARCH >= 10,
-@@ -1334,6 +1336,9 @@ panvk_per_arch(get_physical_device_properties)(
+@@ -1343,6 +1345,9 @@ panvk_per_arch(get_physical_device_properties)(
        .provokingVertexModePerPipeline = false,
        .transformFeedbackPreservesTriangleFanProvokingVertex = false,
  

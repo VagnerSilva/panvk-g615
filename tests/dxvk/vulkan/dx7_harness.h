@@ -36,7 +36,7 @@
    X(CmdSetViewport) X(CmdSetScissor) X(CmdEndRenderPass)                      \
    X(CmdCopyImageToBuffer) X(CmdPipelineBarrier) X(EndCommandBuffer)           \
    X(CreateFence) X(QueueSubmit) X(WaitForFences) X(ResetFences)               \
-   X(DestroyPipeline) X(DestroyShaderModule)
+   X(DestroyPipeline) X(DestroyShaderModule) X(CmdExecuteCommands)
 
 #define DX7_DECL(n) static PFN_vk##n vk##n;
 DX7_FUNCS(DX7_DECL)

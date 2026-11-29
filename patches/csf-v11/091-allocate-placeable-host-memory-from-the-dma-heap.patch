@@ -34,7 +34,7 @@ diff --git a/src/panfrost/vulkan/panvk_device_memory.c b/src/panfrost/vulkan/pan
 index 5e2b64e25e9..cf9f4c0aff8 100644
 --- a/src/panfrost/vulkan/panvk_device_memory.c
 +++ b/src/panfrost/vulkan/panvk_device_memory.c
-@@ -115,9 +115,16 @@ panvk_AllocateMemory(VkDevice _device,
+@@ -116,9 +116,16 @@ panvk_AllocateMemory(VkDevice _device,
            (type->propertyFlags & VK_MEMORY_PROPERTY_HOST_CACHED_BIT))
           bo_flags |= PAN_KMOD_BO_FLAG_WB_MMAP;
  

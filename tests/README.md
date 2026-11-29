@@ -21,6 +21,8 @@
   and per-swapchain `vkQueuePresentKHR` results. The extra present-id/wait and
   swapchain-maintenance checks can be enabled by creating
   `/data/local/tmp/panvk-test-present-extensions` on the device.
+- `vulkan-cts/` — Moto G86-only BC format/host-image-copy CTS subset, using an
+  explicit PanVK ICD forwarding adapter; see its README for scope and limits.
 - `runtime-features/` — P10/P11: on-device ICD dump → runtime-feature-matrix.json
   with upstreamImplemented / runtimeExposed / runtimeTested. Parser tests here.
 - `features/` — focused advertised-feature workloads. `sync-features.c` covers

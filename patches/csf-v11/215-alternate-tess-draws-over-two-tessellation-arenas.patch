@@ -62,7 +62,7 @@ index 741c4fc9..c1c24d60 100644
  #define PANVK_QUEUE_DESC_RINGBUF_SYNC_OFFSET 192
  #define PANVK_QUEUE_SYNCOBJS_SIZE          256
  
-@@ -615,6 +622,9 @@ struct panvk_cmd_buffer {
+@@ -633,6 +640,9 @@ struct panvk_cmd_buffer {
         * so gl_InstanceIndex and attribute divisors see the API instance.
         */
        uint32_t gpu_prerast_inst_base;
@@ -76,7 +76,7 @@ diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/c
 index d57a6e7c..a6fe3208 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-@@ -3713,6 +3713,11 @@ gpu_prerast_arena_sync(const struct panvk_device *dev, uint64_t arena)
+@@ -4208,6 +4208,11 @@ gpu_prerast_arena_sync(const struct panvk_device *dev, uint64_t arena)
     const bool tess =
        arena == panvk_priv_mem_dev_addr(dev->gpu_prerast_tess_arena);
  
@@ -88,7 +88,7 @@ index d57a6e7c..a6fe3208 100644
     assert(tess || arena == panvk_priv_mem_dev_addr(dev->gpu_prerast_arena));
     return dev->gpu_prerast_syncs->addr.dev +
            (tess ? offsetof(struct panvk_gpu_prerast_syncs, tess_arena)
-@@ -5001,7 +5006,27 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
+@@ -5462,7 +5467,27 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
        }
     }
  
@@ -117,7 +117,7 @@ index d57a6e7c..a6fe3208 100644
     const uint64_t prerast_arena =
        nested ? panvk_priv_mem_dev_addr(dev->gpu_prerast_arena) : 0;
     struct panvk_gpu_prerast_tess_layout l;
-@@ -5219,7 +5244,7 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
+@@ -5680,7 +5705,7 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
     bool ok = true;
     cs_while(b, MALI_CS_CONDITION_ALWAYS, cs_undef()) {
        gpu_prerast_sync32_take(cmdbuf, PANVK_SUBQUEUE_COMPUTE,
@@ -126,7 +126,7 @@ index d57a6e7c..a6fe3208 100644
  
        /* First iteration only: setup has copied the API draw. Drop it when
         * the predicate says not to render. Later iterations already see
-@@ -5375,7 +5400,7 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
+@@ -5836,7 +5861,7 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
        }
  
        gpu_prerast_sync32_give(cmdbuf, PANVK_SUBQUEUE_COMPUTE,
@@ -135,7 +135,7 @@ index d57a6e7c..a6fe3208 100644
        cs_loop_conditional_break(b, __loop, MALI_CS_CONDITION_EQUAL,
                                  gpu_prerast_load_flag(b, TD(more)));
     }
-@@ -5390,7 +5415,7 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
+@@ -5851,7 +5876,7 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
     struct panvk_draw_info raster = out;
     cs_while(vt, MALI_CS_CONDITION_ALWAYS, cs_undef()) {
        gpu_prerast_sync32_take(cmdbuf, PANVK_SUBQUEUE_VERTEX_TILER,
@@ -144,7 +144,7 @@ index d57a6e7c..a6fe3208 100644
  
        cmdbuf->state.gfx.vs.shader = tes;
        gfx_state_set_dirty(cmdbuf, VS);
-@@ -5416,8 +5441,8 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
+@@ -5877,8 +5902,8 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
        struct cs_index more_keep = cs_scratch_reg32(vt, 4);
        cs_add_imm32(vt, more_keep, more, 0);
        gpu_prerast_sync32_give(cmdbuf, PANVK_SUBQUEUE_VERTEX_TILER,
@@ -158,7 +158,7 @@ diff --git a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/
 index de520006..44af595e 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
-@@ -1946,6 +1946,23 @@ init_queue(struct panvk_gpu_queue *queue)
+@@ -1948,6 +1948,23 @@ init_queue(struct panvk_gpu_queue *queue)
                          struct panvk_cs_sync32, sync) {
        *sync = (struct panvk_cs_sync32){.seqno = 1};
     }

@@ -15,7 +15,7 @@ diff --git a/src/panfrost/vulkan/panvk_physical_device.c b/src/panfrost/vulkan/p
 index 6a79a73..a6d85a4 100644
 --- a/src/panfrost/vulkan/panvk_physical_device.c
 +++ b/src/panfrost/vulkan/panvk_physical_device.c
-@@ -1221,7 +1221,7 @@ panvk_marketing_name(const struct pan_model *model, unsigned core_count)
+@@ -1168,7 +1168,7 @@ panvk_marketing_name(const struct pan_model *model, unsigned core_count)
                                 : "Mali-G620";
     case PAN_PROD_ID(13, 8, 0):
        return core_count >= 10 ? "Mali-G925-Immortalis"

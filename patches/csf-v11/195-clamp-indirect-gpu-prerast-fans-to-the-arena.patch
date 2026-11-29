@@ -92,19 +92,16 @@ diff --git a/src/panfrost/libpan/meson.build b/src/panfrost/libpan/meson.build
 index f035f4a..e266a47 100644
 --- a/src/panfrost/libpan/meson.build
 +++ b/src/panfrost/libpan/meson.build
-@@ -6,6 +6,7 @@ libpan_shader_files = files(
-   'libpan_copy.cl',
-   'query_pool.cl',
+@@ -8,2 +8,3 @@ libpan_shader_files = files(
    'draw_helper.cl',
 +  'fan_chunks.cl',
    'indirect_dispatch.cl',
- )
  
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
 index f4c1b7e..1b63788 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-@@ -4306,6 +4306,25 @@ gpu_prerast_vs(struct panvk_cmd_buffer *cmdbuf,
+@@ -4768,6 +4768,25 @@ gpu_prerast_vs(struct panvk_cmd_buffer *cmdbuf,
        cs_flush_stores(compute);
     }
  

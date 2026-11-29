@@ -17,11 +17,11 @@ diff --git a/src/panfrost/vulkan/panvk_physical_device.c b/src/panfrost/vulkan/p
 index e4b927e7d0021740857ebe8281eddb54cd0c47ed..758faab61eca8303ace9695a08cae1c622b278f6 100644
 --- a/src/panfrost/vulkan/panvk_physical_device.c
 +++ b/src/panfrost/vulkan/panvk_physical_device.c
-@@ -630,7 +630,19 @@
+@@ -577,7 +577,19 @@
     device->memory.max_supported_va =
        pan_clamp_to_usable_va_range(device->kmod.dev, request_va);
  
--   device->memory.budget = get_memory_budget(device->drm.render_rdev);
+-   device->memory.budget = vk_memory_budget_acquire(device->drm.render_rdev);
 +   dev_t budget_rdev = device->drm.render_rdev;
 +#if defined(HAVE_PAN_KMOD_KBASE)
 +   if (device->kbase_node_path[0]) {
@@ -34,17 +34,17 @@ index e4b927e7d0021740857ebe8281eddb54cd0c47ed..758faab61eca8303ace9695a08cae1c6
 +   }
 +#endif
 +
-+   device->memory.budget = get_memory_budget(budget_rdev);
++   device->memory.budget = vk_memory_budget_acquire(budget_rdev);
     if (!device->memory.budget)
        return VK_ERROR_OUT_OF_HOST_MEMORY;
  
-@@ -1523,6 +1537,9 @@
+@@ -1472,6 +1484,9 @@
  
  fail_kbase:
     free_disk_cache(device);
 +
 +   if (device->memory.budget)
-+      release_memory_budget(device->memory.budget);
++      vk_memory_budget_release(device->memory.budget);
  
     if (device->vk.instance)
        vk_physical_device_finish(&device->vk);
@@ -57,7 +57,7 @@ index fcefa22d3a2ff412ec482c56ad3bc510e6713752..577b0b0f20e41e1496c5de0b5e51f50b
                              panvk_priv_mem_size(dev->gpu_prerast_tess_arena) +
                              panvk_priv_mem_size(dev->gpu_prerast_tess_arena2);
 -   const uint64_t devmem = p_atomic_read_relaxed(&pdev->memory.heap_used);
-+   const uint64_t devmem = p_atomic_read_relaxed(&pdev->memory.budget->heap_used);
++   const uint64_t devmem = vk_memory_budget_used(pdev->memory.budget, 0);
     const uint64_t heap_live = p_atomic_read_relaxed(&s->heap_ctx_live);
     const uint64_t heap_init = p_atomic_read_relaxed(&s->heap_init_B);
     uint64_t avail = 0, kb[4];

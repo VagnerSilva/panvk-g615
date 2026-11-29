@@ -71,6 +71,36 @@ def patched_sources():
 
 
 class G615DeviceFilterTests(unittest.TestCase):
+    def test_drm_rejects_unbuilt_architectures_before_dispatch(self):
+        source = (MESA / "src/panfrost/vulkan/panvk_physical_device.c").read_text()
+        start = source.index("panvk_physical_device_init(struct panvk_physical_device")
+        end = source.index("panvk_arch_dispatch(", start)
+        match = re.search(
+            r"if\s*\((arch\s*!=\s*11)\)\s*\{.*?goto fail;\s*\}",
+            source[start:end], re.DOTALL,
+        )
+        self.assertIsNotNone(match, "DRM must reject architectures absent from the ICD")
+        harness = r"""
+#include <assert.h>
+static int reject(unsigned arch) { return """ + match.group(1) + r"""; }
+int main(void)
+{
+   for (unsigned arch = 0; arch <= 15; arch++)
+      assert(reject(arch) == (arch != 11));
+   return 0;
+}
+"""
+        with tempfile.TemporaryDirectory(prefix="panvk-g615-drm-filter-") as temp:
+            code = Path(temp) / "filter.c"
+            binary = Path(temp) / "filter"
+            code.write_text(harness)
+            subprocess.run(
+                [os.environ.get("CC", "cc"), "-std=gnu11", "-Wall", "-Werror",
+                 str(code), "-o", str(binary)],
+                check=True, capture_output=True, text=True,
+            )
+            subprocess.run([str(binary)], check=True)
+
     def test_real_discovery_requires_both_g615_and_csf(self):
         physical = (MESA / "src/panfrost/vulkan/panvk_physical_device.c").read_text()
         kbase = (MESA / "src/panfrost/lib/kmod/kbase_kmod.c").read_text()
