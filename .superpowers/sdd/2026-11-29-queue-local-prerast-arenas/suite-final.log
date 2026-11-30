@@ -1,0 +1,208 @@
+.........F.E..F........................................test: /tmp/panvk-g615-shared-xuxm15ie/test.c:14: main: Assertion `geometry_limit() == (PAN_ARCH == 11 ? 64 : PAN_ARCH >= 10 ? 32 : 0)' failed.
+Etest: /tmp/panvk-g615-shared-7rtkx1tu/test.c:17: main: Assertion `uses_native_limits(&instance) == (PAN_ARCH != 11)' failed.
+Etest: /tmp/panvk-g615-shared-5tkkrnt8/test.c:14: main: Assertion `geometry_limit() == (PAN_ARCH == 11 ? 64 : PAN_ARCH >= 10 ? 32 : 0)' failed.
+E..........................FFF............
+======================================================================
+ERROR: test_bc_mutable_other_signedness_samples_its_own_decode (tests.test_g615_shared_fixes.G615SharedFixTests.test_bc_mutable_other_signedness_samples_its_own_decode)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/home/vagners/repo/pankv/panvk-kbase-android/tests/test_g615_shared_fixes.py", line 6068, in test_bc_mutable_other_signedness_samples_its_own_decode
+    start = header.index("static inline VkFormat\npanvk_bc_other_sign(")
+ValueError: substring not found
+
+======================================================================
+ERROR: test_native_geometry_limits_do_not_override_g615 (tests.test_g615_shared_fixes.G615SharedFixTests.test_native_geometry_limits_do_not_override_g615) (arch=10)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/home/vagners/repo/pankv/panvk-kbase-android/tests/test_g615_shared_fixes.py", line 105, in test_native_geometry_limits_do_not_override_g615
+                    run_c(r"""
+                    ~~~~~^^^^^
+    #include <assert.h>
+    ^^^^^^^^^^^^^^^^^^^
+    ...<16 lines>...
+    }
+    ^
+    """)
+    ^^^^
+  File "/home/vagners/repo/pankv/panvk-kbase-android/tests/test_g615_shared_fixes.py", line 23, in run_c
+    subprocess.run([str(binary)], check=True, timeout=30)
+    ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.14/subprocess.py", line 578, in run
+    raise CalledProcessError(retcode, process.args,
+                             output=stdout, stderr=stderr)
+subprocess.CalledProcessError: Command '['/tmp/panvk-g615-shared-xuxm15ie/test']' died with <Signals.SIGABRT: 6>.
+
+======================================================================
+ERROR: test_native_geometry_limits_do_not_override_g615 (tests.test_g615_shared_fixes.G615SharedFixTests.test_native_geometry_limits_do_not_override_g615) (arch=11)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/home/vagners/repo/pankv/panvk-kbase-android/tests/test_g615_shared_fixes.py", line 105, in test_native_geometry_limits_do_not_override_g615
+                    run_c(r"""
+                    ~~~~~^^^^^
+    #include <assert.h>
+    ^^^^^^^^^^^^^^^^^^^
+    ...<16 lines>...
+    }
+    ^
+    """)
+    ^^^^
+  File "/home/vagners/repo/pankv/panvk-kbase-android/tests/test_g615_shared_fixes.py", line 23, in run_c
+    subprocess.run([str(binary)], check=True, timeout=30)
+    ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.14/subprocess.py", line 578, in run
+    raise CalledProcessError(retcode, process.args,
+                             output=stdout, stderr=stderr)
+subprocess.CalledProcessError: Command '['/tmp/panvk-g615-shared-7rtkx1tu/test']' died with <Signals.SIGABRT: 6>.
+
+======================================================================
+ERROR: test_native_geometry_limits_do_not_override_g615 (tests.test_g615_shared_fixes.G615SharedFixTests.test_native_geometry_limits_do_not_override_g615) (arch=12)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/home/vagners/repo/pankv/panvk-kbase-android/tests/test_g615_shared_fixes.py", line 105, in test_native_geometry_limits_do_not_override_g615
+                    run_c(r"""
+                    ~~~~~^^^^^
+    #include <assert.h>
+    ^^^^^^^^^^^^^^^^^^^
+    ...<16 lines>...
+    }
+    ^
+    """)
+    ^^^^
+  File "/home/vagners/repo/pankv/panvk-kbase-android/tests/test_g615_shared_fixes.py", line 23, in run_c
+    subprocess.run([str(binary)], check=True, timeout=30)
+    ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.14/subprocess.py", line 578, in run
+    raise CalledProcessError(retcode, process.args,
+                             output=stdout, stderr=stderr)
+subprocess.CalledProcessError: Command '['/tmp/panvk-g615-shared-5tkkrnt8/test']' died with <Signals.SIGABRT: 6>.
+
+======================================================================
+FAIL: test_bc_decode_selects_compact_shadow_only_when_eligible (tests.test_g615_shared_fixes.G615SharedFixTests.test_bc_decode_selects_compact_shadow_only_when_eligible)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/home/vagners/repo/pankv/panvk-kbase-android/tests/test_g615_shared_fixes.py", line 5852, in test_bc_decode_selects_compact_shadow_only_when_eligible
+            run_c(r"""
+            ~~~~~^^^^^
+    #include <assert.h>
+    ^^^^^^^^^^^^^^^^^^^
+    ...<208 lines>...
+    }
+    ^
+    """)
+    ^^^^
+  File "/home/vagners/repo/pankv/panvk-kbase-android/tests/test_g615_shared_fixes.py", line 22, in run_c
+    raise AssertionError(result.stdout + result.stderr)
+AssertionError: /tmp/panvk-g615-shared-l65gn28w/test.c:73:17: error: ‘panvk_bc_alt_src’ defined but not used [-Werror=unused-function]
+   73 | static VkFormat panvk_bc_alt_src(const struct panvk_image *image,
+      |                 ^~~~~~~~~~~~~~~~
+cc1: all warnings being treated as errors
+
+
+======================================================================
+FAIL: test_bc_shadow_layout_size_binding_and_init_failure (tests.test_g615_shared_fixes.G615SharedFixTests.test_bc_shadow_layout_size_binding_and_init_failure)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/home/vagners/repo/pankv/panvk-kbase-android/tests/test_g615_shared_fixes.py", line 6272, in test_bc_shadow_layout_size_binding_and_init_failure
+            run_c(r"""
+            ~~~~~^^^^^
+    #include <assert.h>
+    ^^^^^^^^^^^^^^^^^^^
+    ...<131 lines>...
+    }
+    ^
+    """)
+    ^^^^
+  File "/home/vagners/repo/pankv/panvk-kbase-android/tests/test_g615_shared_fixes.py", line 22, in run_c
+    raise AssertionError(result.stdout + result.stderr)
+AssertionError: /tmp/panvk-g615-shared-4ciwppn3/test.c: In function ‘init_shadow_layout’:
+/tmp/panvk-g615-shared-4ciwppn3/test.c:93:35: error: passing argument 2 of ‘panvk_bc_shadow_info’ makes integer from pointer without a cast [-Wint-conversion]
+   93 |       panvk_bc_shadow_info(image, &sci, &afrc);
+      |                                   ^~~~
+      |                                   |
+      |                                   VkImageCreateInfo *
+/tmp/panvk-g615-shared-4ciwppn3/test.c:36:71: note: expected ‘int’ but argument is of type ‘VkImageCreateInfo *’
+   36 | static void panvk_bc_shadow_info(const struct panvk_image *image, int format,
+      |                                                                   ~~~~^~~~~~
+/tmp/panvk-g615-shared-4ciwppn3/test.c:93:41: error: passing argument 3 of ‘panvk_bc_shadow_info’ from incompatible pointer type [-Wincompatible-pointer-types]
+   93 |       panvk_bc_shadow_info(image, &sci, &afrc);
+      |                                         ^~~~~
+      |                                         |
+      |                                         VkImageDrmFormatModifierListCreateInfoEXT *
+/tmp/panvk-g615-shared-4ciwppn3/test.c:37:53: note: expected ‘VkImageCreateInfo *’ but argument is of type ‘VkImageDrmFormatModifierListCreateInfoEXT *’
+   37 |                                  VkImageCreateInfo *info, ...)
+      |                                  ~~~~~~~~~~~~~~~~~~~^~~~
+
+
+======================================================================
+FAIL: test_tessellation_feature_preserves_geometry_debug_gate (tests.test_g615_shared_fixes.G615SharedFixTests.test_tessellation_feature_preserves_geometry_debug_gate) (arch=9)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/home/vagners/repo/pankv/panvk-kbase-android/tests/test_g615_shared_fixes.py", line 165, in test_tessellation_feature_preserves_geometry_debug_gate
+                    run_c(r"""
+                    ~~~~~^^^^^
+    #include <assert.h>
+    ^^^^^^^^^^^^^^^^^^^
+    ...<14 lines>...
+    }
+    ^
+    """)
+    ^^^^
+  File "/home/vagners/repo/pankv/panvk-kbase-android/tests/test_g615_shared_fixes.py", line 22, in run_c
+    raise AssertionError(result.stdout + result.stderr)
+AssertionError: /tmp/panvk-g615-shared-k2zagdzm/test.c: In function ‘geometry’:
+/tmp/panvk-g615-shared-k2zagdzm/test.c:8:41: error: ‘instance’ undeclared (first use in this function)
+    8 |                                         instance->drirc.misc.enable_gs_xfb; }
+      |                                         ^~~~~~~~
+/tmp/panvk-g615-shared-k2zagdzm/test.c:8:41: note: each undeclared identifier is reported only once for each function it appears in
+
+
+======================================================================
+FAIL: test_tessellation_feature_preserves_geometry_debug_gate (tests.test_g615_shared_fixes.G615SharedFixTests.test_tessellation_feature_preserves_geometry_debug_gate) (arch=10)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/home/vagners/repo/pankv/panvk-kbase-android/tests/test_g615_shared_fixes.py", line 165, in test_tessellation_feature_preserves_geometry_debug_gate
+                    run_c(r"""
+                    ~~~~~^^^^^
+    #include <assert.h>
+    ^^^^^^^^^^^^^^^^^^^
+    ...<14 lines>...
+    }
+    ^
+    """)
+    ^^^^
+  File "/home/vagners/repo/pankv/panvk-kbase-android/tests/test_g615_shared_fixes.py", line 22, in run_c
+    raise AssertionError(result.stdout + result.stderr)
+AssertionError: /tmp/panvk-g615-shared-jm3d4khq/test.c: In function ‘geometry’:
+/tmp/panvk-g615-shared-jm3d4khq/test.c:8:41: error: ‘instance’ undeclared (first use in this function)
+    8 |                                         instance->drirc.misc.enable_gs_xfb; }
+      |                                         ^~~~~~~~
+/tmp/panvk-g615-shared-jm3d4khq/test.c:8:41: note: each undeclared identifier is reported only once for each function it appears in
+
+
+======================================================================
+FAIL: test_tessellation_feature_preserves_geometry_debug_gate (tests.test_g615_shared_fixes.G615SharedFixTests.test_tessellation_feature_preserves_geometry_debug_gate) (arch=11)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/home/vagners/repo/pankv/panvk-kbase-android/tests/test_g615_shared_fixes.py", line 165, in test_tessellation_feature_preserves_geometry_debug_gate
+                    run_c(r"""
+                    ~~~~~^^^^^
+    #include <assert.h>
+    ^^^^^^^^^^^^^^^^^^^
+    ...<14 lines>...
+    }
+    ^
+    """)
+    ^^^^
+  File "/home/vagners/repo/pankv/panvk-kbase-android/tests/test_g615_shared_fixes.py", line 22, in run_c
+    raise AssertionError(result.stdout + result.stderr)
+AssertionError: /tmp/panvk-g615-shared-l5u0dmb_/test.c: In function ‘geometry’:
+/tmp/panvk-g615-shared-l5u0dmb_/test.c:8:41: error: ‘instance’ undeclared (first use in this function)
+    8 |                                         instance->drirc.misc.enable_gs_xfb; }
+      |                                         ^~~~~~~~
+/tmp/panvk-g615-shared-l5u0dmb_/test.c:8:41: note: each undeclared identifier is reported only once for each function it appears in
+
+
+----------------------------------------------------------------------
+Ran 95 tests in 45.542s
+
+FAILED (failures=5, errors=4)
