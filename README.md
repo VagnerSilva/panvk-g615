@@ -105,12 +105,14 @@ selects the Android Rust target; Meson uses the NDK C compiler as its linker.
 If an existing build directory was configured before the cross-file change,
 use a new `BDIR` so Meson reads the updated cross file.
 
-On Android G615 builds, Kraid is selected by default. Set
-`PAN_USE_KRAID=0` in the environment of the process loading the driver to opt
-out; `PAN_USE_KRAID=1` (or `all`) explicitly selects Kraid for all shader
-stages. The existing stage selectors (`cs`, `fs`, `vs`, `internal`) remain
-available. Non-Android builds remain opt-in. `KRAID_DEBUG=print` enables shader
-diagnostics. See
+On Android G615 builds and glibc builds made by `scripts/build-glibc.sh`,
+Kraid is selected by default for supported vertex, fragment, compute and
+internal shaders. Set `PAN_USE_KRAID=0` in the process loading the driver to
+opt out; `PAN_USE_KRAID=1` (or `all`) explicitly enables the same selection.
+The stage selectors (`cs`, `fs`, `vs`, `internal`) remain available. Direct
+non-Android Mesa builds and separately bootstrapped host tools remain opt-in
+unless configured with `-Dpanfrost-kraid-default=true`. `KRAID_DEBUG=print`
+enables shader diagnostics. See
 [`docs/BUILD-POCO-X6-PRO.md`](docs/BUILD-POCO-X6-PRO.md) for build setup and
 [`tests/README.md`](tests/README.md) for device validation.
 

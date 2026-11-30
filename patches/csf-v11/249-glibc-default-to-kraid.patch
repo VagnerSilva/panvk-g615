@@ -1,0 +1,65 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Copilot <223556219+Copilot@users.noreply.github.com>
+Subject: [PATCH] panfrost: allow glibc target builds to default to Kraid
+
+The G615 glibc ICD needs Kraid by default, while the separately built host
+code generators must keep their existing compiler selection. Select the
+default per Meson build instead of changing all non-Android builds.
+PAN_USE_KRAID continues to override the default and contributes to the
+existing shader cache key.
+
+Purpose: Select Kraid by default for the configured G615 glibc target.
+Source/Reference: Mesa 651a12d357cefc7ee30f53f6bed0422d51202040.
+Tested GPU: not executed for this patch.
+Tested Kbase UAPI: not executed for this patch.
+Mesa base range: 27.0.0-devel (651a12d357cefc7ee30f53f6bed0422d51202040).
+Dependencies: android/017-default-to-kraid-on-android.patch.
+Validation test: strict series replay, host selector tests, glibc build and ELF validation; runtime is a separate gate.
+---
+diff --git a/meson.options b/meson.options
+--- a/meson.options
++++ b/meson.options
+@@ -942,6 +942,13 @@
+ option(
+   'panfrost-rust',
+   type : 'boolean',
+   value : true,
+   description : 'Build panfrost Rust components.'
+ )
++
++option(
++  'panfrost-kraid-default',
++  type : 'boolean',
++  value : false,
++  description : 'Select Kraid by default for supported shaders.'
++)
+diff --git a/src/panfrost/compiler/meson.build b/src/panfrost/compiler/meson.build
+--- a/src/panfrost/compiler/meson.build
++++ b/src/panfrost/compiler/meson.build
+@@ -32,6 +32,13 @@
+ libpanfrost_compiler_c_args = [no_override_init_args, soong_compat_c_args]
+ if with_panfrost_rust
+   libpanfrost_compiler_c_args += ['-DWITH_PANFROST_RUST']
+ endif
+-
++
++if get_option('panfrost-kraid-default')
++  if not with_panfrost_rust
++    error('panfrost-kraid-default requires panfrost-rust')
++  endif
++  libpanfrost_compiler_c_args += ['-DPANVK_GLIBC_KRAID_DEFAULT']
++endif
++
+ if with_panfrost_rust
+diff --git a/src/panfrost/compiler/pan_compiler.c b/src/panfrost/compiler/pan_compiler.c
+--- a/src/panfrost/compiler/pan_compiler.c
++++ b/src/panfrost/compiler/pan_compiler.c
+@@ -42,7 +42,7 @@
+ #define USE_KRAID_VS (1ull << 2)
+ #define USE_KRAID_INTERNAL (1ull << 3)
+ #define USE_KRAID_ALL 0xf
+-#if defined(__ANDROID__)
++#if defined(__ANDROID__) || defined(PANVK_GLIBC_KRAID_DEFAULT)
+ #define PAN_USE_KRAID_DEFAULT USE_KRAID_ALL
+ #else
+ #define PAN_USE_KRAID_DEFAULT 0

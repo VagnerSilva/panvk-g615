@@ -90,6 +90,11 @@ echo '{"ICD":{"api_version":"1.4","library_path":"/usr/local/lib/libvulkan_panfr
         self.assertIn("-Dplatforms=", calls)
         self.assertIn("-Dmesa-clc=system", calls)
         self.assertIn("-Dprecomp-compiler=system", calls)
+        self.assertIn("-Dpanfrost-rust=true", calls)
+        self.assertIn("-Dpanfrost-kraid-default=true", calls)
+        bootstrap = next(line for line in calls.splitlines()
+                         if line.startswith("bootstrap "))
+        self.assertNotIn("-Dpanfrost-kraid-default", bootstrap)
         outputs = list((self.root / "dist").glob(
             "glibc-g615-v11-csf-kbase-sync-002-004-*/libvulkan_panfrost.so"))
         self.assertEqual(len(outputs), 1)
@@ -133,8 +138,27 @@ echo '{"ICD":{"api_version":"1.4","library_path":"/usr/local/lib/libvulkan_panfr
         calls = self.log.read_text()
         self.assertIn("--native-file", calls)
         self.assertIn("-Dplatforms=x11,wayland", calls)
+        self.assertIn("-Dpanfrost-rust=true", calls)
+        self.assertIn("-Dpanfrost-kraid-default=true", calls)
         self.assertNotIn("adb ", calls)
         self.assertNotIn("bootstrap", calls)
+
+    def test_device_build_selects_kraid_by_default(self):
+        self.stub("adb", '''
+printf 'adb %s\\n' "$*" >> "$TEST_LOG"
+while [ "$#" -gt 0 ] && [ "$1" != pull ]; do shift; done
+if [ "$#" -gt 0 ]; then
+  case "$3" in
+    *.so) touch "$3";;
+    *.json) echo '{"ICD":{"api_version":"1.4","library_path":"./libvulkan_panfrost.so"}}' > "$3";;
+  esac
+fi
+''')
+        result = self.run_build("--serial", "device")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.log.read_text()
+        self.assertIn("-Dpanfrost-rust=true", calls)
+        self.assertIn("-Dpanfrost-kraid-default=true", calls)
 
 
 if __name__ == "__main__":

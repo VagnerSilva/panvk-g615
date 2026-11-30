@@ -42,7 +42,7 @@ The remaining 38 `jm-v9`/`jm-v7` patches have also been retired. Their
 dependencies extracted into 235-240 and the evidence for dropping each
 legacy implementation. Other architecture families are not selected.
 
-The G615-only series contains 201 patches by default, including sync
+The G615-only series contains 203 patches by default, including sync
 002-005, 007 and 008. PanVK builds only v11 and checks the actual Kbase CSF context in
 addition to the G615 product ID. The six replacement patches follow their
 late v11 prerequisites: Kbase/model APIs (235), varying architecture (236),
@@ -140,21 +140,21 @@ patch must first establish the required block conversion and layout handling.
 
 The canonical source is the exact tree of Mesa commit
 `651a12d357cefc7ee30f53f6bed0422d51202040`, recorded in `sources.lock`.
-The profile-selected series now replays through `apply-patches.sh` with 202
+The original unified F2 series replayed through `apply-patches.sh` with 202
 patches and no offset or fuzz. Its driver/source paths match the tested F2
 candidate; the candidate's 502 extra `subprojects/` files and 13 generated
 Python bytecode files are local artifacts and are intentionally not in the
-patch series. The unified tree passed `tests/test_g615_shared_fixes.py` 101/101 and the
+patch series. That tree passed `tests/test_g615_shared_fixes.py` 101/101 and the
 exact-pin Android/Bionic API 29 build plus `validate-binary.sh`. The ICD is
 ELF64/AArch64 with the required loader exports; Build ID
 `b67ae55c31c2ca21c9cb5e328bf622819c85ca29`, SHA-256
 `f2197ae180f7f4457f6cafca81a7895cc5f77dd3bb17a74d0ee2e1feaa78fff7`.
 Package validation and runtime tests on this exact binary were not executed.
 Earlier device smoke results refer to candidate ICDs and are not evidence for
-this binary. The recorded `patchSeriesId` is
+this binary. Its recorded `patchSeriesId` is
 `sha256:77a85cebde5e624304551cbca8a54d83b16cde4b2c97bee776b8a81e64eb4307`.
 
-Patches 245-247 are active in the default series:
+Patches 245-247 and 249 are active in the default series:
 
 - [`csf-v11/245-indirect-attribute-replay.patch`](csf-v11/245-indirect-attribute-replay.patch)
   makes indirect attribute patching replay-safe, including `firstInstance=0`
@@ -168,6 +168,11 @@ Patches 245-247 are active in the default series:
   adds GPU waits for HOST-source events. The candidate passed the focused
   `host 1` and `secvp 2` device cases; mixed host/GPU event scopes remain
   host-tested only.
+- [`csf-v11/249-glibc-default-to-kraid.patch`](csf-v11/249-glibc-default-to-kraid.patch)
+  lets the G615 glibc build select Kraid by default without changing the
+  separately configured host tools or the existing Android default.
+  `PAN_USE_KRAID=0` remains available; glibc runtime validation is separate.
+  The current series identity is recorded in [`sources.lock`](../sources.lock).
 
 The geometry correction from
 [`csf-v11/drafts/248-restore-v11-geometry-invocation-limits.patch`](csf-v11/drafts/248-restore-v11-geometry-invocation-limits.patch)

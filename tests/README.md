@@ -50,6 +50,21 @@ each submit; the outer timeout also bounds setup and fence waits. Compare
 actual completed render passes, not the requested maximum. IRQ counts include
 other GPU clients and are not an attribution to a specific signal.
 
+## Kraid default selection (host)
+
+Use the patched Mesa tree and a host-tools build from that same tree:
+
+```sh
+PANVK_MESA_SOURCE=/path/to/isolated/mesa \
+PANVK_MESA_HOST_BUILD=/path/to/host-tools \
+  python3 tests/test_kraid_default.py
+```
+
+The test exercises the real selector and Mesa option parser with the glibc
+target default and runtime overrides, and checks the host and Android
+defaults. Without both paths it reports a skip. It does not execute target GPU
+shaders or replace device validation.
+
 ## G615-only device filter (host)
 
 Run against a Mesa 27 source tree containing the Kbase physical-device path.

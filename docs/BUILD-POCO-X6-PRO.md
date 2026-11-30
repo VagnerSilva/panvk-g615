@@ -134,6 +134,10 @@ combined with `--serial`, `--device-root` or `--chroot-wrapper`. Without
 `--cross-file`, the existing
 native AArch64 and ADB device-build selection is unchanged.
 
+The glibc build selects Kraid by default for supported shaders. Set
+`PAN_USE_KRAID=0` in the process loading the driver to opt out. Cross-build
+host code generators keep their separate default.
+
 The resulting AArch64 glibc binary must be compatible with the target's glibc
 and libraries. Static validation is not a device test: transfer the ICD and
 its manifest to an isolated location in the target glibc environment, verify

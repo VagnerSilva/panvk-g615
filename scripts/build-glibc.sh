@@ -94,6 +94,7 @@ if [ -n "$CROSS_FILE" ]; then
       --cross-file "$CROSS_FILE" \
       -Dbuildtype=release -Dplatforms="$PLATFORMS" \
       -Dgallium-drivers= -Dvulkan-drivers=panfrost -Dpanfrost-kmds=kbase \
+      -Dpanfrost-rust=true -Dpanfrost-kraid-default=true \
       -Dmesa-clc=system -Dprecomp-compiler=system \
       -Degl=disabled -Dgles1=disabled -Dgles2=disabled -Dopengl=false \
       -Dglx=disabled -Dgbm=disabled -Dzstd=disabled -Dlibunwind=disabled
@@ -126,6 +127,7 @@ elif [ "$(uname -m)" = "aarch64" ]; then
       -Dgallium-drivers= \
       -Dvulkan-drivers=panfrost \
       -Dpanfrost-kmds=kbase \
+      -Dpanfrost-rust=true -Dpanfrost-kraid-default=true \
       -Degl=disabled -Dgles1=disabled -Dgles2=disabled -Dopengl=false \
       -Dglx=disabled -Dgbm=disabled -Dzstd=disabled -Dlibunwind=disabled
   fi
@@ -158,6 +160,7 @@ else
         -Dgallium-drivers= \
         -Dvulkan-drivers=panfrost \
         -Dpanfrost-kmds=kbase \
+        -Dpanfrost-rust=true -Dpanfrost-kraid-default=true \
         -Degl=disabled -Dgles1=disabled -Dgles2=disabled -Dopengl=false \
         -Dglx=disabled -Dgbm=disabled -Dzstd=disabled -Dlibunwind=disabled
     fi

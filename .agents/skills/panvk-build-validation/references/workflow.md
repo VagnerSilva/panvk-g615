@@ -80,7 +80,10 @@ Without a cross file, an AArch64 host uses [linux-aarch64-native.ini](../../../.
 
 Each execution reconstructs the pin and applies the series in `build/glibc-replay-<profile>-<pid>`. The default destination is `dist/glibc-g615-v11-csf`, containing ICD, JSON and manifest. The script rejects existing destinations and retains failed workspaces. Do not remove or move data without authorization. The manifest identifies sources; record toolchain, Build ID and ICD hash separately.
 
-Kraid is not selected by default on glibc. Check its inclusion in the Meson configuration and use `PAN_USE_KRAID=all` in the target process when validation requires Kraid; do not presume equivalence with Android.
+The glibc build script selects Kraid by default for supported shaders with
+`-Dpanfrost-kraid-default=true`; `PAN_USE_KRAID=0` opts out. Separately built
+host tools keep their previous default. Record the effective target-process
+selection and do not presume runtime equivalence with Android.
 
 In both environments, `--with-kbase-sync` is opt-in in the applier; glibc also accepts it in the build. It applies only 002-004 after the main series. Read the [limitations](../../../../patches/experimental-kbase-sync/README.md); do not promote the variant to default or release. On Android, record the option during application and keep build/package separate; the Android build does not accept this flag.
 

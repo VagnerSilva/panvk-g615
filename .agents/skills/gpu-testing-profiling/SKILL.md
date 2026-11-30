@@ -14,9 +14,9 @@ compare, and validate**. Do not turn a list of tools into a support promise.
   Kbase CSF. Android 16 is the documentation target, not a current device
   reading. Confirm model, GPU, SoC, OS, kernel, UAPI, and context before running.
 - Mesa/Kraid: use inputs from [sources.lock](../../../sources.lock), not a
-  moving branch. Record effective compiler selection; glibc is opt-in and
-  is not equivalent to Android/Bionic. Here, glibc means userspace running
-  in a chroot on the Android handset.
+  moving branch. Record effective compiler selection; scripted glibc builds
+  default to Kraid for supported shaders but are not equivalent to Android.
+  Here, glibc means userspace running in a chroot on the Android handset.
 - [panvk-build-validation](../panvk-build-validation/SKILL.md) validates
   provenance, compilation, ELF, and packaging. This skill receives that
   handoff and validates **behavior, stability, and performance** through
