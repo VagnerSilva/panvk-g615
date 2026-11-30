@@ -14,23 +14,26 @@ bi_index inline. Lookups and inserts behave the same, so the output is
 identical on all 67539 corpus shaders. Host: SSA repair 12.4 -> 3.1 ms
 on 18 NFS-range synthetic shaders, 375 -> 131 ms on 65 very large ones.
 ---
+Rebase notes: historical validation predates this pin; runtime not revalidated.
+
 diff --git a/src/panfrost/compiler/bifrost/bi_repair_ssa.c b/src/panfrost/compiler/bifrost/bi_repair_ssa.c
+index 619ecd613a1ebc7e9e2bcfb15bc4475d60ebd9c2..ff5d4ae4424d51154182465510e063784d6a541f 100644
 --- a/src/panfrost/compiler/bifrost/bi_repair_ssa.c
 +++ b/src/panfrost/compiler/bifrost/bi_repair_ssa.c
 @@ -11,7 +11,6 @@
   * https://link.springer.com/content/pdf/10.1007/978-3-642-37051-9_6.pdf
   */
- 
+
 -#include "util/hash_table.h"
  #include "util/ralloc.h"
  #include "util/u_dynarray.h"
  #include "bi_builder.h"
-@@ -21,14 +20,57 @@
+@@ -21,13 +20,56 @@
  struct repair_block {
     /* For a loop header, whether phis operands have been added */
     bool sealed;
 +};
- 
+
 -   /* Sparse map: variable name -> bi_index.
 -    *
 -    * Definition of a variable at the end of the block.
@@ -45,7 +48,7 @@ diff --git a/src/panfrost/compiler/bifrost/bi_repair_ssa.c b/src/panfrost/compil
 +   bi_index *vals;
 +   unsigned cap, count;
  };
- 
+
 +static inline uint64_t
 +repair_map_key(bi_block *block, unsigned node)
 +{
@@ -87,20 +90,19 @@ diff --git a/src/panfrost/compiler/bifrost/bi_repair_ssa.c b/src/panfrost/compil
 +
  struct repair_ctx {
     bi_context *shader;
- 
 @@ -37,6 +79,8 @@ struct repair_ctx {
- 
+
     /* Information on blocks indexed in source order */
     struct repair_block *blocks;
 +
 +   struct repair_map *defs;
  };
- 
+
  static inline struct repair_block *
 @@ -58,9 +102,19 @@ record_write(struct repair_ctx *ctx, bi_block *block, unsigned node,
     val.neg = false;
     val.abs = false;
- 
+
 -   struct hash_table_u64 *defs = repair_block(ctx, block)->defs;
 -   _mesa_hash_table_u64_insert(defs, node,
 -                               ralloc_memdup(defs, &val, sizeof(val)));
@@ -118,15 +120,15 @@ diff --git a/src/panfrost/compiler/bifrost/bi_repair_ssa.c b/src/panfrost/compil
 +
 +   m->vals[i] = val;
  }
- 
+
  static void add_phi_operands(struct repair_ctx *ctx, bi_block *block,
 @@ -73,11 +127,15 @@ resolve_read(struct repair_ctx *ctx, bi_block *block, bi_index node)
- 
+
     /* Local value numbering */
     assert(node.type == BI_INDEX_NORMAL);
 -   bi_index *local = _mesa_hash_table_u64_search(rb->defs, node.value);
 +   struct repair_map *m = ctx->defs;
- 
+
 -   if (local) {
 -      assert(!bi_is_null(*local));
 -      return *local;
@@ -138,12 +140,12 @@ diff --git a/src/panfrost/compiler/bifrost/bi_repair_ssa.c b/src/panfrost/compil
 +         return m->vals[i];
 +      }
     }
- 
+
     /* Global value numbering. readValueRecursive in the paper */
 @@ -245,11 +303,7 @@ bi_repair_ssa(bi_context *ctx)
     struct repair_block *blocks =
        rzalloc_array(NULL, struct repair_block, ctx->num_blocks);
- 
+
 -   bi_foreach_block(ctx, block) {
 -      struct repair_block *rb = &blocks[block->index];
 -      rb->defs = _mesa_hash_table_u64_create(blocks);
@@ -151,7 +153,7 @@ diff --git a/src/panfrost/compiler/bifrost/bi_repair_ssa.c b/src/panfrost/compil
 -
 +   struct repair_map defs = {0};
     unsigned n = ctx->ssa_alloc;
- 
+
     bi_foreach_block(ctx, block) {
 @@ -257,6 +311,7 @@ bi_repair_ssa(bi_context *ctx)
           .shader = ctx,
@@ -159,7 +161,7 @@ diff --git a/src/panfrost/compiler/bifrost/bi_repair_ssa.c b/src/panfrost/compil
           .blocks = blocks,
 +         .defs = &defs,
        };
- 
+
        bi_foreach_instr_in_block(block, I) {
 @@ -321,6 +376,7 @@ bi_repair_ssa(bi_context *ctx)
                 .shader = ctx,
@@ -167,14 +169,14 @@ diff --git a/src/panfrost/compiler/bifrost/bi_repair_ssa.c b/src/panfrost/compil
                 .blocks = blocks,
 +               .defs = &defs,
              };
- 
+
              bi_replace_src(phi, s,
 @@ -330,6 +386,8 @@ bi_repair_ssa(bi_context *ctx)
     }
- 
+
     ralloc_free(blocks);
 +   free(defs.keys);
 +   free(defs.vals);
- 
+
     bi_opt_trivial_phi(ctx);
     bi_reindex_ssa(ctx);

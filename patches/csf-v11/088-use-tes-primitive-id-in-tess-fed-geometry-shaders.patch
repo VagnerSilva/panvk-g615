@@ -23,12 +23,14 @@ Generated-by: LLM
  src/panfrost/vulkan/panvk_vX_shader.c | 88 +++++++++++++++++++--------
  1 file changed, 61 insertions(+), 27 deletions(-)
 
+Rebase notes: historical validation predates this pin; runtime not revalidated.
+
 diff --git a/src/panfrost/vulkan/panvk_vX_shader.c b/src/panfrost/vulkan/panvk_vX_shader.c
-index 86c7ab7847e..8a827377566 100644
+index 1f88e748f24390f1dfc44a1babfa2d9b409a2985..794e44c75586d76879bb1adb7ee179c99e4d7e72 100644
 --- a/src/panfrost/vulkan/panvk_vX_shader.c
 +++ b/src/panfrost/vulkan/panvk_vX_shader.c
-@@ -2016,41 +2016,75 @@ panvk_gpu_prerast_lower_gs(nir_shader *nir,
- 
+@@ -2109,41 +2109,75 @@ panvk_gpu_prerast_lower_gs(nir_shader *nir,
+
     s.prim_id = lp;
     if (reads_prim_id) {
 -      nir_variable *before =
@@ -127,9 +129,6 @@ index 86c7ab7847e..8a827377566 100644
 +      s.prim_id = nir_load_var(b, prim_var);
     }
 -   s.prim_id = nir_iadd(b, s.prim_id, GS_PARAM(b, p, 32, prim_id_base));
- 
+
     nir_store_var(b, s.vcount, zero, 1);
     nir_store_var(b, s.ipos, zero, 1);
--- 
-2.55.0
-

@@ -34,8 +34,10 @@ Generated-by: LLM
  src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c | 104 ++++++++++++++++++-
  2 files changed, 113 insertions(+), 5 deletions(-)
 
+Rebase notes: historical validation predates this pin; runtime not revalidated.
+
 diff --git a/src/panfrost/vulkan/csf/panvk_queue.h b/src/panfrost/vulkan/csf/panvk_queue.h
-index c99f279..26fc4c7 100644
+index 041d67a180176382f3fb1829dff8777c2bf2e24e..817690d50c9148e73f8b7deaa0cc283b564f14ba 100644
 --- a/src/panfrost/vulkan/csf/panvk_queue.h
 +++ b/src/panfrost/vulkan/csf/panvk_queue.h
 @@ -171,6 +171,20 @@ struct panvk_gpu_queue {
@@ -57,16 +59,16 @@ index c99f279..26fc4c7 100644
 +      uint64_t ctxs[PANVK_KBASE_HEAP_TERM_MAX];
 +   } kbase_heap_term;
  #endif
- 
+
     struct {
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
-index 37d1fc5..de52000 100644
+index 6bbb9851a5ce554e1c4d74020558077ca2fe3c29..e9027b0318ef59eaa26dfdad70455c9ddf066f80 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
 @@ -2113,6 +2113,73 @@ kbase_spare_heap_take(struct panvk_gpu_queue *queue, uint64_t *first_chunk)
     return ctx;
  }
- 
+
 +/* Retired tiler heaps are destroyed on the heap thread by default.
 + * PANVK_KBASE_ASYNC_HEAP_TERM=0 destroys them on the submitting thread. */
 +DEBUG_GET_ONCE_BOOL_OPTION(kbase_async_heap_term, "PANVK_KBASE_ASYNC_HEAP_TERM",
@@ -137,7 +139,7 @@ index 37d1fc5..de52000 100644
  static void
  kbase_spare_heap_init(struct panvk_gpu_queue *queue)
  {
-@@ -2120,6 +2187,17 @@ kbase_spare_heap_init(struct panvk_gpu_queue *queue)
+@@ -2120,5 +2187,16 @@ kbase_spare_heap_init(struct panvk_gpu_queue *queue)
     queue->kbase_spare_heap.enabled =
        util_queue_init(&queue->kbase_spare_heap.thread, "panvk_heap", 2, 1, 0,
                        NULL);
@@ -154,11 +156,10 @@ index 37d1fc5..de52000 100644
 +
     kbase_spare_heap_kick(queue);
  }
- 
-@@ -2130,12 +2208,27 @@ kbase_spare_heap_finish(struct panvk_gpu_queue *queue)
+@@ -2130,11 +2208,26 @@ kbase_spare_heap_finish(struct panvk_gpu_queue *queue)
     uint64_t first_chunk;
     uint64_t ctx = kbase_spare_heap_take(queue, &first_chunk);
- 
+
 +   /* util_queue_destroy() drops jobs that have not started: run the
 +    * pending heap destructions first. */
 +   if (queue->kbase_heap_term.enabled)
@@ -182,8 +183,7 @@ index 37d1fc5..de52000 100644
 +   util_queue_fence_destroy(&queue->kbase_heap_term.fence);
  }
  #endif
- 
-@@ -2319,8 +2412,6 @@ cleanup_tiler(struct panvk_gpu_queue *queue)
+@@ -2319,7 +2412,5 @@ cleanup_tiler(struct panvk_gpu_queue *queue)
  static bool
  kbase_try_destroy_retired_heap(struct panvk_gpu_queue *queue)
  {
@@ -191,14 +191,13 @@ index 37d1fc5..de52000 100644
 -
     if (!queue->kbase_retired_heap_count)
        return true;
- 
 @@ -2336,16 +2427,19 @@ kbase_try_destroy_retired_heap(struct panvk_gpu_queue *queue)
        kbase_subqueue_seqno_cell(queue, PANVK_SUBQUEUE_VERTEX_TILER)->seqno;
     const uint64_t frag_seqno =
        kbase_subqueue_seqno_cell(queue, PANVK_SUBQUEUE_FRAGMENT)->seqno;
 +   uint64_t ctxs[ARRAY_SIZE(queue->kbase_retired_heaps)];
     uint32_t done = 0;
- 
+
     while (done < queue->kbase_retired_heap_count &&
            vt_seqno > queue->kbase_retired_heaps[done].vt_jobs &&
            frag_seqno > queue->kbase_retired_heaps[done].frag_jobs) {
@@ -207,14 +206,14 @@ index 37d1fc5..de52000 100644
 +      ctxs[done] = queue->kbase_retired_heaps[done].ctx;
        done++;
     }
- 
+
 +   if (done)
 +      kbase_heap_term_push(queue, ctxs, done);
 +
     queue->kbase_retired_heap_count -= done;
     memmove(queue->kbase_retired_heaps, queue->kbase_retired_heaps + done,
             queue->kbase_retired_heap_count *
-@@ -2368,7 +2462,7 @@ kbase_renew_tiler_heap(struct panvk_gpu_queue *queue)
+@@ -2368,6 +2462,6 @@ kbase_renew_tiler_heap(struct panvk_gpu_queue *queue)
     /* Hold at most PANVK_KBASE_HEAP_SLOTS - 1 retired contexts: if they are
      * all still firmware-visible, skip this renewal (VK_INCOMPLETE) and retry
      * on a later graphics submission.  The next descriptor slot belonged to
@@ -222,4 +221,3 @@ index 37d1fc5..de52000 100644
 +    * the oldest heap, which the firmware no longer reads. */
     if (!kbase_try_destroy_retired_heap(queue))
        return VK_INCOMPLETE;
- 

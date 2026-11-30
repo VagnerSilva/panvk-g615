@@ -6,7 +6,7 @@ Purpose: Include tracked private BOs in the default memory budget and leave
 Source/Reference: Mesa 13baeb70c066a9f82d2bcfb29f06e4865212affa and csf-v11/229.
 Tested GPU: not executed for this patch (target: Mali-G615).
 Tested Kbase UAPI: not executed for this patch (target: CSF 1.21).
-Mesa base range: 27.0.0-devel (13baeb70c066a9f82d2bcfb29f06e4865212affa).
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Dependencies: csf-v11/223, 229, 235 and the preceding G615 profile series.
 Validation test: strict G615 series replay and memory-budget arithmetic checks;
  Android/glibc builds and device A/B validation remain separate gates.
@@ -22,202 +22,64 @@ reserve or private BO accounting. The existing HEADROOM_MB opt-in is retained
 and can raise the budget above the reserve-based estimate. Clamp conversions
 and headroom to prevent overflow, and keep a non-zero budget for the heap.
 
-diff --git a/src/vulkan/runtime/vk_memory.h b/src/vulkan/runtime/vk_memory.h
---- a/src/vulkan/runtime/vk_memory.h
-+++ b/src/vulkan/runtime/vk_memory.h
-@@ -43,2 +43,3 @@
-    alignas(8) uint64_t heap_used[VK_MAX_MEMORY_HEAPS];
-+   alignas(8) uint64_t heap_internal[VK_MAX_MEMORY_HEAPS];
- };
-@@ -88,1 +89,25 @@
-+static inline uint64_t
-+vk_memory_budget_internal_used(const struct vk_memory_budget *budget,
-+                               uint32_t heap)
-+{
-+   assert(heap < VK_MAX_MEMORY_HEAPS);
-+   return p_atomic_read(&budget->heap_internal[heap]);
-+}
-+
-+static inline void
-+vk_memory_budget_add_internal(struct vk_memory_budget *budget, uint32_t heap,
-+                              uint64_t size)
-+{
-+   assert(heap < VK_MAX_MEMORY_HEAPS);
-+   p_atomic_add(&budget->heap_internal[heap], size);
-+}
-+
-+static inline void
-+vk_memory_budget_sub_internal(struct vk_memory_budget *budget, uint32_t heap,
-+                              uint64_t size)
-+{
-+   assert(heap < VK_MAX_MEMORY_HEAPS);
-+   p_atomic_add(&budget->heap_internal[heap], -(int64_t)size);
-+}
-+
- #ifdef __cplusplus
-diff --git a/src/panfrost/vulkan/panvk_priv_bo.c b/src/panfrost/vulkan/panvk_priv_bo.c
---- a/src/panfrost/vulkan/panvk_priv_bo.c
-+++ b/src/panfrost/vulkan/panvk_priv_bo.c
-@@ -39,8 +39,15 @@
- struct panvk_mem_stats panvk_mem_stats;
- 
- static void
--panvk_mem_account(enum panvk_mem_kind kind, int64_t delta)
--{
-+panvk_mem_account(struct panvk_device *dev, enum panvk_mem_kind kind,
-+                  int64_t delta)
-+{
-+   const uint64_t size = (uint64_t)delta;
-+   if (delta >= 0)
-+      vk_memory_budget_add_internal(dev->vk.physical->memory.budget, 0, size);
-+   else
-+      vk_memory_budget_sub_internal(dev->vk.physical->memory.budget, 0,
-+                                    0 - size);
-    uint64_t v = p_atomic_add_return(&panvk_mem_stats.bytes[kind], delta);
- 
-    if (delta > 0) {
-@@ -160,7 +167,7 @@
- 
-    p_atomic_set(&priv_bo->refcnt, 1);
-    priv_bo->mem_kind = kind;
--   panvk_mem_account(kind, pan_kmod_bo_size(bo));
-+   panvk_mem_account(priv_bo->dev, kind, pan_kmod_bo_size(bo));
- 
-    *out = priv_bo;
-    return VK_SUCCESS;
-@@ -207,7 +214,8 @@
- {
-    struct panvk_device *dev = priv_bo->dev;
- 
--   panvk_mem_account(priv_bo->mem_kind, -(int64_t)pan_kmod_bo_size(priv_bo->bo));
-+   panvk_mem_account(priv_bo->dev, priv_bo->mem_kind,
-+                     -(int64_t)pan_kmod_bo_size(priv_bo->bo));
-    panvk_address_binding_report(dev, NULL, priv_bo->addr.dev,
-                                 pan_kmod_bo_size(priv_bo->bo),
-                                 VK_DEVICE_ADDRESS_BINDING_TYPE_UNBIND_EXT);
+Rebase notes: historical validation predates this pin; runtime not revalidated.
+
 diff --git a/src/panfrost/vulkan/panvk_physical_device.c b/src/panfrost/vulkan/panvk_physical_device.c
+index 11827e0bcd3199bbbf51b41db64b81d40689aed0..b4ba56a93959fbbd0d6ac68c68df51d5dba5b7b9 100644
 --- a/src/panfrost/vulkan/panvk_physical_device.c
 +++ b/src/panfrost/vulkan/panvk_physical_device.c
-@@ -1717,3 +1717,37 @@
- }
--
-+
-+static uint64_t
-+panvk_budget_mib_option(const char *name, uint64_t fallback)
-+{
-+   const char *s = os_get_option(name);
-+   const uint64_t max_mib = UINT64_MAX >> 20;
-+   if (!s)
-+      return fallback;
-+   if (!*s) {
-+      mesa_logw("panvk: invalid %s; using fallback", name);
-+      return fallback;
-+   }
-+
-+   uint64_t value = 0;
-+   for (const char *p = s; *p; p++) {
-+      if (*p < '0' || *p > '9') {
-+         mesa_logw("panvk: invalid %s; using fallback", name);
-+         return fallback;
-+      }
-+
-+      const uint64_t digit = *p - '0';
-+      if (value > (UINT64_MAX - digit) / 10) {
-+         mesa_logw("panvk: invalid %s; using fallback", name);
-+         return fallback;
-+      }
-+      value = value * 10 + digit;
-+   }
-+
-+   if (value > max_mib) {
-+      mesa_logw("panvk: %s is too large; clamping", name);
-+      return max_mib;
-+   }
-+   return value;
-+}
-+
- VKAPI_ATTR void VKAPI_CALL
-@@ -1755,42 +1789,57 @@ panvk_GetPhysicalDeviceMemoryProperties2(
-          p->heapUsage[0] = used;
--
-+
--         /* Set the budget at 90% of available to avoid thrashing */
--         p->heapBudget[0] = vk_physical_device_heap_budget(
--            panvk_available_system_memory(physical_device), 0.9f, heap_size,
--            used);
--
--         /* csf-v11 229, opt-in (default: the two lines above).
-+         /* Private BO counters exclude kernel-managed tiler heap growth.
-           * PANVK_MEM_BUDGET=honest: heapUsage also counts the driver's
+@@ -1795,33 +1795,44 @@ panvk_GetPhysicalDeviceMemoryProperties2(
+           *    for each memory heap. A heap’s usage is an estimate of how
+           *    much memory the process is currently using in that heap."
+           */
+-         /* csf-v11 229, opt-in.
+-          * PANVK_MEM_BUDGET=honest: heapUsage also counts the driver's
 -          * private BOs (tiler heap chunks are not visible), and the budget
 -          * is computed from that usage. PANVK_MEM_BUDGET_HEADROOM_MB=<n>:
 -          * the budget is at least usage + n MiB (capped at the heap), so it
 -          * never reads 100 % just because MemAvailable is near 0. */
-+          * private BOs (default); legacy restores the previous calculation.
-+          * PANVK_MEM_RESERVE_MB is subtracted before the 85% estimate.
-+          * HEADROOM_MB is an opt-in floor that can override this estimate. */
++         /* The default includes private BOs, except kernel-managed tiler
++          * heap growth, and reserves an estimated amount of system memory.
++          * PANVK_MEM_BUDGET=legacy restores the previous estimate; the
++          * optional HEADROOM_MB floor can exceed the reserve-based budget.
++          */
           static int honest = -1;
           static int64_t headroom_mb = -1;
 +         static int64_t reserve_mb = -1;
           if (p_atomic_read(&honest) < 0) {
              const char *m = os_get_option("PANVK_MEM_BUDGET");
+             if (m && strcmp(m, "honest") && strcmp(m, "legacy"))
+                mesa_logw("panvk: invalid PANVK_MEM_BUDGET value '%s'; "
+-                         "using legacy", m);
++                         "using honest", m);
 +#ifdef __ANDROID__
-+            const int64_t default_reserve = 512;
++            const uint64_t default_reserve = 512;
 +#else
-+            const int64_t default_reserve = 256;
++            const uint64_t default_reserve = 256;
 +#endif
 +            p_atomic_set(&reserve_mb,
 +                         panvk_budget_mib_option("PANVK_MEM_RESERVE_MB",
 +                                                 default_reserve));
--            p_atomic_set(&headroom_mb,
--                         MAX2(debug_get_num_option(
--                                 "PANVK_MEM_BUDGET_HEADROOM_MB", 0), 0));
-+            p_atomic_set(&headroom_mb,
-+                         panvk_budget_mib_option(
-+                            "PANVK_MEM_BUDGET_HEADROOM_MB", 0));
+             p_atomic_set(&headroom_mb,
+                          panvk_budget_mib_option(
+                             "PANVK_MEM_BUDGET_HEADROOM_MB", 0));
 -            p_atomic_set(&honest, m && !strcmp(m, "honest"));
-+            p_atomic_set(&honest, !(m && !strcmp(m, "legacy")));
-+            if (m && strcmp(m, "honest") && strcmp(m, "legacy"))
-+               mesa_logw("panvk: invalid PANVK_MEM_BUDGET; using honest mode");
++            p_atomic_set(&honest, !m || strcmp(m, "legacy"));
           }
-+
-+         uint64_t avail_sys = panvk_available_system_memory(physical_device);
++         uint64_t available = panvk_available_system_memory(physical_device);
           if (p_atomic_read(&honest)) {
-+            const uint64_t reserve_bytes =
-+               MIN2((uint64_t)p_atomic_read(&reserve_mb), UINT64_MAX >> 20) << 20;
-+            avail_sys -= MIN2(avail_sys, reserve_bytes);
--            uint64_t priv = 0;
--            for (unsigned k = 0; k < PANVK_MEM_KIND_COUNT; k++)
--               priv += p_atomic_read_relaxed(&panvk_mem_stats.bytes[k]);
--            p->heapUsage[0] = used + priv;
-+            const uint64_t priv =
-+               vk_memory_budget_internal_used(physical_device->memory.budget, 0);
-+            const uint64_t usage =
-+               used > UINT64_MAX - priv ? UINT64_MAX : used + priv;
-+            p->heapUsage[0] = usage;
-             p->heapBudget[0] = vk_physical_device_heap_budget(
--               panvk_available_system_memory(physical_device), 0.9f,
-+               avail_sys, 0.85f, heap_size, usage);
--               heap_size, used + priv);
-+         } else {
-+            p->heapBudget[0] = vk_physical_device_heap_budget(
-+               avail_sys, 0.9f, heap_size, used);
+             uint64_t priv = vk_memory_budget_internal_used(
+                physical_device->memory.budget, 0);
+             used += MIN2(priv, UINT64_MAX - used);
++            uint64_t reserve = (uint64_t)p_atomic_read(&reserve_mb) << 20;
++            available -= MIN2(available, reserve);
           }
+          p->heapUsage[0] = used;
+-         uint64_t available = panvk_available_system_memory(physical_device);
+          p->heapBudget[0] = vk_physical_device_heap_budget(
+-            MIN2(available, UINT64_MAX - used), 0.9f, heap_size, used);
++            MIN2(available, UINT64_MAX - used),
++            p_atomic_read(&honest) ? 0.85f : 0.9f, heap_size, used);
           if (p_atomic_read(&headroom_mb) > 0) {
--            const uint64_t floor =
--               MIN2(heap_size, p->heapUsage[0] +
--                                  (uint64_t)p_atomic_read(&headroom_mb) *
--                                     1024 * 1024);
-+            const uint64_t headroom =
-+               MIN2((uint64_t)p_atomic_read(&headroom_mb), UINT64_MAX >> 20) << 20;
-+            const uint64_t usage = MIN2(heap_size, p->heapUsage[0]);
-+            const uint64_t floor = usage + MIN2(heap_size - usage, headroom);
-             p->heapBudget[0] = MAX2(p->heapBudget[0], floor);
-          }
-+         p->heapBudget[0] =
-+            MAX2(p->heapBudget[0], MIN2(heap_size, 1ull << 20));
--
-+
-          /* From the Vulkan 1.3.278 spec:
-           *
-           *    "The heapBudget and heapUsage values must be zero for array
+             const uint64_t headroom =
+                (uint64_t)p_atomic_read(&headroom_mb) << 20;

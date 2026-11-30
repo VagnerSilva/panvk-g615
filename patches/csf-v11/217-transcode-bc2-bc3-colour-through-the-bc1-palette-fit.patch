@@ -24,8 +24,10 @@ tools/bc-bench PSNR at 1024^2 (random / gradient), vs 0x20000 (bc4):
  src/panfrost/vulkan/panvk_physical_device.c |   12 +-
  3 files changed, 4822 insertions(+), 4805 deletions(-)
 
+Rebase notes: historical validation predates this pin; runtime not revalidated.
+
 diff --git a/src/panfrost/vulkan/bc/panvk_bc_etc2.comp b/src/panfrost/vulkan/bc/panvk_bc_etc2.comp
-index f24e5b43..22c4b21a 100644
+index f24e5b43037bceecba22a51784b2be3f65a92e21..22c4b21afb4ef4351ab5eba29ef33b3c90f011b6 100644
 --- a/src/panfrost/vulkan/bc/panvk_bc_etc2.comp
 +++ b/src/panfrost/vulkan/bc/panvk_bc_etc2.comp
 @@ -47,7 +47,8 @@
@@ -64,7 +66,7 @@ index f24e5b43..22c4b21a 100644
        g_out3 = g_w1;
     } else {
 diff --git a/src/panfrost/vulkan/bc/panvk_bc_etc2_spv.h b/src/panfrost/vulkan/bc/panvk_bc_etc2_spv.h
-index 6f8177bf..1ed7f433 100644
+index 6f8177bf87a4525db1ee0569232c96d783c43d5f..1ed7f43387537fd4658eac899cd32bf0ae05d9e3 100644
 --- a/src/panfrost/vulkan/bc/panvk_bc_etc2_spv.h
 +++ b/src/panfrost/vulkan/bc/panvk_bc_etc2_spv.h
 @@ -1,11 +1,11 @@
@@ -9699,13 +9701,13 @@ index 6f8177bf..1ed7f433 100644
 +	0x000001ae,0x000200fe,0x0000200a,0x00010038
  };
 diff --git a/src/panfrost/vulkan/panvk_physical_device.c b/src/panfrost/vulkan/panvk_physical_device.c
-index f85674be..5f72f2e2 100644
+index c2bfd67000b506407d82553d2d2a6ff45b4af24a..40f57710aa3bd4bc3c245eb9071aa1bd54307bb5 100644
 --- a/src/panfrost/vulkan/panvk_physical_device.c
 +++ b/src/panfrost/vulkan/panvk_physical_device.c
-@@ -1897,8 +1897,8 @@ panvk_bc_lowmem_enabled(const struct panvk_physical_device *device)
+@@ -1894,8 +1894,8 @@ panvk_bc_lowmem_enabled(const struct panvk_physical_device *device)
     return true;
  }
- 
+
 -/* PANVK_BC_LM_OPTS (default 0x1020000 since csf-v11/210, 0x20000 since
 - * csf-v11/206, 0x30000 before):
 +/* PANVK_BC_LM_OPTS (default 0x3020000 since csf-v11/217, 0x1020000 since
@@ -9713,7 +9715,7 @@ index f85674be..5f72f2e2 100644
   * 0x10000 try the ETC2 planar mode, 0x20000 try the ETC2 H mode,
   * 0x40000 try both ETC1 flips (otherwise picked by a half-block
   * heuristic), 0x80000 search all 8 ETC1 tables (otherwise 3 around the
-@@ -1906,7 +1906,8 @@ panvk_bc_lowmem_enabled(const struct panvk_physical_device *device)
+@@ -1903,7 +1903,8 @@ panvk_bc_lowmem_enabled(const struct panvk_physical_device *device)
   * minus one (max 3, with 0x400000), 0x400000 EAC by search instead of the
   * endpoint pair table, 0x800000 H mode on every block (otherwise only
   * where ETC1 is poor), 0x1000000 BC1 RGB/RGBA through the luma-axis
@@ -9723,7 +9725,7 @@ index f85674be..5f72f2e2 100644
   * bc4 (csf-v11/206) encoder and 0xc30000 the bc3 (csf-v11/203) one,
   * bit-identical. The value is a specialization constant of the transcode
   * pipeline. */
-@@ -1919,8 +1920,9 @@ panvk_bc_lm_opts(void)
+@@ -1916,8 +1917,9 @@ panvk_bc_lm_opts(void)
        const char *s = os_get_option("PANVK_BC_LM_OPTS");
        /* csf-v11/206: H mode (skipped on blocks ETC1 fits well), no planar,
         * EAC from the endpoint pair table. csf-v11/210: BC1 palette fit.
@@ -9735,6 +9737,3 @@ index f85674be..5f72f2e2 100644
     }
     return opts;
  }
--- 
-2.55.0
-

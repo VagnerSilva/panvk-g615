@@ -15,11 +15,13 @@ Generated-by: LLM
  src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c | 22 ++++++++-------------
  1 file changed, 8 insertions(+), 14 deletions(-)
 
+Rebase notes: historical validation predates this pin; runtime not revalidated.
+
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-index 5fe4d4d355e..7b99e028de3 100644
+index db237796afa7553c6ec29d1e771fde684d3d1ec6..ba665c3bc2cec87d7002335fa63e93868cdfc38d 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-@@ -5695,21 +5695,15 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
+@@ -5693,21 +5693,15 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
        cmdbuf->state.gfx.vs.shader = tes;
        gfx_state_set_dirty(cmdbuf, VS);
        gfx_state_set_dirty(cmdbuf, VS_PUSH_UNIFORMS);
@@ -49,6 +51,3 @@ index 5fe4d4d355e..7b99e028de3 100644
        cmdbuf->state.gfx.vs.shader = vs;
        gfx_state_set_dirty(cmdbuf, VS);
        gfx_state_set_dirty(cmdbuf, VS_PUSH_UNIFORMS);
--- 
-2.55.0
-

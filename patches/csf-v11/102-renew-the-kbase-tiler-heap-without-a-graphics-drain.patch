@@ -21,20 +21,22 @@ Purpose: remove the per-frame CPU/GPU serialization from heap renewal
 
 Tested GPU: Mali-G615 MC6 (Poco X6 Pro)
 Tested Kbase UAPI: CSF 1.21 (MediaTek)
-Mesa base range: 5a07217f034b (26.3.0-devel)
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Validation test: NFS Most Wanted A/B in PanPlay, CTS synchronization + memory subsets
 
 Generated-by: LLM
 ---
 
+Rebase notes: historical validation predates this pin; runtime not revalidated.
+
 diff --git a/src/panfrost/vulkan/csf/panvk_queue.h b/src/panfrost/vulkan/csf/panvk_queue.h
-index 37e87c2..1cab196 100644
+index 407c67e7e21677646a7554e30d8b66acb373de4b..53ee79b4bdf91291e7caa9ebdbad779783fc5ac2 100644
 --- a/src/panfrost/vulkan/csf/panvk_queue.h
 +++ b/src/panfrost/vulkan/csf/panvk_queue.h
 @@ -98,6 +98,10 @@ struct panvk_subqueue {
        uint32_t last_flush_id;
        uint64_t last_stream_addr;
- 
+
 +      /* TILER_HEAP descriptor last stored into this subqueue's context by a
 +       * ring entry (see kbase_renew_tiler_heap()). */
 +      uint64_t heap_desc;
@@ -63,13 +65,13 @@ index 37e87c2..1cab196 100644
        uint64_t ctx;
        uint64_t vt_jobs;
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
-index 86dbf2f..262b218 100644
+index 644a0c44d1473cf85c2e31dc924f5c8c2ea6873a..6fc44d2ce3d0dd1c7a4a69e2d0f98f90574dbda0 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
 @@ -463,6 +463,17 @@ kbase_subqueue_reserve_ring(struct panvk_gpu_queue *queue,
     return VK_SUCCESS;
  }
- 
+
 +/* Two TILER_HEAP descriptors live at the start of tiler_heap.desc (the
 + * geometry buffer starts at +4096). */
 +#define KBASE_HEAP_DESC_SLOT_STRIDE 64
@@ -104,7 +106,7 @@ index 86dbf2f..262b218 100644
 +         subq->kbase.heap_desc = heap_desc;
 +      }
     }
- 
+
     /* Diagnostic breadcrumbs are useful when investigating a hang, but each
 @@ -1670,6 +1696,9 @@ init_subqueue(struct panvk_gpu_queue *queue, enum panvk_subqueue_id subqueue)
            * to the tiler descriptors. */
@@ -113,11 +115,11 @@ index 86dbf2f..262b218 100644
 +#ifdef HAVE_PAN_KMOD_KBASE
 +         subq->kbase.heap_desc = cs_ctx->render.tiler_heap;
 +#endif
- 
+
           /* Initialize the ringbuf */
           cs_ctx->render.desc_ringbuf = (struct panvk_cs_desc_ringbuf){
 @@ -2202,10 +2231,10 @@ cleanup_tiler(struct panvk_gpu_queue *queue)
- 
+
  #ifdef HAVE_PAN_KMOD_KBASE
  /* Destroy the heap context retired by the previous renewal, provided every
 - * graphics subqueue has executed a ring entry emitted after the retirement.
@@ -131,10 +133,10 @@ index 86dbf2f..262b218 100644
   * it any earlier lets kbase free (and the custom-VA allocator reuse) its
   * chunks while a CS HEAP_SET register can still point at them: the firmware
   * then walks whatever now lives at the old chunk VAs as a chunk list and
-@@ -2220,9 +2249,9 @@ kbase_try_destroy_retired_heap(struct panvk_gpu_queue *queue)
+@@ -2220,8 +2249,8 @@ kbase_try_destroy_retired_heap(struct panvk_gpu_queue *queue)
     if (!queue->kbase_retired_heap.ctx)
        return true;
- 
+
 -   if (queue->subqueues[PANVK_SUBQUEUE_VERTEX_TILER].kbase.emitted_jobs <=
 +   if (kbase_subqueue_seqno_cell(queue, PANVK_SUBQUEUE_VERTEX_TILER)->seqno <=
            queue->kbase_retired_heap.vt_jobs ||
@@ -142,10 +144,9 @@ index 86dbf2f..262b218 100644
 +       kbase_subqueue_seqno_cell(queue, PANVK_SUBQUEUE_FRAGMENT)->seqno <=
            queue->kbase_retired_heap.frag_jobs)
        return false;
- 
 @@ -2243,10 +2272,11 @@ kbase_renew_tiler_heap(struct panvk_gpu_queue *queue)
     uint64_t new_ctx, first_chunk;
- 
+
     /* Hold at most one retired context: if the previous one is still
 -    * firmware-visible (no graphics ring entry ran since), skip this
 -    * renewal and retry on a later graphics submission. */
@@ -155,13 +156,13 @@ index 86dbf2f..262b218 100644
     if (!kbase_try_destroy_retired_heap(queue))
 -      return VK_SUCCESS;
 +      return VK_INCOMPLETE;
- 
+
     if (kbase_kmod_csf_tiler_heap_create(
            dev->kmod.dev, tiler_heap->chunk_size,
 @@ -2259,13 +2289,16 @@ kbase_renew_tiler_heap(struct panvk_gpu_queue *queue)
     uint64_t old_ctx = tiler_heap->context.dev_addr;
     tiler_heap->context.dev_addr = new_ctx;
- 
+
 -   panvk_priv_mem_write_desc(tiler_heap->desc, 0, TILER_HEAP, cfg) {
 +   const uint32_t slot = queue->kbase_heap_slot ^ 1;
 +   const uint32_t slot_offset = slot * KBASE_HEAP_DESC_SLOT_STRIDE;
@@ -174,13 +175,13 @@ index 86dbf2f..262b218 100644
 -   kbase_clean_priv_mem(tiler_heap->desc, 0, pan_size(TILER_HEAP));
 +   kbase_clean_priv_mem(tiler_heap->desc, slot_offset, pan_size(TILER_HEAP));
 +   queue->kbase_heap_slot = slot;
- 
+
     queue->kbase_retired_heap.ctx = old_ctx;
     queue->kbase_retired_heap.vt_jobs =
 @@ -2753,29 +2786,6 @@ kbase_wait_sync_targets(
     return VK_SUCCESS;
  }
- 
+
 -static VkResult
 -kbase_wait_graphics_targets(
 -   struct panvk_gpu_queue *queue,
@@ -246,7 +247,7 @@ index 86dbf2f..262b218 100644
 +      if (result < 0)
           return vk_queue_set_lost(&queue->vk,
                                    "kbase: tiler heap renewal failed");
- 
+
 -      queue->kbase_tiler_submit_count = 0;
 -      queue->kbase_tiler_work_count = 0;
 +      if (result == VK_SUCCESS) {
@@ -254,7 +255,5 @@ index 86dbf2f..262b218 100644
 +         queue->kbase_tiler_work_count = 0;
 +      }
     }
- 
+
     return VK_SUCCESS;
---
-2.51.0

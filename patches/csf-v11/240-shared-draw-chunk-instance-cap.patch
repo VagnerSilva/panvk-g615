@@ -5,32 +5,48 @@ Purpose: panvk: preserve the shared draw and fan chunk instance limit
 Source/Reference: Mesa 13baeb70c066a9f82d2bcfb29f06e4865212affa and the retired JM patch inventory.
 Tested GPU: not run for this extracted series (target: Mali-G615).
 Tested Kbase UAPI: not run for this extracted series (target: CSF 1.21).
-Mesa base range: 27.0.0-devel (13baeb70c066a9f82d2bcfb29f06e4865212affa).
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Dependencies: preceding G615 profile patches in scripts/apply-patches.sh.
 Validation test: G615 host regressions, strict replay, Android and glibc builds.
 
+Rebase notes: historical validation predates this pin; runtime not revalidated.
+
 diff --git a/src/panfrost/libpan/draw_helper.cl b/src/panfrost/libpan/draw_helper.cl
-index 5dbc27c408c75dfa66226ddd458a662fff696b49..85f3a84d6dededfdbc1695b77669b7a1fec9eb73 100644
+index 5dbc27c408c75dfa66226ddd458a662fff696b49..7c714d01bdbbcfa8b060b2dc625f1ee8254372c6 100644
 --- a/src/panfrost/libpan/draw_helper.cl
 +++ b/src/panfrost/libpan/draw_helper.cl
-@@ -477,7 +477,8 @@
-    if (verts <= c->max_verts) {
+@@ -478,6 +478,8 @@ panlib_chunk_step(global struct panlib_chunk_draw *c)
        n_verts = verts;
        n_insts = min(max(c->max_verts / verts, 1u), insts - inst);
--      n_insts = min(n_insts, PANLIB_CHUNK_MAX_INSTANCES);
-+      n_insts = min(n_insts, c->max_insts ? c->max_insts
-+                                          : PANLIB_CHUNK_MAX_INSTANCES);
+       n_insts = min(n_insts, PANLIB_CHUNK_MAX_INSTANCES);
++      if (c->max_insts)
++         n_insts = min(n_insts, c->max_insts);
        if (strips) {
           prims = sc.closed + u_decomposed_prims_for_vertices(prim, sc.run);
        } else {
+diff --git a/src/panfrost/libpan/fan_chunks.cl b/src/panfrost/libpan/fan_chunks.cl
+index 86cf1654427d1e98069027383096e6dcccff081a..7cf150b4203001574507e13eb80acdbe7849cac9 100644
+--- a/src/panfrost/libpan/fan_chunks.cl
++++ b/src/panfrost/libpan/fan_chunks.cl
+@@ -187,6 +187,8 @@ panlib_fan_chunk_step(global struct panlib_chunk_draw *c,
+    if (verts <= max_v) {
+       n_insts = min(max(max_v / verts, 1u), insts - inst);
+       n_insts = min(n_insts, PANLIB_CHUNK_MAX_INSTANCES);
++      if (c->max_insts)
++         n_insts = min(n_insts, c->max_insts);
+       prims = restart ? sc.closed + u_decomposed_prims_for_vertices(
+                                        MESA_PRIM_TRIANGLE_FAN, sc.run)
+                       : u_decomposed_prims_for_vertices(
 diff --git a/src/panfrost/libpan/tess_draw.h b/src/panfrost/libpan/tess_draw.h
-index 72a15e55143f81386b2a88c2d6f55d9d68964027..357148d32390d52bc1b0036dd4702a7958628d1b 100644
+index 72a15e55143f81386b2a88c2d6f55d9d68964027..bc53c0dfde8c53fa3b75ca4d1181c4895a35a41b 100644
 --- a/src/panfrost/libpan/tess_draw.h
 +++ b/src/panfrost/libpan/tess_draw.h
-@@ -139,4 +139,6 @@
-    uint32_t chunk_instance;
-    /* Copy of "more" stored by the compute CS for the vertex/tiler CS. */
-    uint32_t more_vt;
-+   /* Instances per chunk; zero uses PANLIB_CHUNK_MAX_INSTANCES. */
+@@ -117,6 +117,8 @@ struct panlib_chunk_draw {
+
+    uint32_t indexed;
+    uint32_t max_verts;
++   /* Optional per-draw limit, in addition to PANLIB_CHUNK_MAX_INSTANCES. */
 +   uint32_t max_insts;
- } PACKED;
+    uint32_t prim;
+    /* Strip topology with primitive restart. */
+    uint32_t restart;

@@ -16,23 +16,25 @@ Purpose: move tiler heap creation off the vkQueueSubmit path
 
 Tested GPU: Mali-G615 MC6 (Poco X6 Pro)
 Tested Kbase UAPI: CSF 1.21 (MediaTek)
-Mesa base range: 5a07217f034b (26.3.0-devel)
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Validation test: NFS Most Wanted A/B in PanPlay (interleaved), CTS synchronization + memory subset, PanProbe 17/17
 
 Generated-by: LLM
 ---
 
+Rebase notes: historical validation predates this pin; runtime not revalidated.
+
 diff --git a/src/panfrost/vulkan/csf/panvk_queue.h b/src/panfrost/vulkan/csf/panvk_queue.h
-index 1cab196..481c554 100644
+index 53ee79b4bdf91291e7caa9ebdbad779783fc5ac2..9980659be3f89b2ac4724d24ecf43f86ed5e92c5 100644
 --- a/src/panfrost/vulkan/csf/panvk_queue.h
 +++ b/src/panfrost/vulkan/csf/panvk_queue.h
 @@ -16,6 +16,7 @@
- 
+
  #include "panvk_device.h"
- 
+
 +#include "util/u_queue.h"
  #include "vk_queue.h"
- 
+
  enum panvk_subqueue_id {
 @@ -155,6 +156,17 @@ struct panvk_gpu_queue {
        uint64_t vt_jobs;
@@ -50,16 +52,16 @@ index 1cab196..481c554 100644
 +      uint64_t first_chunk;
 +   } kbase_spare_heap;
  #endif
- 
+
     struct {
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
-index 86ead3d..4e5265a 100644
+index 584fd28f031222fe7d60e8a573f8451acdee91e8..ea4fb2f828244f94e3411655e7c8d8da15f0676d 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
 @@ -2065,6 +2065,78 @@ destroy_group(struct panvk_gpu_queue *queue)
     assert(!ret);
  }
- 
+
 +#ifdef HAVE_PAN_KMOD_KBASE
 +static void
 +kbase_spare_heap_job(void *job, void *gdata, int thread_index)
@@ -135,14 +137,13 @@ index 86ead3d..4e5265a 100644
  static VkResult
  init_tiler(struct panvk_gpu_queue *queue)
  {
-@@ -2183,6 +2255,7 @@ init_tiler(struct panvk_gpu_queue *queue)
+@@ -2183,5 +2255,6 @@ init_tiler(struct panvk_gpu_queue *queue)
                  first_heap_chunk + tiler_heap->chunk_size,
                  panvk_priv_mem_dev_addr(tiler_heap->desc) + 4096,
                  panvk_priv_mem_dev_addr(tiler_heap->oom_fbd));
 +      kbase_spare_heap_init(queue);
     }
  #endif
- 
 @@ -2206,6 +2279,7 @@ cleanup_tiler(struct panvk_gpu_queue *queue)
        /* The queue groups are terminated by now, so the retired context (if
         * any) is no longer firmware-visible and can be destroyed with the
@@ -154,7 +155,7 @@ index 86ead3d..4e5265a 100644
 @@ -2278,13 +2352,16 @@ kbase_renew_tiler_heap(struct panvk_gpu_queue *queue)
     if (!kbase_try_destroy_retired_heap(queue))
        return VK_INCOMPLETE;
- 
+
 -   if (kbase_kmod_csf_tiler_heap_create(
 +   new_ctx = kbase_spare_heap_take(queue, &first_chunk);
 +   if (!new_ctx &&
@@ -166,6 +167,6 @@ index 86ead3d..4e5265a 100644
                            "Failed to renew the kbase tiler heap");
     }
 +   kbase_spare_heap_kick(queue);
- 
+
     uint64_t old_ctx = tiler_heap->context.dev_addr;
     tiler_heap->context.dev_addr = new_ctx;

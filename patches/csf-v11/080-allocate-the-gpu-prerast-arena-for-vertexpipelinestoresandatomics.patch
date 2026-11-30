@@ -7,12 +7,14 @@ Purpose: Allocate the gpu_prerast arena when only vertexPipelineStoresAndAtomics
 Source/Reference: local, work/mesa-vpsa2-final dx-vpsa2-final 63cafca3896
 Tested GPU: Mali-G615 MC6 (0xb8a31030, PAN_ARCH 11)
 Tested Kbase UAPI: 1.21
-Mesa base range: 5a07217f034b3e50d8c7c7794f97a2df1742613b
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Dependencies: csf-v11/079
 Validation test: tests/dxvk/vulkan/vertex-stores 10/10 PASS (was MMU fault, DeviceLost on every case)
 
+Rebase notes: historical validation predates this pin; runtime not revalidated.
+
 diff --git a/src/panfrost/vulkan/panvk_vX_device.c b/src/panfrost/vulkan/panvk_vX_device.c
-index d098222d95f..28745813d87 100644
+index 45883aa0201458e3d00489851636ea925497fcb0..5b57ddf28f871b18d9e88199b75c9dfb24f1e329 100644
 --- a/src/panfrost/vulkan/panvk_vX_device.c
 +++ b/src/panfrost/vulkan/panvk_vX_device.c
 @@ -682,7 +682,8 @@ panvk_per_arch(create_device)(struct panvk_physical_device *physical_device,

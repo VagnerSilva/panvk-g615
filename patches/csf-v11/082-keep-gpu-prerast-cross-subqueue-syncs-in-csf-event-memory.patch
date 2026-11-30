@@ -7,18 +7,20 @@ Purpose: Keep the gpu_prerast arena and tessellation handshake syncs in CSF even
 Source/Reference: local, work/mesa-vpsa2-final dx-vpsa2-final b4dc1488527
 Tested GPU: Mali-G615 MC6 (0xb8a31030, PAN_ARCH 11)
 Tested Kbase UAPI: 1.21
-Mesa base range: 5a07217f034b3e50d8c7c7794f97a2df1742613b
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Dependencies: csf-v11/081
 Validation test: CTS 65 newly enabled tessellation cases 5 runs 65 Pass 0 DeviceLost (was 1-3 DeviceLost per run); tessellation.invariance.outer_edge_division.quads_fractional_odd_spacing 24/24 Pass (hung about 1 in 8); 12132-case tess/geometry/transform_feedback.simple/draw list 7940 Pass 0 Fail 0 DeviceLost
 
+Rebase notes: historical validation predates this pin; runtime not revalidated.
+
 diff --git a/src/panfrost/libpan/tess_draw.h b/src/panfrost/libpan/tess_draw.h
-index ef749b9542d..7e269e27fac 100644
+index ef749b9542da36d8fb5b8c33a5fb51c5129b981c..7e269e27fac6cf57a06154cb00ce7b7955231bb1 100644
 --- a/src/panfrost/libpan/tess_draw.h
 +++ b/src/panfrost/libpan/tess_draw.h
 @@ -9,11 +9,6 @@
  #include "poly/geometry.h"
  #include "poly/tessellator.h"
- 
+
 -struct panlib_tess_sync {
 -   uint32_t seqno;
 -   uint32_t error;
@@ -28,7 +30,7 @@ index ef749b9542d..7e269e27fac 100644
   * kernels. Each loop iteration either starts a new chunk of patches (VS, TCS,
   * tessellator) or draws the next index range of the current chunk.
 @@ -57,7 +52,4 @@ struct panlib_tess_draw {
- 
+
     uint64_t total_patches;
     uint64_t next_patch;
 -
@@ -36,13 +38,13 @@ index ef749b9542d..7e269e27fac 100644
 -   struct panlib_tess_sync free;
  } PACKED;
 diff --git a/src/panfrost/vulkan/csf/panvk_cmd_buffer.h b/src/panfrost/vulkan/csf/panvk_cmd_buffer.h
-index 478f871f1b3..9cb9bdd840b 100644
+index 19b48b31be53b45fca90560c09c901cfa9c8a6bd..47bd9edfbdaefc93acc0846db93049fa1af5611d 100644
 --- a/src/panfrost/vulkan/csf/panvk_cmd_buffer.h
 +++ b/src/panfrost/vulkan/csf/panvk_cmd_buffer.h
-@@ -58,6 +58,15 @@ struct panvk_cs_sync64 {
+@@ -58,5 +58,14 @@ struct panvk_cs_sync64 {
     uint32_t pad;
  };
- 
+
 +/* The queue syncobjs BO holds a panvk_cs_sync64 per subqueue, then the
 + * panvk_cs_sync32 ready/free handshake of the gpu_prerast tessellation loops.
 + * That BO is CSF event memory on kbase, which kbase needs to re-evaluate the
@@ -54,15 +56,14 @@ index 478f871f1b3..9cb9bdd840b 100644
 +
  enum panvk_kbase_progress_marker {
     PANVK_KBASE_PROGRESS_CMDBUF_START = 0x001,
- 
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-index 909b2584fec..7b40ea4fd06 100644
+index f3bb350a3598d11a8b77d32e5458b4ce9a4d0a08..f5fe3583e0a8ceb115cb95c5abbba06007f74d7f 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-@@ -3645,6 +3645,18 @@ gpu_prerast_wait_compute(struct panvk_cmd_buffer *cmdbuf)
+@@ -4136,6 +4136,18 @@ gpu_prerast_wait_compute(struct panvk_cmd_buffer *cmdbuf)
                             MALI_CS_CONDITION_GREATER, sync_point, sync_addr);
  }
- 
+
 +static uint64_t
 +gpu_prerast_arena_sync(const struct panvk_device *dev, uint64_t arena)
 +{
@@ -78,9 +79,9 @@ index 909b2584fec..7b40ea4fd06 100644
  static void
  gpu_prerast_release_arena(struct panvk_cmd_buffer *cmdbuf, uint64_t arena)
  {
-@@ -3655,8 +3667,7 @@ gpu_prerast_release_arena(struct panvk_cmd_buffer *cmdbuf, uint64_t arena)
+@@ -4146,8 +4158,7 @@ gpu_prerast_release_arena(struct panvk_cmd_buffer *cmdbuf, uint64_t arena)
     struct cs_index one = cs_scratch_reg32(b, 2);
- 
+
     cs_wait_slots(b, dev->csf.sb.all_iters_mask);
 -   cs_move64_to(b, addr, arena + offsetof(struct panvk_gpu_prerast_arena,
 -                                          available));
@@ -88,7 +89,7 @@ index 909b2584fec..7b40ea4fd06 100644
     cs_move32_to(b, one, 1);
     cs_sync32_add(b, true, panvk_cs_signal_scope(cmdbuf), one, addr, cs_now());
  }
-@@ -3886,16 +3897,16 @@ gpu_prerast_gs_run(struct panvk_cmd_buffer *cmdbuf,
+@@ -4344,16 +4355,16 @@ gpu_prerast_gs_run(struct panvk_cmd_buffer *cmdbuf,
  static void
  gpu_prerast_acquire_arena(struct panvk_cmd_buffer *cmdbuf, uint64_t arena)
  {
@@ -96,7 +97,7 @@ index 909b2584fec..7b40ea4fd06 100644
     struct cs_builder *b = panvk_get_cs_builder(cmdbuf, PANVK_SUBQUEUE_COMPUTE);
     struct cs_index addr = cs_scratch_reg64(b, 0);
     struct cs_index value = cs_scratch_reg32(b, 2);
- 
+
 -   cs_move64_to(b, addr,
 -                arena + offsetof(struct panvk_gpu_prerast_arena, available));
 +   cs_move64_to(b, addr, gpu_prerast_arena_sync(dev, arena));
@@ -106,12 +107,12 @@ index 909b2584fec..7b40ea4fd06 100644
 -   cs_sync32_add(b, true, MALI_CS_SYNC_SCOPE_CSG, value, addr, cs_now());
 +   cs_sync32_add(b, true, panvk_cs_signal_scope(cmdbuf), value, addr, cs_now());
  }
- 
+
  static bool
-@@ -4375,32 +4386,45 @@ gpu_prerast_tess_max_patches(const struct panvk_cmd_buffer *cmdbuf)
+@@ -4832,32 +4843,45 @@ gpu_prerast_tess_max_patches(const struct panvk_cmd_buffer *cmdbuf)
        ps);
  }
- 
+
 +/* Loads the address of a tessellation sync of the queue syncobjs BO, see
 + * PANVK_QUEUE_TESS_READY_SYNC_OFFSET.
 + */
@@ -135,7 +136,7 @@ index 909b2584fec..7b40ea4fd06 100644
 -   struct cs_index addr = cs_scratch_reg64(b, 0);
 +   struct cs_index addr = gpu_prerast_tess_sync(b, offset);
     struct cs_index value = cs_scratch_reg32(b, 2);
- 
+
 -   cs_move64_to(b, addr, sync);
     cs_move32_to(b, value, 0);
     cs_sync32_wait(b, false, MALI_CS_CONDITION_GREATER, value, addr);
@@ -143,7 +144,7 @@ index 909b2584fec..7b40ea4fd06 100644
 -   cs_sync32_add(b, true, MALI_CS_SYNC_SCOPE_CSG, value, addr, cs_now());
 +   cs_sync32_add(b, true, panvk_cs_signal_scope(cmdbuf), value, addr, cs_now());
  }
- 
+
  static void
  gpu_prerast_sync32_give(struct panvk_cmd_buffer *cmdbuf,
 -                        enum panvk_subqueue_id subqueue, uint64_t sync)
@@ -153,7 +154,7 @@ index 909b2584fec..7b40ea4fd06 100644
     struct cs_builder *b = panvk_get_cs_builder(cmdbuf, subqueue);
 -   struct cs_index addr = cs_scratch_reg64(b, 0);
 -   struct cs_index value = cs_scratch_reg32(b, 2);
- 
+
     cs_wait_slots(b, dev->csf.sb.all_iters_mask);
 -   cs_move64_to(b, addr, sync);
 +   struct cs_index addr = gpu_prerast_tess_sync(b, offset);
@@ -162,9 +163,9 @@ index 909b2584fec..7b40ea4fd06 100644
     cs_move32_to(b, value, 1);
     cs_sync32_add(b, true, panvk_cs_signal_scope(cmdbuf), value, addr, cs_now());
  }
-@@ -4419,10 +4443,10 @@ gpu_prerast_load_flag(struct cs_builder *b, uint64_t addr)
+@@ -4876,10 +4900,10 @@ gpu_prerast_load_flag(struct cs_builder *b, uint64_t addr)
  }
- 
+
  /* GPU tessellation, as one CS loop on each of the compute and vertex/tiler
 - * queues, handshaking through the ready/free syncs of struct
 - * panlib_tess_draw. Each compute iteration either runs VS -> TCS ->
@@ -177,45 +178,45 @@ index 909b2584fec..7b40ea4fd06 100644
   * goes through gpu_prerast again (GS, non-fill polygon mode), that range is
   * sized to the gpu_prerast arena and the TES and GS kernels run in the same
   * iteration. The vertex/tiler iteration then draws that range. Nothing is
-@@ -4569,7 +4593,6 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
+@@ -5026,7 +5050,6 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
     t->indexed = indexed;
     t->range = range;
     t->verts_per_prim = vpp;
 -   t->free.seqno = 1;
- 
+
     uint64_t src = draw->indirect.buffer_dev_addr;
     if (!indirect) {
-@@ -4674,7 +4697,8 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
+@@ -5131,7 +5154,8 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
      */
     bool ok = true;
     cs_while(b, MALI_CS_CONDITION_ALWAYS, cs_undef()) {
 -      gpu_prerast_sync32_take(cmdbuf, PANVK_SUBQUEUE_COMPUTE, TD(free));
 +      gpu_prerast_sync32_take(cmdbuf, PANVK_SUBQUEUE_COMPUTE,
 +                              PANVK_QUEUE_TESS_FREE_SYNC_OFFSET);
- 
+
        panlib_tess_step(&ctx, panlib_1d(1), PANLIB_BARRIER_NONE, td.gpu,
                         tcs_stat);
-@@ -4736,7 +4760,8 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
+@@ -5193,7 +5217,8 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
           gfx_state_set_dirty(cmdbuf, VS_PUSH_UNIFORMS);
        }
- 
+
 -      gpu_prerast_sync32_give(cmdbuf, PANVK_SUBQUEUE_COMPUTE, TD(ready));
 +      gpu_prerast_sync32_give(cmdbuf, PANVK_SUBQUEUE_COMPUTE,
 +                              PANVK_QUEUE_TESS_READY_SYNC_OFFSET);
        cs_loop_conditional_break(b, __loop, MALI_CS_CONDITION_EQUAL,
                                  gpu_prerast_load_flag(b, TD(more)));
     }
-@@ -4750,7 +4775,8 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
- 
+@@ -5207,7 +5232,8 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
+
     struct panvk_draw_info raster = out;
     cs_while(vt, MALI_CS_CONDITION_ALWAYS, cs_undef()) {
 -      gpu_prerast_sync32_take(cmdbuf, PANVK_SUBQUEUE_VERTEX_TILER, TD(ready));
 +      gpu_prerast_sync32_take(cmdbuf, PANVK_SUBQUEUE_VERTEX_TILER,
 +                              PANVK_QUEUE_TESS_READY_SYNC_OFFSET);
- 
+
        cmdbuf->state.gfx.vs.shader = tes;
        gfx_state_set_dirty(cmdbuf, VS);
-@@ -4770,7 +4796,8 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
+@@ -5227,7 +5253,8 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
        struct cs_index more = gpu_prerast_load_flag(vt, TD(more));
        struct cs_index more_keep = cs_scratch_reg32(vt, 4);
        cs_add_imm32(vt, more_keep, more, 0);
@@ -226,13 +227,13 @@ index 909b2584fec..7b40ea4fd06 100644
                                  more_keep);
     }
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
-index 255818d2dd6..27190b7e6fa 100644
+index e14ee2ec1faf45afa3b163970d71a1d4a4a9daae..e966352b24035f4d25073496444c6d179afa4351 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
-@@ -1880,9 +1880,11 @@ init_queue(struct panvk_gpu_queue *queue)
+@@ -1882,8 +1882,10 @@ init_queue(struct panvk_gpu_queue *queue)
     struct panvk_device *dev = to_panvk_device(queue->vk.base.device);
     VkResult result;
- 
+
 +   static_assert(sizeof(struct panvk_cs_sync64) * PANVK_SUBQUEUE_COUNT <=
 +                    PANVK_QUEUE_TESS_READY_SYNC_OFFSET,
 +                 "subqueue syncobjs overlap the tess syncs");
@@ -242,11 +243,10 @@ index 255818d2dd6..27190b7e6fa 100644
 +      .size = PANVK_QUEUE_SYNCOBJS_SIZE,
        .alignment = 64,
     };
- 
-@@ -1909,8 +1911,21 @@ init_queue(struct panvk_gpu_queue *queue)
+@@ -1911,8 +1913,21 @@ init_queue(struct panvk_gpu_queue *queue)
        return panvk_errorf(dev, VK_ERROR_OUT_OF_DEVICE_MEMORY,
                            "Failed to allocate subqueue sync objects");
- 
+
 +   /* The tessellation loops leave ready at 0 and free at 1. */
 +   panvk_priv_mem_write(queue->syncobjs, PANVK_QUEUE_TESS_READY_SYNC_OFFSET,
 +                        struct panvk_cs_sync32, sync) {
@@ -266,7 +266,7 @@ index 255818d2dd6..27190b7e6fa 100644
        if (result != VK_SUCCESS)
           return result;
 diff --git a/src/panfrost/vulkan/panvk_device.h b/src/panfrost/vulkan/panvk_device.h
-index 0355679151e..f029ee81c73 100644
+index 7ba4ae3471d776b83992c5968d134533880eb65f..0b16cb81fe4d27cb02fc24aec74457b1a4326069 100644
 --- a/src/panfrost/vulkan/panvk_device.h
 +++ b/src/panfrost/vulkan/panvk_device.h
 @@ -114,6 +114,8 @@ struct panvk_device {
@@ -275,29 +275,29 @@ index 0355679151e..f029ee81c73 100644
     struct panvk_priv_mem gpu_prerast_tess_arena;
 +   /* struct panvk_gpu_prerast_syncs */
 +   struct panvk_priv_bo *gpu_prerast_syncs;
- 
+
     struct {
        bool initialized;
 diff --git a/src/panfrost/vulkan/panvk_gpu_prerast.h b/src/panfrost/vulkan/panvk_gpu_prerast.h
-index 89c8064a59b..da3b68a0332 100644
+index 89c8064a59bb4f3a7e6b40da1b281f4d4daac5f7..da3b68a0332d1e4363932f4e40fcd34330df4ec1 100644
 --- a/src/panfrost/vulkan/panvk_gpu_prerast.h
 +++ b/src/panfrost/vulkan/panvk_gpu_prerast.h
 @@ -316,10 +316,8 @@ panvk_gpu_prerast_record_capacity(uint32_t record_stride)
  #define PANVK_GPU_PRERAST_TESS_MAX_INDICES                                     \
     (PANVK_GPU_PRERAST_TESS_MAX_LEVEL * PANVK_GPU_PRERAST_TESS_MAX_LEVEL * 6)
- 
+
 -static_assert(offsetof(struct panlib_tess_draw, total_patches) % 8 == 0 &&
 -                 offsetof(struct panlib_tess_draw, ready) % 8 == 0 &&
 -                 offsetof(struct panlib_tess_draw, free) % 8 == 0,
 -              "panlib_tess_draw 64-bit fields and syncs must be aligned");
 +static_assert(offsetof(struct panlib_tess_draw, total_patches) % 8 == 0,
 +              "panlib_tess_draw 64-bit fields must be aligned");
- 
+
  struct panvk_gpu_prerast_tess_layout {
     uint64_t tcs, counts, coord_allocs, heap, index;
 @@ -371,13 +369,22 @@ panvk_gpu_prerast_tess_layout(uint64_t arena, uint32_t patches,
  }
- 
+
  struct panvk_gpu_prerast_arena {
 -   uint32_t available;
 -   uint32_t error;
@@ -306,7 +306,7 @@ index 89c8064a59b..da3b68a0332 100644
     struct panvk_gpu_prerast_params params;
     uint8_t data[];
  };
- 
+
 +/* Ownership syncs of the two arenas, {seqno, error} CQS pairs taken on the
 + * compute subqueue and given back on the vertex/tiler one. Each subqueue is
 + * its own CSG on kbase, and kbase re-evaluates the SYNC_WAIT of an evicted
@@ -322,7 +322,7 @@ index 89c8064a59b..da3b68a0332 100644
     VkPipelineStageFlags2 producer_stages;
     VkAccessFlags2 producer_access;
 diff --git a/src/panfrost/vulkan/panvk_vX_device.c b/src/panfrost/vulkan/panvk_vX_device.c
-index 28745813d87..adf39c2d4ce 100644
+index 5b57ddf28f871b18d9e88199b75c9dfb24f1e329..252c46bfef3a82af77b47fe4304fc11a823cbf21 100644
 --- a/src/panfrost/vulkan/panvk_vX_device.c
 +++ b/src/panfrost/vulkan/panvk_vX_device.c
 @@ -697,7 +697,6 @@ panvk_per_arch(create_device)(struct panvk_physical_device *physical_device,
@@ -358,7 +358,7 @@ index 28745813d87..adf39c2d4ce 100644
 +      };
 +   }
  #endif
- 
+
  #if PAN_ARCH >= 10
 @@ -845,6 +860,7 @@ err_free_mem_cache:
  err_free_precomp:

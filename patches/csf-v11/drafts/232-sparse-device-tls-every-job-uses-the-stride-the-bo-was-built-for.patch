@@ -3,6 +3,9 @@ From: abhay-byte <abhay.byte02@gmail.com>
 Date: Sun, 25 Oct 2026 17:21:46 +0000
 Subject: [PATCH 232/232] panvk/csf: sparse device TLS: every job uses the
  stride the BO was built for
+Status: BLOCKED draft; not applied because the sparse-alias prerequisite is
+absent from partial 230 and its VA, lifetime, page-size and ABI contracts are
+not qualified.
 
 Rationale: RC5-universal-113 failed PanProbe gs_tess_primitive_id on
 FTL panther (v10) and shiba (v11): the three 600-patch GPU chunk cases

@@ -29,14 +29,16 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  src/panfrost/vulkan/panvk_vX_device.c       |  2 +
  4 files changed, 124 insertions(+), 7 deletions(-)
 
+Rebase notes: historical validation predates this pin; runtime not revalidated.
+
 diff --git a/src/panfrost/libpan/tess_fast.cl b/src/panfrost/libpan/tess_fast.cl
-index 349f3ef7..21dd1fcb 100644
+index 349f3ef7cfd756fc2f2cc7a6926c551c28b08497..21dd1fcbba884acb3b0d8931434ebafb8d92a4d6 100644
 --- a/src/panfrost/libpan/tess_fast.cl
 +++ b/src/panfrost/libpan/tess_fast.cl
 @@ -161,4 +161,99 @@ panlib_tess_count_draw(global struct panlib_tess_draw *t,
        atomic_fetch_add((global atomic_uint *)prims_generated, count / vpp);
  }
- 
+
 +/* csf-v11 tess-setup-step: panlib_tess_setup(), the conditional rendering
 + * drop of the first iteration (recorded as CS loads and stores before) and
 + * panlib_tess_step() in one dispatch. pass[0] is the predicate (0 drops the
@@ -134,13 +136,13 @@ index 349f3ef7..21dd1fcb 100644
 +
  #endif
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-index 02db20db..d57a6e7c 100644
+index ca67f143b23ff0a310d0da3519081416e6dc60f7..14cfe377d2ef42a9e7107d547214bdce4dee995e 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-@@ -5658,10 +5658,21 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
+@@ -5662,10 +5662,21 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
      cs_store32(b, once_reset, pass_addr, 4);
      cs_flush_stores(b);
- 
+
 -   panlib_tess_setup(&ctx, panlib_1d(1), PANLIB_BARRIER_NONE, td.gpu, src,
 -                     draw->indirect.count_buffer_dev_addr,
 -                     draw->indirect.buffer_dev_addr ? draw->indirect.draw_index : 0);
@@ -160,10 +162,10 @@ index 02db20db..d57a6e7c 100644
 +                        count_buf, draw_index);
 +      cs_wait_slots(b, dev->csf.sb.all_iters_mask);
 +   }
- 
+
     /* No C-level exit from a cs_while body, it would leave the block open.
      * Allocation failures are recorded on the command buffer instead.
-@@ -5675,7 +5686,7 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
+@@ -5679,7 +5690,7 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
         * the predicate says not to render. Later iterations already see
         * total_patches == 0. pass_mem[1] is the once-only flag.
         */
@@ -172,10 +174,10 @@ index 02db20db..d57a6e7c 100644
           struct cs_index once = gpu_prerast_load_flag(b, pass_mem.gpu + 4);
           struct cs_index zero = cs_scratch_reg32(b, 2);
           struct cs_index dst = cs_scratch_reg64(b, 4);
-@@ -5710,8 +5721,15 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
+@@ -5714,8 +5725,15 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
           }
        }
- 
+
 -      panlib_tess_step(&ctx, panlib_1d(1), PANLIB_BARRIER_NONE, td.gpu,
 -                       tcs_stat);
 +      /* panlib_* launchers are brace-block macros: no bare if/else. */
@@ -188,10 +190,10 @@ index 02db20db..d57a6e7c 100644
 +                          tcs_stat);
 +      }
        cs_wait_slots(b, dev->csf.sb.all_iters_mask);
- 
+
        ok &= gpu_prerast_vs(cmdbuf, &vs_src, vs, arena,
 diff --git a/src/panfrost/vulkan/panvk_device.h b/src/panfrost/vulkan/panvk_device.h
-index 5d2df03b..0ff74cb2 100644
+index 19faa2680885b8a512be87cda88752578c527659..996b1d0f63e82909fa51d914d8da8f4763e55076 100644
 --- a/src/panfrost/vulkan/panvk_device.h
 +++ b/src/panfrost/vulkan/panvk_device.h
 @@ -162,6 +162,8 @@ struct panvk_device {
@@ -201,21 +203,18 @@ index 5d2df03b..0ff74cb2 100644
 +      /* PANVK_TESS_SETUP_STEP (default 1): panlib_tess_setup_step(). */
 +      bool setup_in_step;
     } tess_opt;
- 
+
     /* Device-wide thread local storage shared by all command buffers. The
 diff --git a/src/panfrost/vulkan/panvk_vX_device.c b/src/panfrost/vulkan/panvk_vX_device.c
-index 1e9fa338..8cd0894f 100644
+index a04d9c925b4af899775fdb72018a42a070d4fe5e..9bf22a258a7b67d5bf1c33b9d2131ea03b19ad1d 100644
 --- a/src/panfrost/vulkan/panvk_vX_device.c
 +++ b/src/panfrost/vulkan/panvk_vX_device.c
-@@ -772,6 +772,8 @@ panvk_per_arch(create_device)(struct panvk_physical_device *physical_device,
+@@ -770,6 +770,8 @@ panvk_per_arch(create_device)(struct panvk_physical_device *physical_device,
     device->tess_opt.fuse = debug_get_num_option("PANVK_TESS_FUSE", 1) != 0;
     device->tess_opt.fuse_gen_max =
        debug_get_num_option("PANVK_TESS_FUSE_GEN_MAX", 64);
 +   device->tess_opt.setup_in_step =
 +      debug_get_num_option("PANVK_TESS_SETUP_STEP", 1) != 0;
- 
-    /* v9, or PANVK_GPU_PRERAST_ARENA=eager: commit both arenas here, as
-     * before csf-v11/205 (64 + 96 MiB per VkDevice with the features). */
--- 
-2.55.0
 
+    /* PANVK_GPU_PRERAST_ARENA=eager commits enabled arenas at device creation. */
+    if (gpu_prerast_arena_eager()) {

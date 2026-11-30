@@ -25,8 +25,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  src/panfrost/vulkan/panvk_vX_cmd_meta.c    |    8 +-
  4 files changed, 3832 insertions(+), 3806 deletions(-)
 
+Rebase notes: historical validation predates this pin; runtime not revalidated.
+
 diff --git a/src/panfrost/vulkan/bc/panvk_bc_astc.comp b/src/panfrost/vulkan/bc/panvk_bc_astc.comp
-index 1f67920a..fb531b76 100644
+index 1f67920a03fea9f15bdb43d7dadcabc298b551a8..fb531b76f31d62418cb1668f5904a225da4ad8a0 100644
 --- a/src/panfrost/vulkan/bc/panvk_bc_astc.comp
 +++ b/src/panfrost/vulkan/bc/panvk_bc_astc.comp
 @@ -3,8 +3,8 @@
@@ -43,7 +45,7 @@ index 1f67920a..fb531b76 100644
 @@ -26,6 +26,10 @@ layout(buffer_reference, std430, buffer_reference_align = 4) writeonly buffer Ou
      uint data[];
  };
- 
+
 +/* csf-v11/208: 8 = BC6H UF16, 9 = BC6H SF16 (PANVK_BC_BC6H=astc_sf),
 + * whose negative texels become 0 (ASTC HDR has no sign). */
 +layout(constant_id = 2) const uint XC_MODE = 8u;
@@ -54,7 +56,7 @@ index 1f67920a..fb531b76 100644
 @@ -855,7 +859,7 @@ main()
     uvec4 payload = uvec4(ibuf.data[iw], ibuf.data[iw + 1u], ibuf.data[iw + 2u],
                           ibuf.data[iw + 3u]);
- 
+
 -   is_signed = false;
 +   is_signed = XC_MODE == 9u;
     int mode = extract_bits(payload, 0, 5);
@@ -76,7 +78,7 @@ index 1f67920a..fb531b76 100644
        g_h[3 * p + 1] = rgb.g;
        g_h[3 * p + 2] = rgb.b;
 diff --git a/src/panfrost/vulkan/bc/panvk_bc_astc_spv.h b/src/panfrost/vulkan/bc/panvk_bc_astc_spv.h
-index 936f00bc..62dce8e0 100644
+index 936f00bc712e97b80abf48ff2f48dcc7309bfb76..62dce8e026980371c4fa7dae5727d765dcc9a43e 100644
 --- a/src/panfrost/vulkan/bc/panvk_bc_astc_spv.h
 +++ b/src/panfrost/vulkan/bc/panvk_bc_astc_spv.h
 @@ -1,7 +1,7 @@
@@ -7692,7 +7694,7 @@ index 936f00bc..62dce8e0 100644
 +	0x00000002,0x000015db,0x000000c4,0x000100fd,0x00010038
  };
 diff --git a/src/panfrost/vulkan/panvk_image.c b/src/panfrost/vulkan/panvk_image.c
-index af6bd0da..098d12a8 100644
+index 9a51effb926c69c790c6ba5276fe22c987c2ef02..aed5a9a8433c0bf1e742c01c979e52ac7b092f0e 100644
 --- a/src/panfrost/vulkan/panvk_image.c
 +++ b/src/panfrost/vulkan/panvk_image.c
 @@ -837,19 +837,24 @@ static void panvk_bc_raw_rebind(struct panvk_image *image);
@@ -7707,11 +7709,11 @@ index af6bd0da..098d12a8 100644
 +                     VkFormat format)
  {
     static int on = -1;
- 
+
 -   if (on < 0) {
 +   if (p_atomic_read(&on) < 0) {
        const char *mode = os_get_option("PANVK_BC_BC6H");
- 
+
 -      if (mode && strcmp(mode, "astc") && strcmp(mode, "exact"))
 +      if (mode && strcmp(mode, "astc") && strcmp(mode, "astc_sf") &&
 +          strcmp(mode, "exact"))
@@ -7723,23 +7725,25 @@ index af6bd0da..098d12a8 100644
 -   if (!p_atomic_read(&on))
 +   if (p_atomic_read(&on) < (format == VK_FORMAT_BC6H_SFLOAT_BLOCK ? 2 : 1))
        return false;
- 
+
     const struct pan_format fmt =
-@@ -948,9 +953,10 @@ panvk_image_init(struct panvk_image *image,
-        * in the raw store instead of the image memory. */
+@@ -938,10 +943,11 @@ panvk_image_init(struct panvk_image *image,
+          !(image->vk.usage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
        const bool raw_store = !no_raw && panvk_bc_raw_store_wanted(image);
- 
+
 -      if (image->vk.format == VK_FORMAT_BC6H_UFLOAT_BLOCK &&
 +      if ((image->vk.format == VK_FORMAT_BC6H_UFLOAT_BLOCK ||
 +           image->vk.format == VK_FORMAT_BC6H_SFLOAT_BLOCK) &&
            !(image->vk.create_flags & VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT) &&
 -          panvk_bc_lowmem_astc(phys_dev)) {
+-         /* Mutable images can have a signed view of the BC6H data. */
 +          panvk_bc_lowmem_astc(phys_dev, image->vk.format)) {
-          /* csf-v11/202: BC6H UF16 -> ASTC 4x4 HDR (8 bpp). MUTABLE images
-           * stay exact: an SFLOAT view of the UF16 data would sample the
-           * ASTC shadow as signed. */
++         /* Mutable images can have a view with the other signedness. */
+          image->bc_lowmem = 3;
+          image->bc_format = VK_FORMAT_ASTC_4x4_SFLOAT_BLOCK;
+          image->bc_no_raw = no_raw;
 diff --git a/src/panfrost/vulkan/panvk_vX_cmd_meta.c b/src/panfrost/vulkan/panvk_vX_cmd_meta.c
-index 894493a9..d96a4678 100644
+index 90070a1d92b0717da7e0265ed50cba86228c4efe..ca8a558904a85290a3764f38aa1e2327a1705914 100644
 --- a/src/panfrost/vulkan/panvk_vX_cmd_meta.c
 +++ b/src/panfrost/vulkan/panvk_vX_cmd_meta.c
 @@ -938,7 +938,9 @@ bc_xcode_mode(VkFormat format)
@@ -7771,6 +7775,3 @@ index 894493a9..d96a4678 100644
        .pMapEntries = spec_map,
        .dataSize = sizeof(key),
        .pData = &key,
--- 
-2.55.0
-

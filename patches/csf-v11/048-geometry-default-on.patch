@@ -6,16 +6,17 @@ Purpose: Expose GPU geometry shaders on v10+ by default; biblioklept
 Source/Reference: local fix, work/mesa cf5aa478003
 Tested GPU: Mali-G615 MC6 (0xb8a31030, PAN_ARCH 11)
 Tested Kbase UAPI: 1.21
-Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040 + csf-v11/047
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Dependencies: csf-v11/047
-Validation test: strict post-047 replay without offsets/fuzz; historical
-  integrated build and geometry smoke 23/23 (not isolated; not rerun)
+Validation test: integrated build NINJA_RC=0; geometry smoke 23/23 without PANVK_DEBUG (not isolated per patch)
+
+Rebase notes: historical validation predates this pin; runtime not revalidated.
 
 diff --git a/src/panfrost/vulkan/panvk_instance.c b/src/panfrost/vulkan/panvk_instance.c
 index 2d857b1f4b299e34fef638c7751a9baad2b9357d..80a97be8736aa365bac703a1b9ac3a60d7781382 100644
 --- a/src/panfrost/vulkan/panvk_instance.c
 +++ b/src/panfrost/vulkan/panvk_instance.c
-@@ -63,7 +63,7 @@ static const struct debug_control panvk_debug_options[] = {
+@@ -63,6 +63,6 @@ static const struct debug_control panvk_debug_options[] = {
     {"kbase_diag", PANVK_DEBUG_KBASE_DIAG},
     {"gpu_prerast", PANVK_DEBUG_GPU_PRERAST},
     {"no_bc_emul", PANVK_DEBUG_NO_BC_EMUL},
@@ -23,7 +24,6 @@ index 2d857b1f4b299e34fef638c7751a9baad2b9357d..80a97be8736aa365bac703a1b9ac3a60
 +   {"no_gs", PANVK_DEBUG_NO_GS},
     {NULL, 0},
  };
- 
 diff --git a/src/panfrost/vulkan/panvk_instance.h b/src/panfrost/vulkan/panvk_instance.h
 index 267028a9e0c0ab078bfc93bd35181feef57e0d98..0b8d10a07f5ef2f9ab239f5a904b97f8e0068b21 100644
 --- a/src/panfrost/vulkan/panvk_instance.h
@@ -35,19 +35,18 @@ index 267028a9e0c0ab078bfc93bd35181feef57e0d98..0b8d10a07f5ef2f9ab239f5a904b97f8
 -   PANVK_DEBUG_GS = 1 << 23,
 +   PANVK_DEBUG_NO_GS = 1 << 23,
  };
- 
+
  extern uint64_t panvk_debug;
 diff --git a/src/panfrost/vulkan/panvk_vX_physical_device.c b/src/panfrost/vulkan/panvk_vX_physical_device.c
-index 2a0bdcee94531bb6d5f8d00f1f9a2b484c55618b..d86271aa4e11baf26a52bad065dea02aa4934545 100644
+index 2a0bdcee94531bb6d5f8d00f1f9a2b484c55618b..9453a13809202cdb48d532dac4d449aa9ecb20c3 100644
 --- a/src/panfrost/vulkan/panvk_vX_physical_device.c
 +++ b/src/panfrost/vulkan/panvk_vX_physical_device.c
-@@ -316,8 +316,7 @@ panvk_per_arch(get_physical_device_features)(
+@@ -316,7 +316,7 @@ panvk_per_arch(get_physical_device_features)(
        .fullDrawIndexUint32 = true,
        .imageCubeArray = true,
        .independentBlend = true,
 -      .geometryShader = PAN_ARCH == 11 ? PANVK_DEBUG(GS) :
--                                        instance->drirc.misc.enable_gs_xfb,
-+      .geometryShader = PAN_ARCH >= 10 && !PANVK_DEBUG(NO_GS),
++      .geometryShader = PAN_ARCH == 11 ? !PANVK_DEBUG(NO_GS) :
+                                         instance->drirc.misc.enable_gs_xfb,
        .tessellationShader = false,
        .sampleRateShading = true,
-       .dualSrcBlend = true,

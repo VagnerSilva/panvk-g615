@@ -32,20 +32,22 @@ Purpose: robustImageAccess2 on v10 (G610/G710): emulated alpha fix-up on GPU, v1
 Upstream-commit: none (upstream main 6b9cd5ab still reports robustImageAccess2 = false on v10)
 Tested GPU: Mali-G615 MC6 (v11, local, unaffected: 83/83 robust_image_access2 cases incl. formatless, bench +0.2%, instructions 185/185; not rerun after the r32ui alpha 1 fix, device offline); Mali-G610 MC3 (v10, Firebase manaus, 38/38 incl. robust_image_access2, ria2 71.01 ms vs ria1 69.65 ms +2.0%, instructions 229/187)
 Tested Kbase UAPI: CSF 1.21 / MediaTek
-Mesa base range: 5a07217f034b (26.3.0-devel), patched through csf-v11/181
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Validation test: PanProbe robust_image_access2 (r32ui/rgba8, formatless r32ui/rgba8, BENCH line) + vkd3d_reqs
 Dependencies: csf-v11/181
 Generated-by: LLM
 ---
 
+Rebase notes: historical validation predates this pin; runtime not revalidated.
+
 diff --git a/src/panfrost/compiler/bifrost/bifrost_nir.c b/src/panfrost/compiler/bifrost/bifrost_nir.c
-index 07c0df83ff1..c840d8887bd 100644
+index 3cb0e55f921b219362ba39bd22acfc52e4af897a..b3893c0642527c6f71e455531569274ab5f4966d 100644
 --- a/src/panfrost/compiler/bifrost/bifrost_nir.c
 +++ b/src/panfrost/compiler/bifrost/bifrost_nir.c
 @@ -908,6 +908,81 @@ bi_lower_robust_texel_buf(nir_builder *b, nir_instr *instr, void *data)
     return true;
  }
- 
+
 +/*
 + * v10 LD_TEX out-of-bounds storage image alpha is wrong both ways: 1 for
 + * formats with alpha (rgba8) and 0 without (r32ui); robustImageAccess2 wants
@@ -127,20 +129,20 @@ index 07c0df83ff1..c840d8887bd 100644
 @@ -931,6 +1006,11 @@ bifrost_postprocess_nir(nir_shader *nir,
                 nir_metadata_none, &robust_modes);
     }
- 
+
 +   if (inputs->arch == 10 && (inputs->robust_modes & nir_var_image))
 +      NIR_PASS(_, nir, nir_shader_intrinsics_pass,
 +               bi_lower_robust_image_alpha_v10, nir_metadata_control_flow,
 +               NULL);
 +
     NIR_PASS(_, nir, nir_lower_image_atomics_to_global, NULL, NULL);
- 
+
     /* on Bifrost, lower MSAA load/stores to 3D load/stores */
 diff --git a/src/panfrost/vulkan/panvk_vX_shader.c b/src/panfrost/vulkan/panvk_vX_shader.c
-index e001c39e298..263cf13c249 100644
+index 4391c87d6211141a12614df6e35ec20a90946229..42ea1a73b68ea32d628a8706f699bfd3b8d51e3c 100644
 --- a/src/panfrost/vulkan/panvk_vX_shader.c
 +++ b/src/panfrost/vulkan/panvk_vX_shader.c
-@@ -3488,6 +3488,10 @@ panvk_compile_shader(struct panvk_device *dev,
+@@ -3486,6 +3486,10 @@ panvk_compile_shader(struct panvk_device *dev,
        robust_modes |= nir_var_mem_ubo;
     if (info->robustness->storage_buffers != VK_PIPELINE_ROBUSTNESS_BUFFER_BEHAVIOR_DISABLED_EXT)
        robust_modes |= nir_var_mem_ssbo;
@@ -148,8 +150,6 @@ index e001c39e298..263cf13c249 100644
 +   if (info->robustness->images ==
 +       VK_PIPELINE_ROBUSTNESS_IMAGE_BEHAVIOR_ROBUST_IMAGE_ACCESS_2_EXT)
 +      robust_modes |= nir_var_image;
- 
+
     struct pan_compile_inputs inputs = {
        .arch = PAN_ARCH,
---
-2.47.0

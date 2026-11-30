@@ -18,7 +18,7 @@ diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/c
 index 9152b10d4a50c042cb135c523e830dc679eefb4a..58d657bd73c543518659731aa134a337a2db870a 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-@@ -6417,6 +6417,15 @@ gpu_prerast_split(struct panvk_cmd_buffer *cmdbuf,
+@@ -6427,6 +6427,15 @@ gpu_prerast_split(struct panvk_cmd_buffer *cmdbuf,
     if (draw->prim == MESA_PRIM_PATCHES)
        return false;
  
@@ -34,7 +34,7 @@ index 9152b10d4a50c042cb135c523e830dc679eefb4a..58d657bd73c543518659731aa134a337
     /* The chunk loop caps the instances of the other topologies. */
     const bool fan = draw->prim == MESA_PRIM_TRIANGLE_FAN;
     const bool fan_insts =
-@@ -6540,13 +6549,12 @@ panvk_cmd_draw(struct panvk_cmd_buffer *cmdbuf, struct panvk_draw_info draw)
+@@ -6547,13 +6556,12 @@ panvk_cmd_draw(struct panvk_cmd_buffer *cmdbuf, struct panvk_draw_info draw)
     if (gpu_prerast_wanted(cmdbuf, &draw) && gpu_prerast_split(cmdbuf, &draw))
        return;
  

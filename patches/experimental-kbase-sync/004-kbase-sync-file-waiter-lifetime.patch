@@ -5,7 +5,7 @@ Purpose: EXPERIMENTAL: refresh 004-kbase-sync-file-waiter-lifetime.patch against
 Source/Reference: Mesa 13baeb70c066a9f82d2bcfb29f06e4865212affa and the retired JM patch inventory.
 Tested GPU: not run for this extracted series (target: Mali-G615).
 Tested Kbase UAPI: not run for this extracted series (target: CSF 1.21).
-Mesa base range: 27.0.0-devel (13baeb70c066a9f82d2bcfb29f06e4865212affa).
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Dependencies: preceding G615 profile patches in scripts/apply-patches.sh.
 Validation test: G615 host regressions, strict replay, Android and glibc builds.
 
@@ -37,11 +37,13 @@ provided; concurrent-lifetime stress remains unverified.
  src/panfrost/vulkan/panvk_physical_device.c | 6 ++++++
  1 file changed, 6 insertions(+)
 
+Rebase notes: historical validation predates this pin; runtime not revalidated.
+
 diff --git a/src/panfrost/vulkan/panvk_physical_device.c b/src/panfrost/vulkan/panvk_physical_device.c
-index 8b24d135a782d6c683cb37b4747e51bc657c37b1..c6a35304a9656784c284994180447ae985f32f66 100644
+index e185b8fd529e9ade94c1690b693ba8c7190fc007..e6cb57391fc8954043563aa45e82440c7058aa54 100644
 --- a/src/panfrost/vulkan/panvk_physical_device.c
 +++ b/src/panfrost/vulkan/panvk_physical_device.c
-@@ -746,6 +746,7 @@
+@@ -699,6 +699,7 @@ kbase_cpu_sync_signal(UNUSED struct vk_device *device, struct vk_sync *sync,
  {
     struct kbase_cpu_sync *ks = container_of(sync, struct kbase_cpu_sync, sync);
     mtx_lock(&ks->mutex);
@@ -49,7 +51,7 @@ index 8b24d135a782d6c683cb37b4747e51bc657c37b1..c6a35304a9656784c284994180447ae9
     ks->state = KBASE_CPU_SYNC_SIGNALED;
     ks->result = VK_SUCCESS;
     ks->pending_data = NULL;
-@@ -761,6 +762,7 @@
+@@ -714,6 +715,7 @@ kbase_cpu_sync_reset(UNUSED struct vk_device *device, struct vk_sync *sync)
     struct kbase_cpu_sync *ks = container_of(sync, struct kbase_cpu_sync, sync);
     mtx_lock(&ks->mutex);
     assert(ks->state != KBASE_CPU_SYNC_WAITING);
@@ -57,7 +59,7 @@ index 8b24d135a782d6c683cb37b4747e51bc657c37b1..c6a35304a9656784c284994180447ae9
     ks->state = KBASE_CPU_SYNC_RESET;
     ks->result = VK_SUCCESS;
     ks->pending_data = NULL;
-@@ -792,6 +794,7 @@
+@@ -745,6 +747,7 @@ panvk_kbase_sync_set_pending(
      * (e.g. a reused WSI semaphore that was CPU-waited) is legal.  Only an
      * in-progress wait on the old payload would be a genuine bug. */
     assert(ks->state != KBASE_CPU_SYNC_WAITING);
@@ -65,8 +67,8 @@ index 8b24d135a782d6c683cb37b4747e51bc657c37b1..c6a35304a9656784c284994180447ae9
     ks->pending_data = data;
     ks->pending_wait = wait;
     memcpy(ks->targets, targets, sizeof(ks->targets));
-@@ -919,12 +922,14 @@
- 
+@@ -872,12 +875,14 @@ kbase_cpu_sync_wait_one(struct vk_device *device, struct kbase_cpu_sync *ks,
+
           mtx_lock(&ks->mutex);
           if (result == VK_SUCCESS) {
 +            kbase_sync_file_waiter_free(ks);
@@ -80,10 +82,10 @@ index 8b24d135a782d6c683cb37b4747e51bc657c37b1..c6a35304a9656784c284994180447ae9
              ks->state = KBASE_CPU_SYNC_FAILED;
              ks->result = result;
           }
-@@ -1012,6 +1017,7 @@
+@@ -965,6 +970,7 @@ kbase_cpu_sync_move(UNUSED struct vk_device *device, struct vk_sync *dst,
     assert(ks_src->state != KBASE_CPU_SYNC_WAITING);
     assert(ks_dst->state != KBASE_CPU_SYNC_WAITING);
- 
+
 +   kbase_sync_file_waiter_free(ks_dst);
     ks_dst->state = ks_src->state;
     ks_dst->result = ks_src->result;

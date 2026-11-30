@@ -2,20 +2,21 @@ From: abhay-byte <zenithblue.dev@gmail.com>
 Subject: [PATCH csf-v11 060] panvk: lower minStorageBufferOffsetAlignment to 4 on v9+
 Generated-by: LLM
 
-Purpose: Lower the reported SSBO offset alignment and SPIR-V alignment to 4.
-Source/Reference: local fix, work/mesa b23f1549414 (historical)
-Tested GPU: historical Mali-G615 MC6 (0xb8a31030, PAN_ARCH 11; not revalidated)
-Tested Kbase UAPI: historical 1.21 (not revalidated)
-Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040 + csf-v11/059
+Purpose: TBD; biblioklept
+Source/Reference: TBD, work/mesa b23f1549414
+Tested GPU: Mali-G615 MC6 (0xb8a31030, PAN_ARCH 11)
+Tested Kbase UAPI: 1.21
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Dependencies: csf-v11/059
-Validation test: strict post-059 replay without offsets/fuzz; 4-byte-offset
-  execution with the selected compiler is not validated for this rebase
+Validation test: TBD
+
+Rebase notes: historical validation predates this pin; runtime not revalidated.
 
 diff --git a/src/panfrost/vulkan/panvk_vX_physical_device.c b/src/panfrost/vulkan/panvk_vX_physical_device.c
-index 3a8fe324a9dc5e1c84dadd0c15b8f546372376ed..bb9d8bf00782367dfd4c1e42f6c1d1e12d9e8e4f 100644
+index edf7d18d400b3f89f1980670e398394f17855339..644e2ccde45b6edd61f54c1af36f2926aeaab886 100644
 --- a/src/panfrost/vulkan/panvk_vX_physical_device.c
 +++ b/src/panfrost/vulkan/panvk_vX_physical_device.c
-@@ -1014,8 +1014,7 @@ panvk_per_arch(get_physical_device_properties)(
+@@ -1015,8 +1015,7 @@ panvk_per_arch(get_physical_device_properties)(
        .minTexelBufferOffsetAlignment = 16,
        /* Always aligned on a uniform slot (vec4). */
        .minUniformBufferOffsetAlignment = 16,

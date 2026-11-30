@@ -19,8 +19,10 @@ Cache the property result per name (hits and misses). The environment
 is still read on every call, so getenv/setenv behavior is unchanged;
 only properties are assumed not to change while the driver runs.
 ---
+Rebase notes: historical validation predates this pin; runtime not revalidated.
+
 diff --git a/src/util/os_misc.c b/src/util/os_misc.c
-index 16dd51b..2196c1d 100644
+index 372032a2865721dd6ae83b8674688eaf5bc5e708..d03d9e40e7f82b5314f7c42c926e95855872c5f7 100644
 --- a/src/util/os_misc.c
 +++ b/src/util/os_misc.c
 @@ -217,6 +217,42 @@ os_get_android_option(const char *name)
@@ -64,7 +66,7 @@ index 16dd51b..2196c1d 100644
 +   return opt;
 +}
  #endif
- 
+
  #if DETECT_OS_WINDOWS
 @@ -250,7 +286,7 @@ os_get_option_internal(const char *name, bool use_secure_getenv)
     }

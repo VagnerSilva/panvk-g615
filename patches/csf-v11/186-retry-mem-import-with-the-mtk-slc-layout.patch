@@ -26,14 +26,16 @@ Build-only; no v14 device was available.
  src/panfrost/lib/kmod/kbase_kmod.c | 59 +++++++++++++++++++++++++++++-
  1 file changed, 58 insertions(+), 1 deletion(-)
 
+Rebase notes: historical validation predates this pin; runtime not revalidated.
+
 diff --git a/src/panfrost/lib/kmod/kbase_kmod.c b/src/panfrost/lib/kmod/kbase_kmod.c
-index fc46dcce332..35038beb645 100644
+index 972d7515013e39f6d8edaa4df8da5070201ed587..38868478bfcef299a521031f129ea9ef5b6f4354 100644
 --- a/src/panfrost/lib/kmod/kbase_kmod.c
 +++ b/src/panfrost/lib/kmod/kbase_kmod.c
 @@ -1678,7 +1678,64 @@ kbase_kmod_import_dmabuf(struct pan_kmod_dev *dev,
        },
     };
- 
+
 -   if (ioctl(dev->fd, KBASE_IOCTL_MEM_IMPORT, &req)) {
 +   /* MediaTek kbase built with CONFIG_MALI_MTK_SLC_DYNAMIC_POLICY_V2 (MT6993
 +    * Mali-G1-Ultra, CSF uAPI 1.38) appends PBHA hint fields to both halves of

@@ -16,8 +16,10 @@ and pan_model matches the full (major, minor, product) id.
  src/panfrost/model/pan_model.c | 3 +++
  1 file changed, 3 insertions(+)
 
+Rebase notes: historical validation predates this pin; runtime not revalidated.
+
 diff --git a/src/panfrost/model/pan_model.c b/src/panfrost/model/pan_model.c
-index f46d98b91ee..677713ca29d 100644
+index d9bdd285989e76b33db39560b69aec170d26ace3..e607ce532757771f7f3d5c9711532727cc71ba0d 100644
 --- a/src/panfrost/model/pan_model.c
 +++ b/src/panfrost/model/pan_model.c
 @@ -92,6 +92,9 @@ const struct pan_model pan_model_list[] = {

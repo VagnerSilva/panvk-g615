@@ -16,7 +16,7 @@ diff --git a/src/panfrost/vulkan/panvk_physical_device.c b/src/panfrost/vulkan/p
 index b4ba56a93959fbbd0d6ac68c68df51d5dba5b7b9..22cb54df76a52193ba5b800f8678e24323535cbb 100644
 --- a/src/panfrost/vulkan/panvk_physical_device.c
 +++ b/src/panfrost/vulkan/panvk_physical_device.c
-@@ -2476,14 +2476,14 @@ get_image_format_properties(struct panvk_physical_device *physical_device,
+@@ -2516,14 +2516,14 @@ get_image_format_properties(struct panvk_physical_device *physical_device,
     if (panvk_format_is_bc(info->format) &&
         (info->tiling != VK_IMAGE_TILING_OPTIMAL ||
          info->type == VK_IMAGE_TYPE_1D ||

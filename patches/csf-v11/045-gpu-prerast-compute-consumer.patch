@@ -7,7 +7,7 @@ Source/Reference: local fix, work/mesa b9b2e41d5a9
 Tested GPU: Mali-G615 MC6 (0xb8a31030, PAN_ARCH 11)
 Tested Kbase UAPI: 1.21
 Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
-Dependencies: csf-v11/043
+Dependencies: csf-v11/044
 Validation test: integrated build NINJA_RC=0; geometry smoke 23/23 without PANVK_DEBUG (not isolated per patch)
 
 Rebase notes: historical validation predates this pin; runtime not revalidated.

@@ -24,26 +24,47 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  src/panfrost/vulkan/panvk_mempool.c | 28 ++++++++++++++++++++++++----
  1 file changed, 24 insertions(+), 4 deletions(-)
 
+Rebase notes: historical validation predates this pin; runtime not revalidated.
+The process-wide full-flush option cache uses atomic access, since distinct
+command buffers can finish concurrently.
+
 diff --git a/src/panfrost/vulkan/panvk_mempool.c b/src/panfrost/vulkan/panvk_mempool.c
-index 75b243a1..b5a18bf9 100644
+index 8c6a0aae0740b3e704f2b71e6669c670c20f18ec..8d885ac89b6a7cf7c4efe273f462c0aaea3c6478 100644
 --- a/src/panfrost/vulkan/panvk_mempool.c
 +++ b/src/panfrost/vulkan/panvk_mempool.c
-@@ -269,11 +269,31 @@ panvk_pool_flush_maps(struct panvk_pool *pool)
+@@ -4,11 +4,14 @@
+  * SPDX-License-Identifier: MIT
+  */
+
++#include <stdlib.h>
++
+ #include "panvk_device.h"
+ #include "panvk_mempool.h"
+ #include "panvk_priv_bo.h"
+
+ #include "kmod/pan_kmod.h"
++#include "util/u_atomic.h"
+
+ void
+ panvk_bo_pool_cleanup(struct panvk_bo_pool *bo_pool)
+@@ -269,11 +272,33 @@ panvk_pool_flush_maps(struct panvk_pool *pool)
     if (!(pool->props.create_flags & PAN_KMOD_BO_FLAG_WB_MMAP))
        return;
- 
+
 -   list_for_each_entry(struct panvk_priv_bo, bo, &pool->bos, node)
 -      panvk_priv_bo_flush(bo, 0, bo->bo->size);
 +   /* csf-v11 221: the transient BO is used only up to transient_offset,
 +    * so its unused tail is not flushed. Other BOs have no used-size record
 +    * and are flushed whole. PANVK_POOL_FLUSH_FULL=1 flushes everything.
 +    */
-+   static int full = -1;
++   static int cached_full = -1;
++   int full = p_atomic_read(&cached_full);
 +   if (full < 0) {
 +      const char *e = getenv("PANVK_POOL_FLUSH_FULL");
 +      full = e && e[0] == '1';
++      p_atomic_set(&cached_full, full);
 +   }
- 
+
 -   list_for_each_entry(struct panvk_priv_bo, bo, &pool->big_bos, node)
 -      panvk_priv_bo_flush(bo, 0, bo->bo->size);
 +   list_for_each_entry(struct panvk_priv_bo, bo, &pool->bos, node) {
@@ -62,8 +83,5 @@ index 75b243a1..b5a18bf9 100644
 +         panvk_priv_bo_flush(bo, 0, size);
 +   }
  }
- 
- void
--- 
-2.55.0
 
+ void

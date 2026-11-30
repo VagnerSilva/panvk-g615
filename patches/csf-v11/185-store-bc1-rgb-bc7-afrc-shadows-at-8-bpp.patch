@@ -25,12 +25,13 @@ checks pass. BC7 alpha content not measured at 8 bpp (test frame opaque).
  src/panfrost/vulkan/panvk_image.c | 8 +++++++-
  1 file changed, 7 insertions(+), 1 deletion(-)
 
+Rebase notes: historical validation predates this pin; runtime not revalidated.
+
 diff --git a/src/panfrost/vulkan/panvk_image.c b/src/panfrost/vulkan/panvk_image.c
+index 5d64fb4f3c505f4627ba364e8ab93ca79aa4fa20..af473d06e325f62dd49d1118ba46e06b28984aae 100644
 --- a/src/panfrost/vulkan/panvk_image.c
 +++ b/src/panfrost/vulkan/panvk_image.c
-@@ -488,9 +488,15 @@ panvk_bc_shadow_info(const struct panvk_image *image, VkImageCreateInfo *info,
-    };
-    const struct panvk_physical_device *phys_dev =
+@@ -490,7 +490,13 @@ panvk_bc_shadow_info(const struct panvk_image *image, VkImageCreateInfo *info,
        to_panvk_physical_device(image->vk.base.device->physical);
     const bool bc12 = image->vk.format >= VK_FORMAT_BC1_RGB_UNORM_BLOCK &&
                       image->vk.format <= VK_FORMAT_BC2_SRGB_BLOCK;

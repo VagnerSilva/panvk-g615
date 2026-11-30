@@ -27,11 +27,14 @@ Output is identical (same binary) on all 67539 shaders of the replay
 corpus. x86 host, 18 synthetic DXVK-GPL shaders in the range of the
 slow NFS Most Wanted pipelines: 967 -> 472 ms total, RA 843 -> 348 ms.
 ---
+Rebase notes: historical validation predates this pin; runtime not revalidated.
+
 diff --git a/src/panfrost/compiler/bifrost/bi_ra.c b/src/panfrost/compiler/bifrost/bi_ra.c
+index 35f9c668ac55f9bc08eecc482402a46de25505c0..c501fb35ce6d593d0b722f8e51168188431d92e0 100644
 --- a/src/panfrost/compiler/bifrost/bi_ra.c
 +++ b/src/panfrost/compiler/bifrost/bi_ra.c
 @@ -12,7 +12,15 @@
- 
+
  struct lcra_state {
     unsigned node_count;
 +
@@ -43,7 +46,7 @@ diff --git a/src/panfrost/compiler/bifrost/bi_ra.c b/src/panfrost/compiler/bifro
 +
 +   /* Registers forced before solving, to reset solutions between attempts */
 +   unsigned *forced;
- 
+
     /* Linear constraints imposed. For each node there there is a
      * 'nodearray' structure, which changes between a sparse and dense
 @@ -32,6 +40,11 @@ struct lcra_state {
@@ -56,22 +59,21 @@ diff --git a/src/panfrost/compiler/bifrost/bi_ra.c b/src/panfrost/compiler/bifro
 +    * is much cheaper than inserting each into a sorted sparse row. */
 +   struct util_dynarray *pending;
  };
- 
+
  /* This module is an implementation of "Linearly Constrained
-@@ -49,7 +62,9 @@ lcra_alloc_equations(unsigned node_count)
- 
+@@ -49,6 +62,8 @@ lcra_alloc_equations(unsigned node_count)
+
     l->linear = calloc(sizeof(l->linear[0]), node_count);
     l->solutions = calloc(sizeof(l->solutions[0]), node_count);
 -   l->affinity = calloc(sizeof(l->affinity[0]), node_count);
 +   l->forced = calloc(sizeof(l->forced[0]), node_count);
 +   l->aff[0] = calloc(sizeof(l->aff[0][0]), node_count);
 +   l->aff[1] = calloc(sizeof(l->aff[1][0]), node_count);
- 
+
     memset(l->solutions, ~0, sizeof(l->solutions[0]) * node_count);
- 
 @@ -63,12 +78,16 @@ lcra_free(struct lcra_state *l)
        nodearray_reset(&l->linear[i]);
- 
+
     free(l->linear);
 -   free(l->affinity);
 +   free(l->aff[0]);
@@ -81,7 +83,7 @@ diff --git a/src/panfrost/compiler/bifrost/bi_ra.c b/src/panfrost/compiler/bifro
     free(l->failed);
     free(l);
  }
- 
+
 +static void lcra_flush_pending(struct lcra_state *l);
 +
  static void
@@ -90,7 +92,7 @@ diff --git a/src/panfrost/compiler/bifrost/bi_ra.c b/src/panfrost/compiler/bifro
 @@ -83,7 +102,9 @@ lcra_add_node_interference(struct lcra_state *l, unsigned i, unsigned cmask_i,
      * allocation can be done in parallel for every possible solution,
      * with lower-order bits representing smaller registers. */
- 
+
 -   for (unsigned D = 0; D < 8; ++D) {
 +   if (cmask_i == 1 && cmask_j == 1) {
 +      constraint_fw = constraint_bw = 1 << 7;
@@ -101,7 +103,7 @@ diff --git a/src/panfrost/compiler/bifrost/bi_ra.c b/src/panfrost/compiler/bifro
 @@ -95,11 +116,115 @@ lcra_add_node_interference(struct lcra_state *l, unsigned i, unsigned cmask_i,
        }
     }
- 
+
 +   if (l->pending) {
 +      assert(i < (1 << 24) && j < (1 << 24));
 +      if (constraint_fw)
@@ -123,7 +125,7 @@ diff --git a/src/panfrost/compiler/bifrost/bi_ra.c b/src/panfrost/compiler/bifro
     nodearray_orr(&l->linear[j], i, constraint_fw, 256, l->node_count);
     nodearray_orr(&l->linear[i], j, constraint_bw, 256, l->node_count);
  }
- 
+
 +/* Sorts the queued constraints into the rows: counting sort by key, then
 + * stably by row, so each row's new keys come out sorted and merge with the
 + * row in one pass. Rows get the representation nodearray_orr would have
@@ -222,12 +224,12 @@ diff --git a/src/panfrost/compiler/bifrost/bi_ra.c b/src/panfrost/compiler/bifro
 +   l->failed_count = 0;
 +   if (keep_going && !l->failed)
        l->failed = malloc(sizeof(*l->failed) * l->node_count);
- 
+
     for (unsigned step = 0; step < l->node_count; ++step) {
 @@ -255,9 +381,73 @@ bi_liveness_ins_update_ra(uint8_t *live, bi_instr *ins)
     }
  }
- 
+
 +/* Only nodes that some block reads before writing them (upward-exposed) can
 + * be live at a block boundary, so block liveness tracks just those "global"
 + * nodes. That makes liveness O(blocks * globals) instead of
@@ -297,16 +299,16 @@ diff --git a/src/panfrost/compiler/bifrost/bi_ra.c b/src/panfrost/compiler/bifro
  {
 +   unsigned temp_count = g->count;
     bool progress = false;
- 
+
     /* live_out[s] = sum { p in succ[s] } ( live_in[p] ) */
-@@ -266,11 +456,25 @@ liveness_block_update(bi_block *blk, unsigned temp_count)
+@@ -266,10 +456,24 @@ liveness_block_update(bi_block *blk, unsigned temp_count)
           blk->live_out[i] |= succ->live_in[i];
     }
- 
+
 -   uint8_t *live = ralloc_array(blk, uint8_t, temp_count);
 +   uint8_t *live = ralloc_array(blk, uint8_t, MAX2(temp_count, 1));
     memcpy(live, blk->live_out, temp_count);
- 
+
 -   bi_foreach_instr_in_block_rev(blk, ins)
 -      bi_liveness_ins_update_ra(live, ins);
 +   /* bi_liveness_ins_update_ra over global nodes only */
@@ -325,12 +327,11 @@ diff --git a/src/panfrost/compiler/bifrost/bi_ra.c b/src/panfrost/compiler/bifro
 +         }
 +      }
 +   }
- 
+
     /* To figure out progress, diff live_in */
- 
-@@ -290,8 +494,10 @@ liveness_block_update(bi_block *blk, unsigned temp_count)
+@@ -290,7 +494,9 @@ liveness_block_update(bi_block *blk, unsigned temp_count)
   */
- 
+
  static void
 -bi_compute_liveness_ra(bi_context *ctx)
 +bi_compute_liveness_ra(bi_context *ctx, struct bi_ra_live *g)
@@ -339,16 +340,15 @@ diff --git a/src/panfrost/compiler/bifrost/bi_ra.c b/src/panfrost/compiler/bifro
 +
     u_worklist worklist;
     bi_worklist_init(ctx, &worklist);
- 
 @@ -299,8 +505,8 @@ bi_compute_liveness_ra(bi_context *ctx)
        ralloc_free(block->live_in);
        ralloc_free(block->live_out);
- 
+
 -      block->live_in = rzalloc_array(block, uint8_t, ctx->ssa_alloc);
 -      block->live_out = rzalloc_array(block, uint8_t, ctx->ssa_alloc);
 +      block->live_in = rzalloc_array(block, uint8_t, MAX2(g->count, 1));
 +      block->live_out = rzalloc_array(block, uint8_t, MAX2(g->count, 1));
- 
+
        bi_worklist_push_tail(&worklist, block);
     }
 @@ -312,7 +518,7 @@ bi_compute_liveness_ra(bi_context *ctx)
@@ -361,7 +361,7 @@ diff --git a/src/panfrost/compiler/bifrost/bi_ra.c b/src/panfrost/compiler/bifro
              bi_worklist_push_head(&worklist, *pred);
        }
 @@ -391,18 +597,11 @@ bi_live_set_del(struct bi_live_set *s, unsigned v)
- 
+
  static void
  bi_mark_interference(bi_block *block, struct lcra_state *l, uint8_t *live,
 -                     struct bi_live_set *ls,
@@ -371,7 +371,7 @@ diff --git a/src/panfrost/compiler/bifrost/bi_ra.c b/src/panfrost/compiler/bifro
 +                     bool is_blend, unsigned arch)
  {
     bool aligned_sr = arch >= 9;
- 
+
 -   ls->count = 0;
 -   for (unsigned i = 0; i < node_count; ++i) {
 -      ls->pos[i] = ~0u;
@@ -401,10 +401,10 @@ diff --git a/src/panfrost/compiler/bifrost/bi_ra.c b/src/panfrost/compiler/bifro
 +
 +            l->aff[f][node] &= affinity;
 +         }
- 
+
           for (unsigned k = 0; k < ls->count; ++k) {
              unsigned i = ls->list[k];
-@@ -475,11 +676,12 @@ bi_mark_interference(bi_block *block, struct lcra_state *l, uint8_t *live,
+@@ -475,10 +676,11 @@ bi_mark_interference(bi_block *block, struct lcra_state *l, uint8_t *live,
        /* Valhall needs >= 64-bit reads to be pair-aligned */
        if (aligned_sr) {
           bi_foreach_ssa_src(ins, s) {
@@ -421,7 +421,6 @@ diff --git a/src/panfrost/compiler/bifrost/bi_ra.c b/src/panfrost/compiler/bifro
 +            }
           }
        }
- 
 @@ -488,9 +690,10 @@ bi_mark_interference(bi_block *block, struct lcra_state *l, uint8_t *live,
           uint64_t clobber =
              BITFIELD64_MASK(16) |
@@ -434,11 +433,11 @@ diff --git a/src/panfrost/compiler/bifrost/bi_ra.c b/src/panfrost/compiler/bifro
 +            l->aff[1][ls->list[k]] &= ~clobber;
 +         }
        }
- 
+
        /* Update live_in */
 @@ -517,51 +720,75 @@ bi_mark_interference(bi_block *block, struct lcra_state *l, uint8_t *live,
  }
- 
+
  static void
 -bi_compute_interference(bi_context *ctx, struct lcra_state *l, bool full_regs)
 +bi_compute_interference(bi_context *ctx, struct lcra_state *l)
@@ -447,7 +446,7 @@ diff --git a/src/panfrost/compiler/bifrost/bi_ra.c b/src/panfrost/compiler/bifro
 +   struct bi_ra_live g;
 +   bi_compute_liveness_ra(ctx, &g);
     bi_postra_liveness(ctx);
- 
+
 +   unsigned n = ctx->ssa_alloc;
 +   uint8_t *live = calloc(n, 1);
     struct bi_live_set ls = {
@@ -457,7 +456,7 @@ diff --git a/src/panfrost/compiler/bifrost/bi_ra.c b/src/panfrost/compiler/bifro
 +      .pos = malloc(sizeof(unsigned) * n),
     };
 +   memset(ls.pos, ~0, sizeof(unsigned) * n);
- 
+
 +   /* live[] and the live set are all clear between blocks: only the global
 +    * nodes live out of the block need to be set up. */
     bi_foreach_block_rev(ctx, blk) {
@@ -469,12 +468,12 @@ diff --git a/src/panfrost/compiler/bifrost/bi_ra.c b/src/panfrost/compiler/bifro
 +            bi_live_set_add(&ls, v);
 +         }
 +      }
- 
+
        bi_mark_interference(blk, l, live, &ls, blk->reg_live_out,
 -                           ctx->ssa_alloc, ctx->inputs->is_blend, !full_regs,
 -                           ctx->arch);
 +                           ctx->inputs->is_blend, ctx->arch);
- 
+
 -      free(live);
 +      for (unsigned k = 0; k < ls.count; ++k) {
 +         live[ls.list[k]] = 0;
@@ -482,13 +481,13 @@ diff --git a/src/panfrost/compiler/bifrost/bi_ra.c b/src/panfrost/compiler/bifro
 +      }
 +      ls.count = 0;
     }
- 
+
 +   free(live);
     free(ls.list);
     free(ls.pos);
 +   bi_ra_live_fini(&g);
  }
- 
+
 -static struct lcra_state *
 -bi_allocate_registers(bi_context *ctx, bool *success, bool full_regs)
 +/* Default affinities and forced registers */
@@ -513,7 +512,7 @@ diff --git a/src/panfrost/compiler/bifrost/bi_ra.c b/src/panfrost/compiler/bifro
 +      if (bifrost_debug & BIFROST_DBG_SPILL && !ctx->inputs->is_blend && (bifrost_debug & BIFROST_DBG_NOSSARA))
 +         default_affinity[f] &= BITFIELD64_MASK(48) << 8;
 +   }
- 
+
 -   uint64_t default_affinity =
 -      ctx->inputs->is_blend ? BITFIELD64_MASK(16)
 -      : full_regs           ? BITFIELD64_MASK(64)
@@ -523,7 +522,7 @@ diff --git a/src/panfrost/compiler/bifrost/bi_ra.c b/src/panfrost/compiler/bifro
 -   if (bifrost_debug & BIFROST_DBG_SPILL && !ctx->inputs->is_blend && (bifrost_debug & BIFROST_DBG_NOSSARA))
 -      default_affinity &= BITFIELD64_MASK(48) << 8;
 +   memset(l->solutions, ~0, sizeof(l->solutions[0]) * l->node_count);
- 
+
     bi_foreach_instr_global(ctx, ins) {
 -      bi_foreach_dest(ins, d)
 -         l->affinity[ins->dest[d].value] = default_affinity;
@@ -531,13 +530,13 @@ diff --git a/src/panfrost/compiler/bifrost/bi_ra.c b/src/panfrost/compiler/bifro
 +         l->aff[0][ins->dest[d].value] = default_affinity[0];
 +         l->aff[1][ins->dest[d].value] = default_affinity[1];
 +      }
- 
+
        /* Blend shaders expect the src colour to be in blend_src0_c0
         * through c3 */
 @@ -603,7 +830,33 @@ bi_allocate_registers(bi_context *ctx, bool *success, bool full_regs)
        }
     }
- 
+
 -   bi_compute_interference(ctx, l, full_regs);
 +   memcpy(l->forced, l->solutions, sizeof(l->solutions[0]) * l->node_count);
 +}
@@ -566,11 +565,11 @@ diff --git a/src/panfrost/compiler/bifrost/bi_ra.c b/src/panfrost/compiler/bifro
 +{
 +   l->affinity = l->aff[full_regs];
 +   memcpy(l->solutions, l->forced, sizeof(l->solutions[0]) * l->node_count);
- 
+
     /* Coalesce register moves if we're allowed. We need to be careful due
      * to the restricted affinity induced by the blend shader ABI.
 @@ -641,9 +894,7 @@ bi_allocate_registers(bi_context *ctx, bool *success, bool full_regs)
- 
+
     /* Only the full register file attempt spills, so only it needs every
      * failing node. */
 -   *success = lcra_solve(l, full_regs);
@@ -578,16 +577,16 @@ diff --git a/src/panfrost/compiler/bifrost/bi_ra.c b/src/panfrost/compiler/bifro
 -   return l;
 +   return lcra_solve(l, full_regs);
  }
- 
+
  static bi_index
 @@ -1014,14 +1265,24 @@ bi_lower_vector(bi_context *ctx, unsigned first_reg)
     free(remap);
- 
+
     /* After generating a pile of moves, clean up */
 -   bi_compute_liveness_ra(ctx);
 +   struct bi_ra_live g;
 +   bi_compute_liveness_ra(ctx, &g);
- 
+
 -   bi_foreach_block_rev(ctx, block) {
 -      uint8_t *live = rzalloc_array(block, uint8_t, ctx->ssa_alloc);
 +   /* Dead code removal only shrinks liveness, so live-in stays within the
@@ -596,7 +595,7 @@ diff --git a/src/panfrost/compiler/bifrost/bi_ra.c b/src/panfrost/compiler/bifro
 +   uint8_t *live = calloc(ctx->ssa_alloc, 1);
 +   struct util_dynarray touched;
 +   util_dynarray_init(&touched, NULL);
- 
+
 +   bi_foreach_block_rev(ctx, block) {
        bi_foreach_successor(block, succ) {
 -         for (unsigned i = 0; i < ctx->ssa_alloc; ++i)
@@ -608,12 +607,12 @@ diff --git a/src/panfrost/compiler/bifrost/bi_ra.c b/src/panfrost/compiler/bifro
 +            }
 +         }
        }
- 
+
        bi_foreach_instr_in_block_safe_rev(block, ins) {
 @@ -1032,15 +1293,32 @@ bi_lower_vector(bi_context *ctx, unsigned first_reg)
                 all_null = false;
           }
- 
+
 -         if (all_null && !bi_side_effects(ins))
 +         if (all_null && !bi_side_effects(ins)) {
              bi_remove_instruction(ins);
@@ -626,7 +625,7 @@ diff --git a/src/panfrost/compiler/bifrost/bi_ra.c b/src/panfrost/compiler/bifro
 +            }
 +         }
        }
- 
+
 +      uint8_t *live_in = ralloc_array(block, uint8_t, MAX2(g.count, 1));
 +      for (unsigned k = 0; k < g.count; ++k)
 +         live_in[k] = live[g.glist[k]];
@@ -644,18 +643,18 @@ diff --git a/src/panfrost/compiler/bifrost/bi_ra.c b/src/panfrost/compiler/bifro
 +   free(live);
 +   bi_ra_live_fini(&g);
  }
- 
+
  /*
 @@ -1445,20 +1723,20 @@ bi_register_allocate(bi_context *ctx)
     squeeze_index(ctx);
- 
+
     /* Try with reduced register pressure to improve thread count */
 +   l = bi_build_lcra(ctx);
 +
     if (ctx->arch >= 7) {
 -      l = bi_allocate_registers(ctx, &success, false);
 +      success = bi_solve_lcra(ctx, l, false);
- 
+
 -      if (success) {
 +      if (success)
           ctx->info.work_reg_count = 32;
@@ -664,13 +663,13 @@ diff --git a/src/panfrost/compiler/bifrost/bi_ra.c b/src/panfrost/compiler/bifro
 -         l = NULL;
 -      }
     }
- 
+
     /* Otherwise, use the register file and spill until we succeed */
     while (!success && ((iter_count++) < max_iters)) {
 -      l = bi_allocate_registers(ctx, &success, true);
 +      if (!l)
 +         l = bi_build_lcra(ctx);
 +      success = bi_solve_lcra(ctx, l, true);
- 
+
        if (success) {
           ctx->info.work_reg_count = BI_MAX_REGS;

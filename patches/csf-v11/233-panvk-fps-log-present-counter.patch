@@ -8,16 +8,15 @@ Rationale: PanPlay's DXVK test cubes are going to run unattended on
 Firebase Test Lab, to A/B driver changes (the 115 perf knobs) in one
 execution. The DXVK HUD only draws its numbers, and the patched DXVK
 stats file (runtimes/dxvk/panplay-stats.patch) exists only under DXVK.
-A counter in the driver sees every present whatever the API layer
-(DXVK, VKD3D-Proton, native Vulkan, the Android loader), so every run
-reports one number taken at the same place.
+A counter observes present calls reaching these driver entrypoints.
+It is not a measurement of frames actually displayed.
 
 PANVK_FPS_LOG=<path> (appended; a "%p" in the path becomes the pid)
-counts the presents that queued an image (VK_SUCCESS or
-VK_SUBOPTIMAL_KHR): vkQueuePresentKHR through wsi_common (the X11
-swapchain of PanPlay's Wine games, Wayland, the PanVK Android surface
-swapchain of PanProbe) and vkQueueSignalReleaseImageANDROID (the Android
-loader's swapchain, when PanVK is the system driver). After every
+counts vkQueuePresentKHR calls through wsi_common when at least one
+swapchain succeeds or is suboptimal, and successful
+vkQueueSignalReleaseImageANDROID calls before the loader queues the
+buffer to the window. Multiple swapchains count once per API call.
+After every
 PANVK_FPS_LOG_MS (default 1000, at least 100) ms of presents, one line:
 
   fps t_ms=<ms since first present> frames=<n> fps=<x.x> avg_ms=<x.xx> max_ms=<x.xx> total=<N>
@@ -39,7 +38,8 @@ mesa_log.
 Cost: both variables are read once per process, at the first present
 (or swapchain destroy). After that, with PANVK_FPS_LOG unset, the present
 path reads one int and calls wsi_common as before. When set: one clock
-read and one uncontended mutex per present.
+read and one mutex per present; multi-swapchain calls may also allocate
+temporary result storage.
 
 Hooks: strong panvk_QueuePresentKHR, panvk_DestroySwapchainKHR and
 panvk_QueueSignalReleaseImageANDROID fill those device dispatch slots
@@ -51,22 +51,31 @@ later patch of the series touches the file, and patches made without
 offset. Device destroy is not hooked (that needs panvk_vX_device.c,
 which later patches change); the exit summary covers it.
 
-Knob: PANVK_FPS_LOG unset = no change. Arch: all (the hooks sit above
-the per-arch code; JM and CSF). Validation: host unit test of the
-counter (fake clock: 60, 30 and 45 fps, a 100 ms stall, failed
-presents, two swapchains, the Android path, exit summary; unset = no
-file and no state); private build RC5-universal-114-fps.
+Knob: PANVK_FPS_LOG unset = no logging. Arch: shared entrypoints.
+
+Purpose: Provide opt-in present/release timing for F3 diagnostics.
+Source/Reference: Original csf-v11/233; RC5 observations are historical.
+Tested GPU: NOT EXECUTED at this Mesa pin.
+Tested Kbase UAPI: NOT EXECUTED at this Mesa pin.
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
+Dependencies: F2 cumulative candidates; partial 230 and blocked 232 prevent
+promotion of the complete series.
+Validation test: Focused host regressions including ThreadSanitizer, Android
+cumulative build and symbol/dispatch inspection. Device and glibc runtime,
+stability and performance are NOT EXECUTED.
+
+Candidate only; do not promote before the complete replay and its gates.
+Invalid/overflowing intervals, output failures and exit-registration
+failures report warnings; mixed per-swapchain results are handled without
+changing the result returned to the application.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
- src/panfrost/vulkan/panvk_wsi.c | 277 ++++++++++++++++++++++++++++++++
- 1 file changed, 277 insertions(+)
-
 diff --git a/src/panfrost/vulkan/panvk_wsi.c b/src/panfrost/vulkan/panvk_wsi.c
-index e4850024..ef75f77d 100644
+index e485002498ff44d2ffa0016b0a0e0b40a08eb446..97f2e628feaf1b4793b5105ffd695a7fda3999cf 100644
 --- a/src/panfrost/vulkan/panvk_wsi.c
 +++ b/src/panfrost/vulkan/panvk_wsi.c
-@@ -572,3 +572,280 @@ panvk_wsi_finish(struct panvk_physical_device *physical_device)
+@@ -572,3 +572,350 @@ panvk_wsi_finish(struct panvk_physical_device *physical_device)
     physical_device->vk.wsi_device = NULL;
     wsi_device_finish(&physical_device->wsi_device, &instance->vk.alloc);
  }
@@ -79,8 +88,10 @@ index e4850024..ef75f77d 100644
 + *    games use (Xlib/XCB surface, software PutImage / MIT-SHM present to
 + *    the built-in X server), Wayland, and the PanVK Android surface
 + *    swapchain that PanProbe uses;
-+ *  - vkQueueSignalReleaseImageANDROID: the Android loader's own swapchain,
-+ *    when PanVK is loaded as the system driver.
++ *  - vkQueueSignalReleaseImageANDROID: a successful release to the Android
++ *    loader, before the loader queues the buffer to its window.
++ * A multi-swapchain present counts once if any swapchain was queued. These
++ * are API observations, not proof that a frame was displayed.
 + * After PANVK_FPS_LOG_MS (default 1000, at least 100) ms of presents, one
 + * line:
 + *
@@ -105,6 +116,7 @@ index e4850024..ef75f77d 100644
 + * Only appended to this file (nothing above changes), so patches made
 + * without it still apply to it without an offset.
 + */
++#include <errno.h>
 +#include <inttypes.h>
 +#include <stdio.h>
 +#include <time.h>
@@ -140,6 +152,27 @@ index e4850024..ef75f77d 100644
 +
 +static void panvk_fps_log_atexit(void);
 +
++static uint64_t
++panvk_fps_interval_ns(void)
++{
++   const char *option = os_get_option("PANVK_FPS_LOG_MS");
++   uint64_t ms = 1000;
++   if (option) {
++      char *end;
++      errno = 0;
++      unsigned long long parsed = strtoull(option, &end, 10);
++      if (option[0] < '0' || option[0] > '9' || *end || errno == ERANGE) {
++         mesa_logw("panvk: invalid PANVK_FPS_LOG_MS=%s; using 1000", option);
++      } else if (parsed > UINT64_MAX / 1000000) {
++         mesa_logw("panvk: PANVK_FPS_LOG_MS is too large; clamping");
++         ms = UINT64_MAX / 1000000;
++      } else {
++         ms = MAX2(parsed, 100);
++      }
++   }
++   return ms * 1000000;
++}
++
 +static void
 +panvk_fps_log_init(void)
 +{
@@ -150,10 +183,9 @@ index e4850024..ef75f77d 100644
 +
 +      if (path && path[0] && strlen(path) < sizeof(panvk_fps.tmpl)) {
 +         memcpy(panvk_fps.tmpl, path, strlen(path) + 1);
-+         panvk_fps.interval_ns =
-+            (uint64_t)MAX2(debug_get_num_option("PANVK_FPS_LOG_MS", 1000), 100) *
-+            1000000ull;
-+         atexit(panvk_fps_log_atexit);
++         panvk_fps.interval_ns = panvk_fps_interval_ns();
++         if (atexit(panvk_fps_log_atexit))
++            mesa_logw("panvk: failed to register FPS exit summary");
 +         state = 2;
 +      } else if (path && path[0]) {
 +         mesa_logw("panvk: PANVK_FPS_LOG path too long, ignored");
@@ -193,19 +225,31 @@ index e4850024..ef75f77d 100644
 +
 +   panvk_fps.fp = fopen(path, "a");
 +   if (!panvk_fps.fp) {
-+      mesa_logw("panvk: PANVK_FPS_LOG=%s: cannot open, using mesa_log", path);
++      mesa_logw("panvk: PANVK_FPS_LOG=%s: %s; using mesa_log", path,
++                strerror(errno));
 +      return;
 +   }
-+   setvbuf(panvk_fps.fp, NULL, _IOLBF, 0);
-+   clock_gettime(CLOCK_REALTIME, &ts);
-+   fprintf(panvk_fps.fp,
-+           "# panvk-fps PanVK-kbase " PANVK_KBASE_RELEASE
-+           " (Mesa " PACKAGE_VERSION MESA_GIT_SHA1 ") pid=%d interval_ms=%" PRIu64
-+           " first_present_unix_ms=%" PRIu64 "\n",
-+           (int)getpid(), panvk_fps.interval_ns / 1000000,
-+           (uint64_t)ts.tv_sec * 1000 + (uint64_t)ts.tv_nsec / 1000000);
-+   mesa_logi("panvk: PANVK_FPS_LOG=%s, one line per %" PRIu64 " ms", path,
-+             panvk_fps.interval_ns / 1000000);
++   if (setvbuf(panvk_fps.fp, NULL, _IOLBF, 0))
++      mesa_logw("panvk: cannot line-buffer FPS log");
++   if (clock_gettime(CLOCK_REALTIME, &ts)) {
++      mesa_logw("panvk: cannot read FPS wall clock: %s", strerror(errno));
++      ts = (struct timespec){0};
++   }
++   if (fprintf(panvk_fps.fp,
++               "# panvk-fps PanVK-kbase " PANVK_KBASE_RELEASE
++               " (Mesa " PACKAGE_VERSION MESA_GIT_SHA1 ") pid=%d interval_ms=%" PRIu64
++               " first_present_unix_ms=%" PRIu64 "\n",
++               (int)getpid(), panvk_fps.interval_ns / 1000000,
++               (uint64_t)ts.tv_sec * 1000 + (uint64_t)ts.tv_nsec / 1000000) < 0) {
++      mesa_logw("panvk: cannot write FPS log header: %s; using mesa_log",
++                strerror(errno));
++      if (fclose(panvk_fps.fp))
++         mesa_logw("panvk: cannot close FPS log: %s", strerror(errno));
++      panvk_fps.fp = NULL;
++   }
++   if (panvk_fps.fp)
++      mesa_logi("panvk: PANVK_FPS_LOG=%s, one line per %" PRIu64 " ms", path,
++                panvk_fps.interval_ns / 1000000);
 +}
 +
 +/* Lock held. */
@@ -223,9 +267,14 @@ index e4850024..ef75f77d 100644
 +            frames ? (double)span_ns / 1e6 / (double)frames : 0.0,
 +            (double)max_ns / 1e6, panvk_fps.total, reason ? " reason=" : "",
 +            reason ? reason : "");
-+   if (panvk_fps.fp)
-+      fprintf(panvk_fps.fp, "%s\n", line);
-+   else
++   if (panvk_fps.fp && fprintf(panvk_fps.fp, "%s\n", line) < 0) {
++      mesa_logw("panvk: cannot write FPS log: %s; using mesa_log",
++                strerror(errno));
++      if (fclose(panvk_fps.fp))
++         mesa_logw("panvk: cannot close FPS log: %s", strerror(errno));
++      panvk_fps.fp = NULL;
++   }
++   if (!panvk_fps.fp)
 +      mesa_logi("panvk: %s", line);
 +}
 +
@@ -287,8 +336,8 @@ index e4850024..ef75f77d 100644
 +   if (last) {
 +      /* Driver unload or exit: nothing is written after this. */
 +      panvk_fps.done = true;
-+      if (panvk_fps.fp)
-+         fclose(panvk_fps.fp);
++      if (panvk_fps.fp && fclose(panvk_fps.fp))
++         mesa_logw("panvk: cannot close FPS log: %s", strerror(errno));
 +      panvk_fps.fp = NULL;
 +   }
 +   simple_mtx_unlock(&panvk_fps_lock);
@@ -309,10 +358,40 @@ index e4850024..ef75f77d 100644
 +      return wsi_QueuePresentKHR(queue, pPresentInfo);
 +
 +   const uint64_t now = os_time_get_nano();
-+   VkResult result = wsi_QueuePresentKHR(queue, pPresentInfo);
++   VkPresentInfoKHR copy;
++   const VkPresentInfoKHR *forward = pPresentInfo;
++   VkResult stack_results[8];
++   VkResult *allocated_results = NULL;
++   if (!pPresentInfo->pResults && pPresentInfo->swapchainCount > 1) {
++      VkResult *results = stack_results;
++      if (pPresentInfo->swapchainCount > ARRAY_SIZE(stack_results)) {
++         allocated_results =
++            calloc(pPresentInfo->swapchainCount, sizeof(*allocated_results));
++         results = allocated_results;
++      }
++      if (results) {
++         copy = *pPresentInfo;
++         copy.pResults = results;
++         forward = &copy;
++      } else {
++         mesa_logw("panvk: FPS log cannot inspect mixed present results");
++      }
++   }
 +
-+   /* VK_SUCCESS or VK_SUBOPTIMAL_KHR: the image was queued for display. */
-+   if (result >= 0)
++   VkResult result = wsi_QueuePresentKHR(queue, forward);
++   bool queued = result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR;
++   if (forward->pResults) {
++      queued = false;
++      for (uint32_t i = 0; i < forward->swapchainCount; i++) {
++         if (forward->pResults[i] == VK_SUCCESS ||
++             forward->pResults[i] == VK_SUBOPTIMAL_KHR) {
++            queued = true;
++            break;
++         }
++      }
++   }
++   free(allocated_results);
++   if (queued)
 +      panvk_fps_log_present(now);
 +   return result;
 +}
@@ -347,6 +426,3 @@ index e4850024..ef75f77d 100644
 +   return result;
 +}
 +#endif
--- 
-2.55.0
-

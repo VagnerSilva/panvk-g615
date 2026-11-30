@@ -21,7 +21,7 @@ Purpose: zero-copy placed maps for 32-bit WoW64 (DXVK) on kbase
 Source/Reference: VK_EXT_map_memory_placed; kbase_kmod.c dma-heap import path
 Tested GPU: Mali-G615 MC6 (Poco X6 Pro)
 Tested Kbase UAPI: CSF 1.21 (MediaTek)
-Mesa base range: 5a07217f034b (26.3.0-devel)
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Dependencies: kbase-common kbase_kmod.c (dma-heap BOs, placed bo_mmap)
 Validation test: i686 dxcube D3D8/9/10/11, Need for Speed Most Wanted (DXVK D3D9), dEQP-VK.memory.map_placed.*
 
@@ -30,14 +30,16 @@ Generated-by: LLM
  src/panfrost/vulkan/panvk_device_memory.c | 9 ++++++++-
  1 file changed, 8 insertions(+), 1 deletion(-)
 
+Rebase notes: historical validation predates this pin; runtime not revalidated.
+
 diff --git a/src/panfrost/vulkan/panvk_device_memory.c b/src/panfrost/vulkan/panvk_device_memory.c
-index 5e2b64e25e9..cf9f4c0aff8 100644
+index a8e9724031c596449ced4d05cde1c375aa9a0a8b..4868c4f22afa785c6e09b2dfb81ffae43d9c1812 100644
 --- a/src/panfrost/vulkan/panvk_device_memory.c
 +++ b/src/panfrost/vulkan/panvk_device_memory.c
 @@ -116,9 +116,16 @@ panvk_AllocateMemory(VkDevice _device,
            (type->propertyFlags & VK_MEMORY_PROPERTY_HOST_CACHED_BIT))
           bo_flags |= PAN_KMOD_BO_FLAG_WB_MMAP;
- 
+
 +      /* A placed map aliases the BO at a caller-chosen address; on kbase
 +       * only shareable (dma-buf backed) BOs can be mapped twice. */
 +      bool shareable =
@@ -52,6 +54,3 @@ index 5e2b64e25e9..cf9f4c0aff8 100644
                                    pAllocateInfo->allocationSize, bo_flags);
        if (!mem->bo) {
           result = panvk_error(device, VK_ERROR_OUT_OF_DEVICE_MEMORY);
---
-2.51.0
-

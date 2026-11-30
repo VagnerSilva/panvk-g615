@@ -20,19 +20,16 @@ Generated-by: LLM
  src/panfrost/vulkan/panvk_cmd_draw.h        |  7 ++++
  2 files changed, 45 insertions(+), 6 deletions(-)
 
+Rebase notes: historical validation predates this pin; runtime not revalidated.
+
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-index 7f765a2c507..da41abcabf9 100644
+index 616ddc893d196cb28be89cdec7511007c3fc629a..c252f5da8b16a0e387d439efaf75af69aca73e17 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-@@ -3329,8 +3329,19 @@ prepare_draw(struct panvk_cmd_buffer *cmdbuf,
+@@ -3327,8 +3327,14 @@ prepare_draw(struct panvk_cmd_buffer *cmdbuf,
         */
        if (!cmdbuf->state.gfx.render.bound_attachments) {
           assert(rasterization_samples > 0);
-+         /* Secondaries cannot change the context they run in, see
-+          * vmr_samples. A primary can when it knows the count of its context:
-+          * its own, or one it suspended and resumed. A context from another
-+          * command buffer has fb->sample_count 0 and keeps its count.
-+          */
 -         if (!inherits_render_ctx(cmdbuf) && fb->sample_count != 0 &&
 -             fb->sample_count != rasterization_samples) {
 +         if (cmdbuf->vk.level == VK_COMMAND_BUFFER_LEVEL_SECONDARY) {
@@ -46,10 +43,10 @@ index 7f765a2c507..da41abcabf9 100644
              result = split_render_ctx(cmdbuf);
              if (result != VK_SUCCESS)
                 return result;
-@@ -6251,7 +6262,30 @@ panvk_per_arch(cmd_prepare_exec_cmd_for_draws)(
+@@ -6249,7 +6255,30 @@ panvk_per_arch(cmd_prepare_exec_cmd_for_draws)(
     if (!(secondary->flags & VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT))
        return VK_SUCCESS;
- 
+
 -   if (!inherits_render_ctx(primary)) {
 +   /* An attachment-less secondary runs in a context with its sample count.
 +    * The primary gives it one, splitting the current context when it is known
@@ -78,23 +75,32 @@ index 7f765a2c507..da41abcabf9 100644
        enum u_tristate first_provoking_vertex =
           secondary->state.gfx.render.first_provoking_vertex;
        set_provoking_vertex_mode(primary, first_provoking_vertex);
-@@ -6509,6 +6543,8 @@ panvk_per_arch(cmd_inherit_render_state)(
+@@ -6507,6 +6536,8 @@ panvk_per_arch(cmd_inherit_render_state)(
        return;
- 
+
     assert(pBeginInfo->pInheritanceInfo);
 +   cmdbuf->state.gfx.render.vmr_samples = 0;
 +   cmdbuf->state.gfx.render.vmr_mixed = false;
     char gcbiar_data[VK_GCBIARR_DATA_SIZE(MAX_RTS)];
     const VkRenderingInfo *resume_info =
        vk_get_command_buffer_inheritance_as_rendering_resume(cmdbuf->vk.level,
+@@ -7636,6 +7667,8 @@ split_render_ctx(struct panvk_cmd_buffer *cmdbuf)
+
+    panvk_per_arch(cmd_pstats_flush_pending)(cmdbuf);
+
++   /* The next context belongs to this command buffer. */
++   cmdbuf->state.gfx.render.flags &= ~VK_RENDERING_RESUMING_BIT;
+    cmdbuf->state.gfx.render.oq.chain = 0;
+    memset(&cmdbuf->state.gfx.render.fbds, 0,
+           sizeof(cmdbuf->state.gfx.render.fbds));
 diff --git a/src/panfrost/vulkan/panvk_cmd_draw.h b/src/panfrost/vulkan/panvk_cmd_draw.h
-index 8fc677e1e59..d88b68478a9 100644
+index 3e519ead6a4240a5c52eb0af93b900d95f155d65..74fdbf5e97b6c4ba9e80d391e93c4ffeed580903 100644
 --- a/src/panfrost/vulkan/panvk_cmd_draw.h
 +++ b/src/panfrost/vulkan/panvk_cmd_draw.h
-@@ -111,6 +111,13 @@ struct panvk_rendering_state {
+@@ -111,5 +111,12 @@ struct panvk_rendering_state {
      * inherited context, and the primary command buffer needs to know. */
     bool invalidate_inherited_ctx;
- 
+
 +   /* Attachment-less secondary: rasterizationSamples of its first draw, the
 +    * count the primary has to give the inherited context. A secondary is one
 +    * CS stream, it cannot change the context in the middle: later draws with
@@ -104,7 +110,3 @@ index 8fc677e1e59..d88b68478a9 100644
 +
     /* True if the last render pass was suspended. */
     bool suspended;
- 
--- 
-2.55.0
-

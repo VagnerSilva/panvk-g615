@@ -25,14 +25,16 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  src/panfrost/vulkan/panvk_cmd_pool.c | 67 ++++++++++++++++++++++++++++
  1 file changed, 67 insertions(+)
 
+Rebase notes: historical validation predates this pin; runtime not revalidated.
+
 diff --git a/src/panfrost/vulkan/panvk_cmd_pool.c b/src/panfrost/vulkan/panvk_cmd_pool.c
-index 25499266..ad185421 100644
+index 4993fa7c1714165ba7cc050e483e2bdf4ab320a5..4e78ee0e486d3878d7f15292745ff70f97d849b1 100644
 --- a/src/panfrost/vulkan/panvk_cmd_pool.c
 +++ b/src/panfrost/vulkan/panvk_cmd_pool.c
-@@ -108,11 +108,59 @@ panvk_cmd_pool_release_free_bos(struct panvk_cmd_pool *pool)
+@@ -111,11 +111,62 @@ panvk_cmd_pool_release_free_bos(struct panvk_cmd_pool *pool)
     }
  }
- 
+
 +/* csf-v11 226: DXVK resets its command pools with flags = 0 after every
 + * submission and never trims them, so 220 freed nothing there and each
 + * pool's free lists stayed at the largest command list it ever recorded
@@ -45,11 +47,14 @@ index 25499266..ad185421 100644
 +panvk_cmd_pool_autotrim_enabled(struct panvk_device *dev)
 +{
 +   static int v = -1;
-+   if (v < 0)
-+      v = debug_get_bool_option("PANVK_CMD_POOL_AUTOTRIM", true);
++   int value = p_atomic_read(&v);
++   if (value < 0) {
++      value = debug_get_bool_option("PANVK_CMD_POOL_AUTOTRIM", true);
++      p_atomic_set(&v, value);
++   }
 +   const struct panvk_physical_device *pdev =
 +      to_panvk_physical_device(dev->vk.physical);
-+   return v && pan_arch(pdev->kmod.dev->props.gpu_id) >= 10;
++   return value && pan_arch(pdev->kmod.dev->props.gpu_id) >= 10;
 +}
 +
 +#define PANVK_CMD_POOL_BO_POOLS 5
@@ -71,7 +76,7 @@ index 25499266..ad185421 100644
 +{
 +   while (have > keep && !list_is_empty(&bo_pool->free_bos)) {
 +      struct panvk_priv_bo *bo =
-+         list_last_entry(&bo_pool->free_bos, struct panvk_priv_bo, node);
++         list_first_entry(&bo_pool->free_bos, struct panvk_priv_bo, node);
 +      list_del(&bo->node);
 +      p_atomic_inc(&panvk_mem_stats.cmdpool_trim_bos);
 +      p_atomic_add(&panvk_mem_stats.cmdpool_trim_B, pan_kmod_bo_size(bo->bo));
@@ -86,13 +91,13 @@ index 25499266..ad185421 100644
  {
     VK_FROM_HANDLE(panvk_cmd_pool, pool, commandPool);
 +   VK_FROM_HANDLE(panvk_device, device, _device);
- 
+
     const bool release_resources =
        (flags & VK_COMMAND_POOL_RESET_RELEASE_RESOURCES_BIT) != 0;
-@@ -127,6 +175,16 @@ panvk_ResetCommandPool(VkDevice _device, VkCommandPool commandPool,
+@@ -130,6 +181,16 @@ panvk_ResetCommandPool(VkDevice _device, VkCommandPool commandPool,
        return vk_common_ResetCommandPool(_device, commandPool, flags);
     }
- 
+
 +   struct panvk_bo_pool *bo_pools[PANVK_CMD_POOL_BO_POOLS];
 +   unsigned before[PANVK_CMD_POOL_BO_POOLS] = {0};
 +   const bool autotrim =
@@ -104,12 +109,12 @@ index 25499266..ad185421 100644
 +   }
 +
     VkResult result = vk_common_ResetCommandPool(_device, commandPool, flags);
- 
+
     /* The command buffer resets above splice their BOs into the pool free
-@@ -135,6 +193,14 @@ panvk_ResetCommandPool(VkDevice _device, VkCommandPool commandPool,
+@@ -138,5 +199,13 @@ panvk_ResetCommandPool(VkDevice _device, VkCommandPool commandPool,
     if (result == VK_SUCCESS && release_resources)
        panvk_cmd_pool_release_free_bos(pool);
- 
+
 +   if (result == VK_SUCCESS && autotrim) {
 +      for (unsigned i = 0; i < PANVK_CMD_POOL_BO_POOLS; i++) {
 +         const unsigned after = list_length(&bo_pools[i]->free_bos);
@@ -120,6 +125,3 @@ index 25499266..ad185421 100644
 +
     return result;
  }
- 
--- 
-2.55.0

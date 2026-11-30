@@ -7,15 +7,17 @@ Purpose: Build the X11 WSI into the Android ICD (VK_KHR_xlib_surface, VK_KHR_xcb
 Source/Reference: local, work/mesa-wsi dx-wsi 43887780af5
 Tested GPU: Mali-G615 MC6 (0xb8a31030, PAN_ARCH 11)
 Tested Kbase UAPI: 1.21
-Mesa base range: 5a07217f034b3e50d8c7c7794f97a2df1742613b
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Dependencies: csf-v11/082
 Validation test: Termux:X11 on device, launcher UID, imagefs loader 1.4.315 + imagefs libxcb 1.17.0 / libX11 1.8.12: vkCreateInstance(VK_KHR_surface+VK_KHR_xlib_surface) and (+VK_KHR_xcb_surface) = VK_SUCCESS; Xlib and XCB surface, presentation support, formats, swapchain create/acquire/clear/present/resize/destroy PASS, window readback matches the cleared color; 5 back-to-back relaunches PASS
 
+Rebase notes: historical validation predates this pin; runtime not revalidated.
+
 diff --git a/meson.build b/meson.build
-index 9ef00cd8dbd..a96b7bd8150 100644
+index 6928b634aceca699db84cb23862d55261bc9d348..fdb8b44c59ed6f2c96e8d3ed23cba882ab93d80b 100644
 --- a/meson.build
 +++ b/meson.build
-@@ -2421,6 +2421,18 @@ if with_platform_x11
+@@ -2426,6 +2426,18 @@ if with_platform_x11
    if with_xlib_lease
      dep_xlib_xrandr = dependency('xrandr', version : dep_xlib_xrandr_version)
    endif
@@ -32,14 +34,14 @@ index 9ef00cd8dbd..a96b7bd8150 100644
 +    pre_args += '-DWSI_X11_DLOPEN'
 +  endif
  endif
- 
+
  if with_dri
 diff --git a/src/vulkan/wsi/meson.build b/src/vulkan/wsi/meson.build
-index 80925d1419d..68fb82271c0 100644
+index 403da70b773a737edb78a3379c0ab3fd23b263df..744a8e1e54b7cd008fb05b08d11d4acd51adc8fb 100644
 --- a/src/vulkan/wsi/meson.build
 +++ b/src/vulkan/wsi/meson.build
 @@ -11,6 +11,9 @@ endif
- 
+
  if with_platform_x11
    files_vulkan_wsi += files('wsi_common_x11.c')
 +  if with_platform_android
@@ -49,7 +51,7 @@ index 80925d1419d..68fb82271c0 100644
    links_vulkan_wsi += libloader
  endif
 diff --git a/src/vulkan/wsi/wsi_common_private.h b/src/vulkan/wsi/wsi_common_private.h
-index 3d2cd7d2e51..0b1f5f49e0b 100644
+index 58b592a481c7e089263e9b99f4e102593501f363..b680fe5baf397721ddd4df15a078e02de21b3503 100644
 --- a/src/vulkan/wsi/wsi_common_private.h
 +++ b/src/vulkan/wsi/wsi_common_private.h
 @@ -549,6 +549,11 @@ VkResult wsi_x11_init_wsi(struct wsi_device *wsi_device,
@@ -65,19 +67,18 @@ index 3d2cd7d2e51..0b1f5f49e0b 100644
                           const VkAllocationCallbacks *alloc,
                           VkPhysicalDevice physical_device);
 diff --git a/src/vulkan/wsi/wsi_common_x11.c b/src/vulkan/wsi/wsi_common_x11.c
-index e2e6ef8abbe..0960ec2f63a 100644
+index e33f6263a330693012893161fa25607fdf48432e..ad5d73e0ce9fcc4defae30330b93edca49961ace 100644
 --- a/src/vulkan/wsi/wsi_common_x11.c
 +++ b/src/vulkan/wsi/wsi_common_x11.c
-@@ -668,6 +668,9 @@ wsi_GetPhysicalDeviceXcbPresentationSupportKHR(VkPhysicalDevice physicalDevice,
+@@ -668,5 +668,8 @@ wsi_GetPhysicalDeviceXcbPresentationSupportKHR(VkPhysicalDevice physicalDevice,
     if (!(effective_queues & BITFIELD64_BIT(queueFamilyIndex)))
        return false;
- 
+
 +   if (!wsi_x11_dlopen())
 +      return false;
 +
     struct wsi_x11_connection *wsi_conn =
        wsi_x11_get_connection(wsi_device, connection);
- 
 @@ -694,7 +697,7 @@ wsi_GetPhysicalDeviceXlibPresentationSupportKHR(VkPhysicalDevice physicalDevice,
     /* Our WSI implementation for X11 relies on threads.  Check Xlib is running
      * in thread safe mode before advertising support.
@@ -85,12 +86,12 @@ index e2e6ef8abbe..0960ec2f63a 100644
 -   if (!x11_xlib_display_is_thread_safe(dpy))
 +   if (!wsi_x11_dlopen() || !x11_xlib_display_is_thread_safe(dpy))
        return false;
- 
+
     return wsi_GetPhysicalDeviceXcbPresentationSupportKHR(physicalDevice,
 @@ -1192,6 +1195,9 @@ wsi_CreateXcbSurfaceKHR(VkInstance _instance,
- 
+
     assert(pCreateInfo->sType == VK_STRUCTURE_TYPE_XCB_SURFACE_CREATE_INFO_KHR);
- 
+
 +   if (!wsi_x11_dlopen())
 +      return VK_ERROR_OUT_OF_HOST_MEMORY;
 +
@@ -98,9 +99,9 @@ index e2e6ef8abbe..0960ec2f63a 100644
     xcb_visualtype_t *visual =
        get_visualtype_for_window(pCreateInfo->connection, pCreateInfo->window, &visual_depth, NULL);
 @@ -1226,6 +1232,9 @@ wsi_CreateXlibSurfaceKHR(VkInstance _instance,
- 
+
     assert(pCreateInfo->sType == VK_STRUCTURE_TYPE_XLIB_SURFACE_CREATE_INFO_KHR);
- 
+
 +   if (!wsi_x11_dlopen())
 +      return VK_ERROR_OUT_OF_HOST_MEMORY;
 +
@@ -109,7 +110,7 @@ index e2e6ef8abbe..0960ec2f63a 100644
        get_visualtype_for_window(XGetXCBConnection(pCreateInfo->dpy), pCreateInfo->window, &visual_depth, NULL);
 diff --git a/src/vulkan/wsi/wsi_x11_dlopen.c b/src/vulkan/wsi/wsi_x11_dlopen.c
 new file mode 100644
-index 00000000000..1e0a840d549
+index 0000000000000000000000000000000000000000..1e0a840d549d4e4b75bce2a0caf449184d929ebe
 --- /dev/null
 +++ b/src/vulkan/wsi/wsi_x11_dlopen.c
 @@ -0,0 +1,191 @@

@@ -5,31 +5,38 @@ Purpose: panvk: preserve Mesa 27 Kbase model selection and per-node memory budge
 Source/Reference: Mesa 13baeb70c066a9f82d2bcfb29f06e4865212affa and the retired JM patch inventory.
 Tested GPU: not run for this extracted series (target: Mali-G615).
 Tested Kbase UAPI: not run for this extracted series (target: CSF 1.21).
-Mesa base range: 27.0.0-devel (13baeb70c066a9f82d2bcfb29f06e4865212affa).
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Dependencies: preceding G615 profile patches in scripts/apply-patches.sh.
 Validation test: G615 host regressions, strict replay, Android and glibc builds.
 
 F2 dependency adjustment: the four-argument pan_get_model call now lives in
 kbase-common/004 so that the core-family build can use the upstream API.
-The per-node budget and diagnostic adaptations below still need the F2 port.
+The per-node budget uses Mesa's vk_memory_budget_acquire/release helpers.
+The private-BO diagnostic already uses vk_memory_budget_used after 229.
+
+Rebase notes: historical validation predates this pin; runtime not revalidated.
 
 diff --git a/src/panfrost/vulkan/panvk_physical_device.c b/src/panfrost/vulkan/panvk_physical_device.c
-index e4b927e7d0021740857ebe8281eddb54cd0c47ed..758faab61eca8303ace9695a08cae1c622b278f6 100644
+index fa8cb17c7e3c6fe1758d5bfaf3f53ec43f4e6021..fec33d3e42eb8c6547bed41c961546b4122ed823 100644
 --- a/src/panfrost/vulkan/panvk_physical_device.c
 +++ b/src/panfrost/vulkan/panvk_physical_device.c
-@@ -577,7 +577,19 @@
+@@ -579,6 +579,22 @@ get_device_heaps(struct panvk_physical_device *device,
     device->memory.max_supported_va =
        pan_clamp_to_usable_va_range(device->kmod.dev, request_va);
- 
+
 -   device->memory.budget = vk_memory_budget_acquire(device->drm.render_rdev);
 +   dev_t budget_rdev = device->drm.render_rdev;
 +#if defined(HAVE_PAN_KMOD_KBASE)
 +   if (device->kbase_node_path[0]) {
 +      struct stat st;
-+      if (fstat(device->kmod.dev->fd, &st) || !S_ISCHR(st.st_mode)) {
++      if (fstat(device->kmod.dev->fd, &st))
 +         return vk_errorf(instance, VK_ERROR_INITIALIZATION_FAILED,
-+                          "failed to identify kbase device node");
-+      }
++                          "failed to query kbase device node %s: %s",
++                          device->kbase_node_path, strerror(errno));
++      if (!S_ISCHR(st.st_mode))
++         return vk_errorf(instance, VK_ERROR_INITIALIZATION_FAILED,
++                          "kbase device node %s is not a character device",
++                          device->kbase_node_path);
 +      budget_rdev = st.st_rdev;
 +   }
 +#endif
@@ -37,27 +44,12 @@ index e4b927e7d0021740857ebe8281eddb54cd0c47ed..758faab61eca8303ace9695a08cae1c6
 +   device->memory.budget = vk_memory_budget_acquire(budget_rdev);
     if (!device->memory.budget)
        return VK_ERROR_OUT_OF_HOST_MEMORY;
- 
-@@ -1472,6 +1484,9 @@
- 
+@@ -1475,5 +1491,8 @@ panvk_physical_device_init_kbase(struct panvk_physical_device *device,
  fail_kbase:
     free_disk_cache(device);
-+
+
 +   if (device->memory.budget)
 +      vk_memory_budget_release(device->memory.budget);
- 
++
     if (device->vk.instance)
        vk_physical_device_finish(&device->vk);
-diff --git a/src/panfrost/vulkan/panvk_priv_bo.c b/src/panfrost/vulkan/panvk_priv_bo.c
-index fcefa22d3a2ff412ec482c56ad3bc510e6713752..577b0b0f20e41e1496c5de0b5e51f50b7901f086 100644
---- a/src/panfrost/vulkan/panvk_priv_bo.c
-+++ b/src/panfrost/vulkan/panvk_priv_bo.c
-@@ -377,7 +377,7 @@
-    const uint64_t prerast = panvk_priv_mem_size(dev->gpu_prerast_arena) +
-                             panvk_priv_mem_size(dev->gpu_prerast_tess_arena) +
-                             panvk_priv_mem_size(dev->gpu_prerast_tess_arena2);
--   const uint64_t devmem = p_atomic_read_relaxed(&pdev->memory.heap_used);
-+   const uint64_t devmem = vk_memory_budget_used(pdev->memory.budget, 0);
-    const uint64_t heap_live = p_atomic_read_relaxed(&s->heap_ctx_live);
-    const uint64_t heap_init = p_atomic_read_relaxed(&s->heap_init_B);
-    uint64_t avail = 0, kb[4];

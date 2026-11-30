@@ -47,8 +47,9 @@ The G615-only series contains 201 patches by default, including sync
 addition to the G615 product ID. The six replacement patches follow their
 late v11 prerequisites: Kbase/model APIs (235), varying architecture (236),
 EXEC/JIT and ION (237), build/discovery policy (238), XCB symbols (239), and
-the shared draw-chunk instance cap (240). Patches 242-244 follow patch 241;
-their addition does not mean the incomplete F2 series has passed strict replay.
+the shared draw-chunk instance cap (240). Patches 242-244 follow patch 241.
+The checkpoint notes below predate the unified replay; current status is
+recorded under "Unified Mesa 27 series".
 
 Patch 241 enables private BO accounting in the default memory budget and
 subtracts a configurable reserve before using 85% of the remaining available
@@ -135,8 +136,54 @@ until a separate patch implements the required host-transfer path end to end;
 enabling the bit alone is not a fix. Since the BC formats are emulated, that
 patch must first establish the required block conversion and layout handling.
 
-The strict full-series replay and `patchSeriesId` update remain pending under
-F2; these patches are not release qualification.
+## Unified Mesa 27 series (2026-11-29)
+
+The canonical source is the exact tree of Mesa commit
+`651a12d357cefc7ee30f53f6bed0422d51202040`, recorded in `sources.lock`.
+The profile-selected series now replays through `apply-patches.sh` with 202
+patches and no offset or fuzz. Its driver/source paths match the tested F2
+candidate; the candidate's 502 extra `subprojects/` files and 13 generated
+Python bytecode files are local artifacts and are intentionally not in the
+patch series. The unified tree passed `tests/test_g615_shared_fixes.py` 101/101 and the
+exact-pin Android/Bionic API 29 build plus `validate-binary.sh`. The ICD is
+ELF64/AArch64 with the required loader exports; Build ID
+`b67ae55c31c2ca21c9cb5e328bf622819c85ca29`, SHA-256
+`f2197ae180f7f4457f6cafca81a7895cc5f77dd3bb17a74d0ee2e1feaa78fff7`.
+Package validation and runtime tests on this exact binary were not executed.
+Earlier device smoke results refer to candidate ICDs and are not evidence for
+this binary. The recorded `patchSeriesId` is
+`sha256:77a85cebde5e624304551cbca8a54d83b16cde4b2c97bee776b8a81e64eb4307`.
+
+Patches 245-247 are active in the default series:
+
+- [`csf-v11/245-indirect-attribute-replay.patch`](csf-v11/245-indirect-attribute-replay.patch)
+  makes indirect attribute patching replay-safe, including `firstInstance=0`
+  and 32-bit edge values. It is included before the experimental sync family;
+  the complete ordered series, not an isolated patch, passed the host suite.
+- [`csf-v11/246-queue-local-prerast-arenas.patch`](csf-v11/246-queue-local-prerast-arenas.patch)
+  makes prerasterization/tessellation arena storage queue-local. The full host
+  suite passed; the short Moto G86 candidate smoke covered `sec20`, `gs_direct`
+  and `tess_direct`. Full simultaneous-use and Vulkan conformance remain open.
+- [`csf-v11/247-host-event-gpu-waits.patch`](csf-v11/247-host-event-gpu-waits.patch)
+  adds GPU waits for HOST-source events. The candidate passed the focused
+  `host 1` and `secvp 2` device cases; mixed host/GPU event scopes remain
+  host-tested only.
+
+The geometry correction from
+[`csf-v11/drafts/248-restore-v11-geometry-invocation-limits.patch`](csf-v11/drafts/248-restore-v11-geometry-invocation-limits.patch)
+is folded into active patch 071: it exposes 64 invocations only on v11, keeps
+32 on other v10+ architectures, and excludes v11 from the native-GS drirc
+override. The 248 file is retained as a historical draft, not selected.
+
+The 230 TLS-shrink correction is also active because it is part of the tested
+F2 candidate. It is explicitly partial: it shrinks idle device-TLS BOs while
+command buffers retain their references, but does not implement sparse
+`MEM_ALIAS` backing or `PANVK_TLS_SPARSE`. It is not release qualification.
+Patch 232 remains blocked and in `drafts/` because the sparse-alias VA,
+lifetime, page-size and per-job stride contracts are not qualified. Patch 049
+is retained as a diagnostic draft but is absent from the candidate series.
+Patch 044 is retired; its const qualification is already present in the
+rebased prefix.
 
 `kbase-common/018` supersedes the unconditional physical backend build in
 `kbase-common/002`: `panfrost-kmds` now controls both compilation and
@@ -151,9 +198,10 @@ Rules:
 - No release from an unrecorded Mesa commit (`sources.lock` is normative).
 - P3 rebase target: pinned Mesa in `sources.lock` (27.0.0-devel/main).
 
-## Mesa 27 rebase (`651a12d3`): prefix checkpoint
+## Historical checkpoint: Mesa 27 rebase (`651a12d3`) prefix
 
-F2 is in progress, not a completed series or a release input. The first
+At the time this checkpoint was written, F2 was in progress, not a completed
+series or a release input. The first
 25 patches (`common`, `android`, `kbase-common`, `app-loader`, `wsi`, `csf`)
 and the next 13 `csf-v11` patches (018-025, 032, 038-041) have been regenerated for
 `651a12d357cefc7ee30f53f6bed0422d51202040`. Numbering, family order and
@@ -279,9 +327,9 @@ frequency is not proof of the GPU timestamp rate on the target, 059's GPU waits
 remain opt-in with known faults, and 060's 4-byte SSBO alignment is not yet
 validated with the selected compiler. Full-series replay, build and device
 validation remain open.
-Other later v11 and sync patches remain unrebased in the official series. The
-recorded `patchSeriesId` remains the pre-F1 value until complete strict replay
-and F2 closure. Do not package this intermediate mixed-base series.
+This checkpoint predates the completed strict replay documented above. Its
+interim `patchSeriesId` and unrebased-series statements are historical; do not
+use them as the current series status.
 
 Validation at this checkpoint: strict 38-patch application, native host
 code-generator build, Android-only compilation/link and static Android ELF/ICD

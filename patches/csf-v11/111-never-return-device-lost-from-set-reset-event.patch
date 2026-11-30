@@ -23,19 +23,21 @@ Purpose: Vulkan-valid SetEvent/ResetEvent results on kbase; biblioklept
 Source/Reference: Vulkan spec vkSetEvent/vkResetEvent return codes (src/vulkan/registry/vk.xml)
 Tested GPU: none (build only); behaviour unchanged unless CS_EVENT_SIGNAL fails
 Tested Kbase UAPI: n/a
-Mesa base range: 5a07217f
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Dependencies: csf-v11/085, csf-v11/110 (series order)
 Validation test: deqp-vk api.event.* / synchronization.basic.event.* on G615 (tester)
 ---
  src/panfrost/vulkan/csf/panvk_vX_event.c | 22 +++++++++++-----------
  1 file changed, 11 insertions(+), 11 deletions(-)
 
+Rebase notes: historical validation predates this pin; runtime not revalidated.
+
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_event.c b/src/panfrost/vulkan/csf/panvk_vX_event.c
-index 90da0e8..c9efff5 100644
+index 227f7424517969a175a4e23a8b00b80c76db2cf8..c4ac95b5044f13406b29eae38aac461acca4be5c 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_event.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_event.c
 @@ -51,10 +51,12 @@ panvk_event_cache_op(const void *start, size_t size, bool invalidate)
- 
+
  /* Push the CPU write out of the cache, then on kbase ask the kernel to
   * re-evaluate CSF event waits. The signal is a no-op on other backends
 - * (cs_event_signal is NULL). Returns false only when the backend reports
@@ -53,12 +55,12 @@ index 90da0e8..c9efff5 100644
 @@ -67,7 +69,8 @@ panvk_event_publish(struct panvk_device *dev, struct panvk_event *event)
     }
  #endif
- 
+
 -   return pan_kmod_cs_event_signal(dev->kmod.dev) == 0;
 +   /* kbase_kmod logs the failure. */
 +   (void)pan_kmod_cs_event_signal(dev->kmod.dev);
  }
- 
+
  VKAPI_ATTR VkResult VKAPI_CALL
 @@ -116,9 +119,8 @@ panvk_per_arch(CreateEvent)(VkDevice _device,
                                PANVK_SUBQUEUE_COUNT, sobjs) {
@@ -69,7 +71,7 @@ index 90da0e8..c9efff5 100644
 -   (void)panvk_event_publish(device, event);
 +   /* Reset state. */
 +   panvk_event_publish(device, event);
- 
+
     *pEvent = panvk_event_to_handle(event);
     return VK_SUCCESS;
 @@ -188,8 +190,7 @@ panvk_per_arch(SetEvent)(VkDevice _device, VkEvent _event)
@@ -79,7 +81,7 @@ index 90da0e8..c9efff5 100644
 -   if (!panvk_event_publish(device, event))
 -      return panvk_error(device, VK_ERROR_DEVICE_LOST);
 +   panvk_event_publish(device, event);
- 
+
     return VK_SUCCESS;
  }
 @@ -204,8 +205,7 @@ panvk_per_arch(ResetEvent)(VkDevice _device, VkEvent _event)
@@ -89,6 +91,6 @@ index 90da0e8..c9efff5 100644
 -   if (!panvk_event_publish(device, event))
 -      return panvk_error(device, VK_ERROR_DEVICE_LOST);
 +   panvk_event_publish(device, event);
- 
+
     return VK_SUCCESS;
  }

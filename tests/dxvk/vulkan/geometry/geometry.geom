@@ -1,7 +1,8 @@
 #version 450
 /* MODE: 0 pass tri, 1 pass line, 2 point->quad, 3 tri->3 lines,
  * 4 two tris, 5 4-vertex strip, 6 invocations, 7 even primitive IDs,
- * 8 tri adjacency, 9 line adjacency, 10 gl_Layer write */
+ * 8 tri adjacency, 9 line adjacency, 10 gl_Layer write,
+ * 11 alternating viewport with a flipped Y transform */
 #if MODE == 1
 layout(lines) in;
 layout(line_strip, max_vertices = 2) out;
@@ -43,6 +44,10 @@ emit(int i, vec2 d)
    vcol = vcol_in[i];
 #if MODE == 10
    gl_Layer = 0;
+#elif MODE == 11
+   gl_ViewportIndex = (int(round(vcol.r * 255.0)) / 2) & 1;
+   if (gl_ViewportIndex == 1)
+      gl_Position.y = -gl_Position.y;
 #endif
    EmitVertex();
 }
@@ -50,7 +55,7 @@ emit(int i, vec2 d)
 void
 main()
 {
-#if MODE == 0 || MODE == 10
+#if MODE == 0 || MODE == 10 || MODE == 11
    emit(0, vec2(0.0));
    emit(1, vec2(0.0));
    emit(2, vec2(0.0));

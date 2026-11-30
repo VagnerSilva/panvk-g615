@@ -11,11 +11,13 @@ downstream Vulkan core-count naming helper introduced by csf-v11/131.
 Cosmetic only; Vulkan deviceName is unchanged for every core count.
 Build-only; no device test.
 ---
+Rebase notes: historical validation predates this pin; runtime not revalidated.
+
 diff --git a/src/panfrost/vulkan/panvk_physical_device.c b/src/panfrost/vulkan/panvk_physical_device.c
-index 6a79a73..a6d85a4 100644
+index 688933d9dc989e852940ddc671c9d8e9a68b3e19..03f9887f6691ad25649d6dc2bc6d2400d383481d 100644
 --- a/src/panfrost/vulkan/panvk_physical_device.c
 +++ b/src/panfrost/vulkan/panvk_physical_device.c
-@@ -1168,7 +1168,7 @@ panvk_marketing_name(const struct pan_model *model, unsigned core_count)
+@@ -1167,7 +1167,7 @@ panvk_marketing_name(const struct pan_model *model, unsigned core_count)
                                 : "Mali-G620";
     case PAN_PROD_ID(13, 8, 0):
        return core_count >= 10 ? "Mali-G925-Immortalis"

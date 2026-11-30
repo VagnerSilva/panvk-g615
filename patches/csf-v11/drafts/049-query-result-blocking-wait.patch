@@ -9,6 +9,7 @@ Tested Kbase UAPI: 1.21
 Mesa base range: 5a07217f034b3e50d8c7c7794f97a2df1742613b
 Dependencies: csf-v11/048
 Validation test: integrated build NINJA_RC=0; pipeline statistics smoke 12/12 (not isolated)
+Status: Diagnostic draft; excluded from the pinned F2 candidate and default series.
 
 diff --git a/src/panfrost/vulkan/panvk_vX_query_pool.c b/src/panfrost/vulkan/panvk_vX_query_pool.c
 index 65db1d4ef1a..e85e3e83bf5 100644

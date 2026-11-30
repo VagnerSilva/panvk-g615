@@ -2,32 +2,31 @@ From: abhay-byte <zenithblue.dev@gmail.com>
 Subject: [PATCH csf-v11 056] panvk: cache the memory budget query for 100 ms
 Generated-by: LLM
 
-Purpose: Cache available system memory for 100 ms when estimating heap budgets.
-Source/Reference: local fix, work/mesa 4d495826b17 (historical)
-Tested GPU: historical Mali-G615 MC6 (0xb8a31030, PAN_ARCH 11; not revalidated)
-Tested Kbase UAPI: historical 1.21 (not revalidated)
-Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040 + csf-v11/055
+Purpose: TBD; biblioklept
+Source/Reference: TBD, work/mesa 4d495826b17
+Tested GPU: Mali-G615 MC6 (0xb8a31030, PAN_ARCH 11)
+Tested Kbase UAPI: 1.21
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Dependencies: csf-v11/055
-Validation test: strict post-055 replay and focused host cache/failure test;
-  build and device validation not run for this rebase
+Validation test: TBD
+
+Rebase notes: historical validation predates this pin; runtime not revalidated.
 
 diff --git a/src/panfrost/vulkan/panvk_physical_device.c b/src/panfrost/vulkan/panvk_physical_device.c
-index 3e8907244a9eae748117d7970c3d5f45b6649e8c..0a06de6654de5c28635283b81d47e36efcb70d84 100644
+index 3e8907244a9eae748117d7970c3d5f45b6649e8c..a0caa12b18b9f6329e820b7992d4e759447eaca6 100644
 --- a/src/panfrost/vulkan/panvk_physical_device.c
 +++ b/src/panfrost/vulkan/panvk_physical_device.c
-@@ -25,6 +25,8 @@
- 
+@@ -25,5 +25,6 @@
+
  #include "util/disk_cache.h"
-+#include "util/log.h"
  #include "util/os_misc.h"
 +#include "util/os_time.h"
  #include "util/u_atomic.h"
  #include "git_sha1.h"
- 
-@@ -1622,6 +1624,26 @@ panvk_GetPhysicalDeviceCooperativeMatrixPropertiesKHR(
+@@ -1622,6 +1623,24 @@ panvk_GetPhysicalDeviceCooperativeMatrixPropertiesKHR(
     return vk_outarray_status(&out);
  }
- 
+
 +static uint64_t
 +panvk_available_system_memory(struct panvk_physical_device *physical_device)
 +{
@@ -38,10 +37,8 @@ index 3e8907244a9eae748117d7970c3d5f45b6649e8c..0a06de6654de5c28635283b81d47e36e
 +      return p_atomic_read(&physical_device->memory.available);
 +
 +   uint64_t available;
-+   if (!os_get_available_system_memory(&available)) {
-+      mesa_logw("panvk: failed to query available system memory");
++   if (!os_get_available_system_memory(&available))
 +      return 0;
-+   }
 +
 +   p_atomic_set(&physical_device->memory.available, available);
 +   p_atomic_set(&physical_device->memory.available_ns, now);
@@ -51,29 +48,28 @@ index 3e8907244a9eae748117d7970c3d5f45b6649e8c..0a06de6654de5c28635283b81d47e36e
  VKAPI_ATTR void VKAPI_CALL
  panvk_GetPhysicalDeviceMemoryProperties2(
     VkPhysicalDevice physicalDevice,
-@@ -1661,8 +1683,9 @@ panvk_GetPhysicalDeviceMemoryProperties2(
+@@ -1661,8 +1680,9 @@ panvk_GetPhysicalDeviceMemoryProperties2(
           p->heapUsage[0] = used;
- 
+
           /* Set the budget at 90% of available to avoid thrashing */
 -         p->heapBudget[0] = vk_physical_device_heap_budget_from_system(
 -            &physical_device->vk, 0.9f, heap_size, used);
 +         p->heapBudget[0] = vk_physical_device_heap_budget(
 +            panvk_available_system_memory(physical_device), 0.9f, heap_size,
 +            used);
- 
+
           /* From the Vulkan 1.3.278 spec:
            *
 diff --git a/src/panfrost/vulkan/panvk_physical_device.h b/src/panfrost/vulkan/panvk_physical_device.h
 index d5d0c4dfa6c382c4cb3d68ce6bd33197f1d39b52..e2e855f4dba3bae13a36b286c04d429d23d91c9c 100644
 --- a/src/panfrost/vulkan/panvk_physical_device.h
 +++ b/src/panfrost/vulkan/panvk_physical_device.h
-@@ -74,7 +74,9 @@ struct panvk_physical_device {
- 
+@@ -75,6 +75,8 @@ struct panvk_physical_device {
        uint64_t max_supported_va;
- 
+
        struct vk_memory_budget *budget;
 +      alignas(8) uint64_t available;
 +      alignas(8) uint64_t available_ns;
     } memory;
- 
+
     struct vk_sync_type drm_syncobj_type;

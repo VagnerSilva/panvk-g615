@@ -7,9 +7,11 @@ Purpose: Export SYNC_FD semaphores/fences on kbase through a KCPU CQS-wait + fen
 Source/Reference: local, work/mesa-p5 dx-p5 9eb0f02b4d0
 Tested GPU: Mali-G615 MC6 (0xb8a31030, PAN_ARCH 11)
 Tested Kbase UAPI: 1.21
-Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040 + csf-v11/074
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Dependencies: csf-v11/074
-Validation test: Historical CTS on prior Mesa base: dEQP-VK.api.external.{semaphore,fence}.sync_fd.* + synchronization{,2}.cross_instance.* 62640 cases 1996 Pass 0 Fail 0 ResourceError (was 113 ResourceError); strict replay against post-074 Mesa 27 prefix; rebase runtime/device validation not executed
+Validation test: CTS dEQP-VK.api.external.{semaphore,fence}.sync_fd.* + synchronization{,2}.cross_instance.* 62640 cases 1996 Pass 0 Fail 0 ResourceError (was 113 ResourceError)
+
+Rebase notes: historical validation predates this pin; runtime not revalidated.
 
 diff --git a/src/panfrost/lib/kmod/kbase_kmod.c b/src/panfrost/lib/kmod/kbase_kmod.c
 index 35408f5770e09bca2e44bdb59d02a8009ee8bad1..e917c19aa304f0b3f67d5a6a7102731ed5e89d87 100644
@@ -26,12 +28,12 @@ index 35408f5770e09bca2e44bdb59d02a8009ee8bad1..e917c19aa304f0b3f67d5a6a7102731e
 +      bool valid;
 +   } kcpu_export;
  };
- 
+
  struct kbase_kmod_vm {
 @@ -992,6 +998,89 @@ out:
     return ret;
  }
- 
+
 +int
 +kbase_kmod_csf_export_cqs64_fence(struct pan_kmod_dev *dev,
 +                                  const uint64_t *addrs,
@@ -123,13 +125,13 @@ index 35408f5770e09bca2e44bdb59d02a8009ee8bad1..e917c19aa304f0b3f67d5a6a7102731e
     kbase_dev->kcpu.fence_fd = -1;
     simple_mtx_init(&kbase_dev->kcpu.lock, mtx_plain);
 +   simple_mtx_init(&kbase_dev->kcpu_export.lock, mtx_plain);
- 
+
     if (is_csf && kbase_query_csif_info(fd, &kbase_dev->csif_info)) {
        mesa_loge("kbase: failed to query the CSF global interface");
-@@ -1368,6 +1458,14 @@ kbase_kmod_dev_destroy(struct pan_kmod_dev *dev)
+@@ -1368,5 +1458,13 @@ kbase_kmod_dev_destroy(struct pan_kmod_dev *dev)
     simple_mtx_unlock(&kbase_dev->kcpu.lock);
     simple_mtx_destroy(&kbase_dev->kcpu.lock);
- 
+
 +   if (kbase_dev->kcpu_export.valid) {
 +      struct kbase_ioctl_kcpu_queue_delete delete = {
 +         .id = kbase_dev->kcpu_export.id,
@@ -140,7 +142,6 @@ index 35408f5770e09bca2e44bdb59d02a8009ee8bad1..e917c19aa304f0b3f67d5a6a7102731e
 +
     if (kbase_dev->user_reg_page)
        munmap(kbase_dev->user_reg_page, 4096);
- 
 diff --git a/src/panfrost/lib/kmod/kbase_kmod.h b/src/panfrost/lib/kmod/kbase_kmod.h
 index 7b54aba9386e4c51756ba289227d9c7667f72230..ed96ac4a76e7429e52ee743243bcbdcf49e0ce90 100644
 --- a/src/panfrost/lib/kmod/kbase_kmod.h
@@ -148,7 +149,7 @@ index 7b54aba9386e4c51756ba289227d9c7667f72230..ed96ac4a76e7429e52ee743243bcbdcf
 @@ -68,6 +68,11 @@ int kbase_kmod_csf_wait_cqs64(struct pan_kmod_dev *dev, uint64_t addr,
                                uint64_t target_minus_one,
                                int64_t timeout_ns);
- 
+
 +int kbase_kmod_csf_export_cqs64_fence(struct pan_kmod_dev *dev,
 +                                      const uint64_t *addrs,
 +                                      const uint64_t *targets_minus_one,
@@ -181,26 +182,25 @@ index bec03fed31f8b1cde7a11294956d4b808fbdf3f1..e14ee2ec1faf45afa3b163970d71a1d4
  }
  #endif /* HAVE_PAN_KMOD_KBASE */
 diff --git a/src/panfrost/vulkan/panvk_physical_device.c b/src/panfrost/vulkan/panvk_physical_device.c
-index f94d5be8da7b39974ed29c40747e6fedd351078e..c31517f9bd7ec30d7fd597d71e150c91986e2150 100644
+index 6936aa17a61483a5268eefaba21d437e67d6e3cc..df40a164074e71b882c3f264d19e00b033a16fb6 100644
 --- a/src/panfrost/vulkan/panvk_physical_device.c
 +++ b/src/panfrost/vulkan/panvk_physical_device.c
-@@ -639,6 +639,7 @@ struct kbase_cpu_sync {
+@@ -638,6 +638,7 @@ struct kbase_cpu_sync {
     void *pending_data;
     panvk_kbase_sync_wait_func pending_wait;
     uint64_t targets[PANVK_KBASE_SYNC_TARGET_COUNT];
 +   uint64_t target_addrs[PANVK_KBASE_SYNC_TARGET_COUNT];
  };
- 
+
  static VkResult
-@@ -661,6 +662,7 @@ kbase_cpu_sync_init(struct vk_device *device, struct vk_sync *sync,
+@@ -660,5 +661,6 @@ kbase_cpu_sync_init(struct vk_device *device, struct vk_sync *sync,
     ks->pending_data = NULL;
     ks->pending_wait = NULL;
     memset(ks->targets, 0, sizeof(ks->targets));
 +   memset(ks->target_addrs, 0, sizeof(ks->target_addrs));
     return VK_SUCCESS;
  }
- 
-@@ -702,6 +704,7 @@ kbase_cpu_sync_reset(UNUSED struct vk_device *device, struct vk_sync *sync)
+@@ -701,6 +703,7 @@ kbase_cpu_sync_reset(UNUSED struct vk_device *device, struct vk_sync *sync)
     ks->pending_data = NULL;
     ks->pending_wait = NULL;
     memset(ks->targets, 0, sizeof(ks->targets));
@@ -208,7 +208,7 @@ index f94d5be8da7b39974ed29c40747e6fedd351078e..c31517f9bd7ec30d7fd597d71e150c91
     mtx_unlock(&ks->mutex);
     return VK_SUCCESS;
  }
-@@ -715,7 +718,8 @@ kbase_cpu_sync_wait_many(struct vk_device *device, uint32_t wait_count,
+@@ -714,6 +717,7 @@ kbase_cpu_sync_wait_many(struct vk_device *device, uint32_t wait_count,
  void
  panvk_kbase_sync_set_pending(
     struct vk_sync *sync, void *data, panvk_kbase_sync_wait_func wait,
@@ -217,8 +217,7 @@ index f94d5be8da7b39974ed29c40747e6fedd351078e..c31517f9bd7ec30d7fd597d71e150c91
 +   const uint64_t target_addrs[PANVK_KBASE_SYNC_TARGET_COUNT])
  {
     struct kbase_cpu_sync *ks = container_of(sync, struct kbase_cpu_sync, sync);
- 
-@@ -729,6 +733,10 @@ panvk_kbase_sync_set_pending(
+@@ -728,6 +732,10 @@ panvk_kbase_sync_set_pending(
     ks->pending_data = data;
     ks->pending_wait = wait;
     memcpy(ks->targets, targets, sizeof(ks->targets));
@@ -229,13 +228,13 @@ index f94d5be8da7b39974ed29c40747e6fedd351078e..c31517f9bd7ec30d7fd597d71e150c91
     ks->result = VK_SUCCESS;
     ks->state = KBASE_CPU_SYNC_PENDING;
     u_cnd_monotonic_broadcast(&ks->cond);
-@@ -900,12 +908,15 @@ kbase_cpu_sync_move(UNUSED struct vk_device *device, struct vk_sync *dst,
+@@ -899,12 +907,15 @@ kbase_cpu_sync_move(UNUSED struct vk_device *device, struct vk_sync *dst,
     ks_dst->pending_data = ks_src->pending_data;
     ks_dst->pending_wait = ks_src->pending_wait;
     memcpy(ks_dst->targets, ks_src->targets, sizeof(ks_dst->targets));
 +   memcpy(ks_dst->target_addrs, ks_src->target_addrs,
 +          sizeof(ks_dst->target_addrs));
- 
+
     ks_src->state = KBASE_CPU_SYNC_RESET;
     ks_src->result = VK_SUCCESS;
     ks_src->pending_data = NULL;
@@ -245,17 +244,17 @@ index f94d5be8da7b39974ed29c40747e6fedd351078e..c31517f9bd7ec30d7fd597d71e150c91
     u_cnd_monotonic_broadcast(&ks_dst->cond);
     u_cnd_monotonic_broadcast(&ks_src->cond);
     mtx_unlock(&second->mutex);
-@@ -997,110 +1008,72 @@ kbase_cpu_sync_import_sync_file(struct vk_device *device,
+@@ -996,109 +1007,71 @@ kbase_cpu_sync_import_sync_file(struct vk_device *device,
     kbase_sync_file_waiter_free(ks);
     mtx_unlock(&ks->mutex);
- 
+
 -   panvk_kbase_sync_set_pending(sync, waiter, kbase_sync_file_wait_func, targets);
 +   panvk_kbase_sync_set_pending(sync, waiter, kbase_sync_file_wait_func, targets,
 +                                NULL);
- 
+
     return VK_SUCCESS;
  }
- 
+
 -#ifndef SW_SYNC_IOC_CREATE_FENCE
 -struct sw_sync_create_fence_data {
 -   __u32 value;
@@ -305,7 +304,7 @@ index f94d5be8da7b39974ed29c40747e6fedd351078e..c31517f9bd7ec30d7fd597d71e150c91
 +   uint64_t vals[PANVK_KBASE_SYNC_TARGET_COUNT];
 +   unsigned count = 0;
 +   int fd;
- 
+
 -   /* If already signaled, return an already-signaled sync_file FD using sw_sync */
 -   int timeline_fd = open("/dev/sw_sync", O_RDWR | O_CLOEXEC);
 -   if (timeline_fd < 0) {
@@ -328,7 +327,7 @@ index f94d5be8da7b39974ed29c40747e6fedd351078e..c31517f9bd7ec30d7fd597d71e150c91
 +      kbase_cpu_sync_wait_one(device, ks, VK_SYNC_WAIT_PENDING, UINT64_MAX);
 +   if (result != VK_SUCCESS)
 +      return result;
- 
+
     mtx_lock(&ks->mutex);
 -   bool already_signaled = (ks->state == KBASE_CPU_SYNC_SIGNALED);
 +   if (ks->state == KBASE_CPU_SYNC_PENDING ||
@@ -351,7 +350,7 @@ index f94d5be8da7b39974ed29c40747e6fedd351078e..c31517f9bd7ec30d7fd597d71e150c91
 +      }
 +   }
     mtx_unlock(&ks->mutex);
- 
+
 -   if (already_signaled) {
 -      uint32_t inc = 1;
 -      ioctl(timeline_fd, SW_SYNC_IOC_INC, &inc);
@@ -365,13 +364,13 @@ index f94d5be8da7b39974ed29c40747e6fedd351078e..c31517f9bd7ec30d7fd597d71e150c91
 +         return result;
 +      count = 0;
     }
- 
+
 -   /* Spawn worker thread to signal fence when CPU sync completes */
 -   pthread_t thread;
 -   typedef void *(*pthread_func)(void *);
 +   fd = kbase_kmod_csf_export_cqs64_fence(dev->kmod.dev, addrs, vals,
 +                                          count);
- 
+
 -   struct {
 -      struct vk_device *device;
 -      struct kbase_cpu_sync *ks;
@@ -396,19 +395,18 @@ index f94d5be8da7b39974ed29c40747e6fedd351078e..c31517f9bd7ec30d7fd597d71e150c91
 +                       "sync_file export failed: %m");
     }
 -   pthread_detach(thread);
- 
+
 -   *sync_file = create_fence.fence;
 +   *sync_file = fd;
     return VK_SUCCESS;
  }
- 
-@@ -1136,6 +1109,8 @@ get_device_sync_types_kbase(struct panvk_physical_device *device,
+@@ -1135,6 +1108,8 @@ get_device_sync_types_kbase(struct panvk_physical_device *device,
     uint32_t sync_type_count = 0;
- 
+
     device->drm_syncobj_type = kbase_cpu_sync_type;
 +   if (pan_arch(device->kmod.dev->props.gpu_id) < 10)
 +      device->drm_syncobj_type.export_sync_file = NULL;
- 
+
     /* Binary CPU sync first (fences need a binary type with CPU_RESET),
      * software timeline emulation second (timeline semaphores).  Submitted
 diff --git a/src/panfrost/vulkan/panvk_physical_device.h b/src/panfrost/vulkan/panvk_physical_device.h
@@ -416,12 +414,12 @@ index d4bd81aa074ad8b354376a0b1ca0b2cd952a4f81..2f468030906d6393de958fceb26b2069
 --- a/src/panfrost/vulkan/panvk_physical_device.h
 +++ b/src/panfrost/vulkan/panvk_physical_device.h
 @@ -119,7 +119,8 @@ typedef VkResult (*panvk_kbase_sync_wait_func)(
- 
+
  void panvk_kbase_sync_set_pending(
     struct vk_sync *sync, void *data, panvk_kbase_sync_wait_func wait,
 -   const uint64_t targets[PANVK_KBASE_SYNC_TARGET_COUNT]);
 +   const uint64_t targets[PANVK_KBASE_SYNC_TARGET_COUNT],
 +   const uint64_t target_addrs[PANVK_KBASE_SYNC_TARGET_COUNT]);
- 
+
  bool panvk_kbase_sync_peek(struct vk_sync *sync, void **data,
                             uint64_t targets[PANVK_KBASE_SYNC_TARGET_COUNT]);

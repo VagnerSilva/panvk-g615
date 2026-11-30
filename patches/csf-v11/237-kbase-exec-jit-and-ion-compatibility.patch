@@ -5,17 +5,33 @@ Purpose: kbase: preserve EXEC-before-JIT page sizing and the shared ION fallback
 Source/Reference: Mesa 13baeb70c066a9f82d2bcfb29f06e4865212affa and the retired JM patch inventory.
 Tested GPU: not run for this extracted series (target: Mali-G615).
 Tested Kbase UAPI: not run for this extracted series (target: CSF 1.21).
-Mesa base range: 27.0.0-devel (13baeb70c066a9f82d2bcfb29f06e4865212affa).
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Dependencies: preceding G615 profile patches in scripts/apply-patches.sh.
 Validation test: G615 host regressions, strict replay, Android and glibc builds.
 
+F2 rebase: warn on all EXEC initialization failures; validate ION heap IDs
+and close-on-exec descriptors. Preserve the real GPU VA and matching cleanup
+for non-SAME_VA DMA-BUF imports, a prerequisite of the ION fallback.
+ION new-ABI reference: Android common android11-5.4 include/uapi/linux/ion.h
+and drivers/staging/android/ion/ion.c. Vendor and device behavior is untested.
+
+Rebase notes: historical validation predates this pin; runtime not revalidated.
+
 diff --git a/src/panfrost/lib/kmod/kbase_kmod.c b/src/panfrost/lib/kmod/kbase_kmod.c
-index 3bd80a6a1e148e07d956f8f79e59e5808345222b..1e6b69aaf1756830d0f85825225d8a4009de12f6 100644
+index 8db20bc40c07110be702a0725cb69395ee40431d..8888de5e0dcb48aae4f663aa1aa3fe7c21913af8 100644
 --- a/src/panfrost/lib/kmod/kbase_kmod.c
 +++ b/src/panfrost/lib/kmod/kbase_kmod.c
-@@ -56,6 +56,31 @@
+@@ -36,6 +36,7 @@
+
+ #include <errno.h>
+ #include <fcntl.h>
++#include <limits.h>
+ #include <linux/dma-heap.h>
+ #include <stdlib.h>
+ #include <string.h>
+@@ -56,6 +57,31 @@
  #include "drm-uapi/panthor_drm.h"
- 
+
  #include "kbase_kmod.h"
 +
 +/* ION new-ABI uapi (<linux/ion.h> is not in the NDK). */
@@ -45,47 +61,32 @@ index 3bd80a6a1e148e07d956f8f79e59e5808345222b..1e6b69aaf1756830d0f85825225d8a40
  #include "kbase_sync_provider.h"
  #include "pan_kmod_backend.h"
  #include "pan_props.h"
-@@ -93,6 +118,11 @@
- 
+@@ -93,6 +119,8 @@ struct kbase_kmod_dev {
+
     /* Android dma-heap used for BOs which need to be shared with WSI. */
     int dma_heap_fd;
-+
-+   /* Kernels without dma-heap (4.14/5.4 ION) use /dev/ion through the same
-+    * fd field; ion_heap_mask is the system heap id mask. */
 +   bool heap_is_ion;
 +   uint32_t ion_heap_mask;
- 
+
     /* Set when the CSF notification stream reports a queue-group error.
      * Vulkan queue status queries use this latch instead of invalidating and
-@@ -1356,6 +1386,27 @@
+@@ -1358,6 +1386,15 @@ kbase_kmod_dev_create(int fd, uint32_t flags,
        goto err_unmap_tracking;
     }
- 
-+   /* Initialise the EXEC_VA zone so that GPU-executable allocations
-+    * (shader BOs) get their own zone.  Must run before JIT_INIT: JM kbase
-+    * and CSF kbase before uAPI 1.9 carve EXEC_VA from the end of SAME_VA
-+    * and refuse with -EPERM once JIT's CUSTOM_VA zone exists
-+    * (kbase_region_tracker_init_exec checks kctx->jit_va).  CSF >= 1.9
-+    * sets the zone up at context creation and this is a no-op.  4G
-+    * (0x100000 pages) is the kernel maximum and matches panfork; without
-+    * the zone, GPU_EX allocations fall back to CUSTOM_VA, so failure is
-+    * not fatal. */
+
++   /* Initialise EXEC_VA before JIT reserves the CUSTOM_VA zone. */
 +   struct kbase_ioctl_mem_exec_init exec_init = {
 +      .va_pages = (4ull << 30) / kbase_kmod_page_size(),
 +   };
 +   if (ioctl(fd, KBASE_IOCTL_MEM_EXEC_INIT, &exec_init)) {
-+      if (errno == EPERM || errno == EINVAL)
-+         mesa_logd("kbase: KBASE_IOCTL_MEM_EXEC_INIT: %s (zone exists or "
-+                   "unsupported; GPU_EX BOs use CUSTOM_VA)", strerror(errno));
-+      else
-+         mesa_logw("kbase: KBASE_IOCTL_MEM_EXEC_INIT failed: %s "
-+                   "(executable BO allocation may not work)", strerror(errno));
++      mesa_logw("kbase: KBASE_IOCTL_MEM_EXEC_INIT failed: %s "
++                "(executable BO allocation may not work)", strerror(errno));
 +   }
 +
     /* Initialise the JIT allocator.  This must happen before any allocation
      * is made: besides setting up JIT, on 64-bit clients this is what carves
      * the CUSTOM_VA zone out of the top of the SAME_VA zone
-@@ -1365,24 +1416,13 @@
+@@ -1367,26 +1404,15 @@ kbase_kmod_dev_create(int fd, uint32_t flags,
      * panfork's.  Failure is non-fatal for enumeration but breaks tiler
      * heaps, so warn. */
     struct kbase_ioctl_mem_jit_init jit_init = {
@@ -98,8 +99,8 @@ index 3bd80a6a1e148e07d956f8f79e59e5808345222b..1e6b69aaf1756830d0f85825225d8a40
     if (ioctl(fd, KBASE_IOCTL_MEM_JIT_INIT, &jit_init)) {
        mesa_logw("kbase: KBASE_IOCTL_MEM_JIT_INIT failed: %s "
                  "(tiler heap creation will not work)", strerror(errno));
--   }
--
+    }
+
 -   /* Initialise the EXEC_VA zone so that GPU-executable allocations
 -    * (shader BOs) are possible.  4G of executable VA (0x100000 pages)
 -    * matches what panfork uses.  On CSF uAPI >= 1.9 the zone is set up
@@ -109,29 +110,37 @@ index 3bd80a6a1e148e07d956f8f79e59e5808345222b..1e6b69aaf1756830d0f85825225d8a40
 -   if (ioctl(fd, KBASE_IOCTL_MEM_EXEC_INIT, &exec_init)) {
 -      mesa_logw("kbase: KBASE_IOCTL_MEM_EXEC_INIT failed: %s "
 -                "(executable BO allocation will not work)", strerror(errno));
-    }
- 
+-   }
+-
     struct kbase_kmod_dev *kbase_dev =
-@@ -1472,6 +1512,37 @@
-    if (kbase_dev->dma_heap_fd < 0)
+       pan_kmod_alloc(allocator, sizeof(*kbase_dev));
+    if (!kbase_dev) {
+@@ -1475,6 +1501,44 @@ kbase_kmod_dev_create(int fd, uint32_t flags,
        mesa_logd("kbase: dma-heap unavailable at %s: %s", dma_heap,
                  strerror(errno));
-+
-+   /* ION fallback (new ABI, kernels 4.14-5.4): placed maps need a dma-buf. */
+
++   /* ION fallback for systems without dma-heap. */
 +   if (kbase_dev->dma_heap_fd < 0) {
 +      int ion = open("/dev/ion", O_RDONLY | O_CLOEXEC);
 +      if (ion >= 0) {
-+         struct kbase_ion_heap_data heaps[16] = {0};
++         struct kbase_ion_heap_data heaps[32] = {0};
 +         struct kbase_ion_heap_query q = {
 +            .cnt = ARRAY_SIZE(heaps),
 +            .heaps = (uintptr_t)heaps,
 +         };
-+         if (!ioctl(ion, KBASE_ION_IOC_HEAP_QUERY, &q)) {
++         if (ioctl(ion, KBASE_ION_IOC_HEAP_QUERY, &q)) {
++            mesa_logw("kbase: ION_IOC_HEAP_QUERY failed: %s", strerror(errno));
++         } else {
 +            for (uint32_t i = 0; i < q.cnt && i < ARRAY_SIZE(heaps); i++) {
-+               if (heaps[i].type == 0 /* ION_HEAP_TYPE_SYSTEM */) {
-+                  kbase_dev->ion_heap_mask = 1u << heaps[i].heap_id;
-+                  break;
++               if (heaps[i].type != 0 /* ION_HEAP_TYPE_SYSTEM */)
++                  continue;
++               if (heaps[i].heap_id >= 32) {
++                  mesa_logw("kbase: ION system heap id %u is invalid",
++                            heaps[i].heap_id);
++                  continue;
 +               }
++               kbase_dev->ion_heap_mask = 1u << heaps[i].heap_id;
++               break;
 +            }
 +         }
 +         if (kbase_dev->ion_heap_mask) {
@@ -147,13 +156,33 @@ index 3bd80a6a1e148e07d956f8f79e59e5808345222b..1e6b69aaf1756830d0f85825225d8a40
 +         mesa_logi("kbase: /dev/ion unavailable: %s", strerror(errno));
 +      }
 +   }
- 
++
     if (!kbase_dev->base.props.gpu_id) {
        mesa_loge("kbase: failed to determine GPU ID from properties");
-@@ -1817,7 +1888,18 @@
+       if (kbase_dev->dma_heap_fd >= 0)
+@@ -1748,7 +1812,6 @@ kbase_kmod_import_dmabuf(struct pan_kmod_dev *dev,
+     * NEED_MMAP regions return a real GPU VA with a separate CPU mapping).
+     * Older DDKs report SAME_VA for dma-heap imports; this DDK (MediaTek,
+     * CSF uAPI 1.21) reports NEED_MMAP, so the cases must not be lumped. */
+-   kbase_bo->same_va =
+-      (req.out.flags & (BASE_MEM_SAME_VA | BASE_MEM_NEED_MMAP)) != 0;
++   kbase_bo->same_va = (req.out.flags & BASE_MEM_SAME_VA) != 0;
+    kbase_bo->cpu_gpu_coherent =
+       (req.out.flags & BASE_MEM_COHERENT_SYSTEM) != 0;
+@@ -1778,7 +1841,8 @@ kbase_kmod_import_dmabuf(struct pan_kmod_dev *dev,
+       kbase_bo->owns_cpu_mapping = true;
+    }
+
+-   kbase_bo->gpu_va = (uintptr_t)kbase_bo->gpu_mapping;
++   kbase_bo->gpu_va =
++      kbase_bo->same_va ? (uintptr_t)kbase_bo->gpu_mapping : req.out.gpu_va;
+    uint32_t handle = p_atomic_inc_return(&kbase_dev->next_handle);
+    uint32_t flags = kmod_flags;
+    if (external_import)
+@@ -1819,7 +1883,32 @@ kbase_kmod_bo_alloc_dmabuf(struct pan_kmod_dev *dev, uint64_t size,
        .fd_flags = O_RDWR | O_CLOEXEC,
     };
- 
+
 -   if (ioctl(kbase_dev->dma_heap_fd, DMA_HEAP_IOCTL_ALLOC, &alloc)) {
 +   if (kbase_dev->heap_is_ion) {
 +      struct kbase_ion_alloc ia = {
@@ -163,6 +192,20 @@ index 3bd80a6a1e148e07d956f8f79e59e5808345222b..1e6b69aaf1756830d0f85825225d8a40
 +      };
 +      if (ioctl(kbase_dev->dma_heap_fd, KBASE_ION_IOC_ALLOC, &ia)) {
 +         mesa_loge("kbase: ION_IOC_ALLOC failed: %s", strerror(errno));
++         return NULL;
++      }
++      if (ia.fd > INT_MAX) {
++         mesa_loge("kbase: ION_IOC_ALLOC returned an invalid descriptor");
++         return NULL;
++      }
++      int fd_flags = fcntl(ia.fd, F_GETFD);
++      if (fd_flags < 0 || !(fd_flags & FD_CLOEXEC)) {
++         if (fd_flags < 0)
++            mesa_loge("kbase: cannot inspect ION dma-buf descriptor: %s",
++                      strerror(errno));
++         else
++            mesa_loge("kbase: ION dma-buf descriptor is not close-on-exec");
++         close(ia.fd);
 +         return NULL;
 +      }
 +      alloc.fd = ia.fd;

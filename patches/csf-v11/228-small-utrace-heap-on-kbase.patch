@@ -1,53 +1,47 @@
 From 69b9eaec37811c9139192363e21abd277804cc0a Mon Sep 17 00:00:00 2001
 From: abhay-byte <zenithblue.dev@gmail.com>
 Date: Sat, 24 Oct 2026 00:31:28 +0000
-Subject: [PATCH 228/229] panvk/csf: 64 KiB u_trace heap on kbase without
- MESA_GPU_TRACES
+Subject: [PATCH 228/229] panvk: handle lazy u_trace heap allocation errors
 
-Rationale: csf-v11/223 creates the u_trace timestamp/clone heap lazily, but
-its default size is still 10 MiB. On kbase the submit path does not process
-u_trace (process_utrace = false) without MESA_GPU_TRACES, so when the heap is
-requested that size is generally unnecessary.
+The original small-heap optimization is superseded by lazy heap allocation
+in the rebased 223: an unused trace heap is not allocated at device creation.
+Keep the existing heap size when tracing is used rather than guessing trace
+activation from MESA_GPU_TRACES.
 
-On kbase with MESA_GPU_TRACES unset the default is 64 KiB. With
-MESA_GPU_TRACES set, or on panthor, it stays 10 MiB.
-
-Knob: PANVK_UTRACE_CLONE_MEM_SIZE=0xa00000 = old. The default Kbase heap is
-64 KiB unless tracing is enabled; this does not save 10 MiB at device
-creation because csf-v11/223 made the heap lazy. Arch: v10+ kbase.
+Handle BO allocation failure without dereferencing a missing heap, and return
+the VMA allocation if the trace-buffer metadata cannot be allocated.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
- src/panfrost/vulkan/panvk_utrace.c | 18 ++++++++++++++----
- 1 file changed, 8 insertions(+), 2 deletions(-)
+ src/panfrost/vulkan/panvk_utrace.c | 10 ++++++++++
+ 1 file changed, 10 insertions(+)
+
+Rebase notes: historical validation predates this pin; runtime not revalidated.
 
 diff --git a/src/panfrost/vulkan/panvk_utrace.c b/src/panfrost/vulkan/panvk_utrace.c
+index 64ef0983912833b8b543d158e5db62c480af8891..58a009fe1bd4549921d264de64a0e9dd6644cc1e 100644
 --- a/src/panfrost/vulkan/panvk_utrace.c
 +++ b/src/panfrost/vulkan/panvk_utrace.c
-@@ -10,3 +10,4 @@
- #include "kmod/pan_kmod.h"
- #include "util/log.h"
-+#include "util/os_misc.h"
- #include "util/timespec.h"
-@@ -24,5 +25,10 @@
- static uint32_t
--get_utrace_clone_mem_size()
-+get_utrace_clone_mem_size(const struct panvk_device *dev)
- {
--   return debug_get_num_option("PANVK_UTRACE_CLONE_MEM_SIZE", 0xa00000);
-+   /* csf-v11 228: keep the kbase heap small unless tracing is enabled. */
-+   const bool small =
-+      to_panvk_physical_device(dev->vk.physical)->kbase_node_path[0] != '\0' &&
-+      !os_get_option("MESA_GPU_TRACES");
-+   return debug_get_num_option("PANVK_UTRACE_CLONE_MEM_SIZE",
-+                               small ? 0x10000 : 0xa00000);
- }
-@@ -38,3 +44,3 @@
-    VkResult result = panvk_priv_bo_create_kind(
--      dev, get_utrace_clone_mem_size(), 0, VK_SYSTEM_ALLOCATION_SCOPE_OBJECT,
-+      dev, get_utrace_clone_mem_size(dev), 0, VK_SYSTEM_ALLOCATION_SCOPE_OBJECT,
-       "utrace copy buffer", &dev->utrace.copy_buf_heap_bo, PANVK_MEM_UTRACE);
-    if (result != VK_SUCCESS) {
-       u_trace_context_fini(&dev->utrace.utctx);
--- 
-2.55.0
+@@ -69,6 +69,9 @@ panvk_utrace_create_buffer(struct u_trace_context *utctx, uint64_t size_B)
+          : 0;
+    simple_mtx_unlock(&dev->utrace.copy_buf_heap_lock);
+
++   if (result != VK_SUCCESS)
++      return NULL;
++
+    if (!addr_dev) {
+       mesa_loge(
+          "Couldn't allocate utrace buffer (size = 0x%" PRIx64 ")."
+@@ -78,5 +81,12 @@ panvk_utrace_create_buffer(struct u_trace_context *utctx, uint64_t size_B)
+    }
+
+    struct panvk_utrace_buf *container = malloc(sizeof(struct panvk_utrace_buf));
++   if (!container) {
++      simple_mtx_lock(&dev->utrace.copy_buf_heap_lock);
++      util_vma_heap_free(&dev->utrace.copy_buf_heap, addr_dev, size_B);
++      simple_mtx_unlock(&dev->utrace.copy_buf_heap_lock);
++      mesa_loge("Couldn't allocate utrace buffer metadata.");
++      return NULL;
++   }
+    void *addr_host = dev->utrace.copy_buf_heap_bo->addr.host + addr_dev -
+                      dev->utrace.copy_buf_heap_bo->addr.dev;

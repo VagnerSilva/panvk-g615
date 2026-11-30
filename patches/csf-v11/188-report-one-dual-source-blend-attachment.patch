@@ -20,11 +20,13 @@ render target 0 (the only users through DXVK/vkd3d-proton), and
 dualSrcBlend stays enabled. No behaviour change for render target 0.
 Build-only; no device test.
 ---
+Rebase notes: historical validation predates this pin; runtime not revalidated.
+
 diff --git a/src/panfrost/vulkan/panvk_vX_physical_device.c b/src/panfrost/vulkan/panvk_vX_physical_device.c
-index 2bbe741..5091109 100644
+index 00ea7b5a2074dec14b9a8580c9a789f59899aa42..1a72a7b3c07ba58694ecdbf405ff55a0bb6357a1 100644
 --- a/src/panfrost/vulkan/panvk_vX_physical_device.c
 +++ b/src/panfrost/vulkan/panvk_vX_physical_device.c
-@@ -996,7 +996,11 @@ panvk_per_arch(get_physical_device_properties)(
+@@ -995,7 +995,11 @@ panvk_per_arch(get_physical_device_properties)(
        .maxFragmentInputComponents = 128,
        /* 8 render targets. */
        .maxFragmentOutputAttachments = MAX_RTS,

@@ -5,38 +5,59 @@ Purpose: panvk: preserve the architecture input for viewport varying layouts
 Source/Reference: Mesa 13baeb70c066a9f82d2bcfb29f06e4865212affa and the retired JM patch inventory.
 Tested GPU: not run for this extracted series (target: Mali-G615).
 Tested Kbase UAPI: not run for this extracted series (target: CSF 1.21).
-Mesa base range: 27.0.0-devel (13baeb70c066a9f82d2bcfb29f06e4865212affa).
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Dependencies: preceding G615 profile patches in scripts/apply-patches.sh.
 Validation test: G615 host regressions, strict replay, Android and glibc builds.
 
+F2 rebase: upstream collects the viewport layout with PAN_ARCH, the same
+architecture assigned to inputs.arch. Skip this collection for the downstream
+GPU-lowered variant because its NIR has already become a compute shader.
+
+Rebase notes: historical validation predates this pin; runtime not revalidated.
+
 diff --git a/src/panfrost/vulkan/panvk_vX_shader.c b/src/panfrost/vulkan/panvk_vX_shader.c
-index 44a389bdc496f52a31890beda7aefaf8105131a2..549160add8927ea2c43af20915341ac489a58f09 100644
+index f5d94b1c567c661f7473782a9714499ab61cd179..423b285e3ed9840c9be393bdcc2674ceb6b1d7e4 100644
 --- a/src/panfrost/vulkan/panvk_vX_shader.c
 +++ b/src/panfrost/vulkan/panvk_vX_shader.c
-@@ -3693,18 +3693,20 @@
+@@ -3685,23 +3685,27 @@ panvk_compile_shader(struct panvk_device *dev,
+          NIR_PASS(_, nir, nir_opt_constant_folding);
+
           struct pan_varying_layout varying_layout;
 -         pan_varying_collect_formats(&varying_layout, nir, PAN_ARCH,
 -                                     v == PANVK_VS_VARIANT_SW);
 -         pan_build_varying_layout_compact(&varying_layout, nir, PAN_ARCH);
 -         variant_inputs.varying_layout = &varying_layout;
-+         if (!gpu_lower && !vp_loc) {
++         variant_inputs.varying_layout = NULL;
++         /* GPU-lowered variants are compute shaders without varying IO. */
++         if (!gpu_lower) {
 +            pan_varying_collect_formats(&varying_layout, nir, PAN_ARCH,
 +                                        v == PANVK_VS_VARIANT_SW);
 +            pan_build_varying_layout_compact(&varying_layout, nir, PAN_ARCH);
 +            variant_inputs.varying_layout = &varying_layout;
-+         }
- 
+
  #if PAN_ARCH >= 10
-          if (v == PANVK_VS_VARIANT_HW) {
-             shader->gpu_prerast.io.varyings = varying_layout;
-             shader->gpu_prerast.io.varying_count = nir->num_outputs;
-          }
-          if (vp_loc) {
-             shader->gpu_prerast.vp_scissor_loc = vp_loc;
--            pan_varying_collect_formats(&vp_layout, nir, variant_inputs.gpu_id);
--            pan_build_varying_layout_compact(&vp_layout, nir, variant_inputs.gpu_id);
-+            pan_varying_collect_formats(&vp_layout, nir, PAN_ARCH, false);
-+            pan_build_varying_layout_compact(&vp_layout, nir, PAN_ARCH);
-             variant_inputs.varying_layout = &vp_layout;
-             variant_inputs.skip_viewport_transform = true;
-          } else if (v == PANVK_VS_VARIANT_GPU_PASSTHROUGH) {
+-         if (v == PANVK_VS_VARIANT_HW) {
+-            shader->gpu_prerast.io.varyings = varying_layout;
+-            shader->gpu_prerast.io.varying_count = nir->num_outputs;
+-         }
+-         if (vp_loc) {
+-            shader->gpu_prerast.vp_scissor_loc = vp_loc;
+-            variant_inputs.skip_viewport_transform = true;
+-         } else if (v == PANVK_VS_VARIANT_GPU_PASSTHROUGH) {
+-            variant_inputs.varying_layout = &shader->gpu_prerast.io.varyings;
+-         }
++            if (v == PANVK_VS_VARIANT_HW) {
++               shader->gpu_prerast.io.varyings = varying_layout;
++               shader->gpu_prerast.io.varying_count = nir->num_outputs;
++            }
++            if (vp_loc) {
++               shader->gpu_prerast.vp_scissor_loc = vp_loc;
++               variant_inputs.skip_viewport_transform = true;
++            } else if (v == PANVK_VS_VARIANT_GPU_PASSTHROUGH) {
++               variant_inputs.varying_layout = &shader->gpu_prerast.io.varyings;
++            }
+ #endif
++         }
+
+          if (v == PANVK_VS_VARIANT_SW)
+             panvk_nir_lower_compute_vs(nir);

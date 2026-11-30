@@ -1,0 +1,58 @@
+Subject: [PATCH csf-v11 247] panvk/csf: wait for host-set events on GPU subqueues
+
+Purpose: add_cs_deps maps GPU source stages to subqueue dependencies, so a
+HOST source produces no event waits. Make GPU destination subqueues wait
+on the event sync slots when the source includes HOST. Mesa's legacy
+CmdWaitEvents lowering supplies HOST -> HOST before its pipeline barrier;
+wait on all destination streams in that case, since a subsequent HOST
+barrier cannot propagate a missing GPU wait. No CPU wait or cross-queue
+submission serialization is introduced.
+Source/Reference: Local correction; Mesa vk_common_CmdWaitEvents lowering.
+Tested GPU: Moto G86 / Mali-G615 MC2, Android 16, ICD sha256
+ee64daa77466c368fa8c096c0650b669bfbcda87a1ca3dba868f8e7830ee728d:
+two_queue_arena host1 and secvp2 passed. The preceding 246 ICD failed
+host1: queue 0 completed before the host signaled its event.
+Tested Kbase UAPI: No UAPI changes; target is Moto G86 / Mali-G615 MC2 / CSF.
+Device kernel: 6.1.157-android14-11-gcf81b6c26a8e.
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040 with csf-v11/244-246.
+Dependencies: csf-v11 event implementation and queue-local arena patch 246.
+Validation test: test_host_event_wait_resolves_gpu_dependencies (legacy
+HOST -> HOST, HOST -> GPU, mixed sources, NONE and unchanged GPU-only masks).
+The original implementation failed its expected GPU wait-mask assertion.
+The fixed test and all 24 focused regressions passed. The full unified host
+suite passed 101/101 after the v11 geometry correction was folded into 071.
+The candidate Android/Bionic build and validate-binary.sh passed; the final
+candidate also passed the short sec20, gs_direct and tess_direct device checks.
+Limitations: GPU-only event ordering and mixed host/GPU event scopes were
+not exercised on hardware; their mask behavior is covered by the host test.
+Status: Active in the unified default series. Hardware validation covers
+HOST -> HOST on the recorded candidate; mixed host/GPU scopes remain host-only.
+
+diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_event.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_event.c
+index 53206ba9cc28dfe8038fc40e45628762008532f2..94c938ec8e2cc43cf79698794f10a28502e6095d 100644
+--- a/src/panfrost/vulkan/csf/panvk_vX_cmd_event.c
++++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_event.c
+@@ -194,6 +194,23 @@ cmd_wait_event(struct panvk_cmd_buffer *cmdbuf, struct panvk_event *event,
+    uint32_t dst_mask = vk_stages_to_subqueue_mask(
+       dev, vk_collect_dependency_info_dst_stages(info), SYNC_SCOPE_SECOND);
+
++   const VkPipelineStageFlags2 src_stages =
++      vk_collect_dependency_info_src_stages(info);
++
++   if (src_stages & VK_PIPELINE_STAGE_2_HOST_BIT) {
++      /* Legacy CmdWaitEvents lowers to HOST -> HOST before its actual
++       * destination barrier. That barrier cannot propagate a host wait
++       * between GPU streams, so block all streams here. */
++      if (!dst_mask &&
++          (vk_collect_dependency_info_dst_stages(info) &
++           VK_PIPELINE_STAGE_2_HOST_BIT))
++         dst_mask = BITFIELD_MASK(PANVK_SUBQUEUE_COUNT);
++
++      u_foreach_bit(i, dst_mask)
++         deps.dst[i].wait_subqueue_mask |=
++            BITFIELD_MASK(PANVK_SUBQUEUE_COUNT);
++   }
++
+    bool has_wait_ops = crc.count || !panvk_cache_flush_is_nop(&cache_flush);
+
+    uint32_t exec_mask = dst_mask;

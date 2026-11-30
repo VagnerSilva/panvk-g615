@@ -6,18 +6,20 @@ Purpose: TBD; biblioklept
 Source/Reference: TBD, work/mesa 174cd023b13
 Tested GPU: Mali-G615 MC6 (0xb8a31030, PAN_ARCH 11)
 Tested Kbase UAPI: 1.21
-Mesa base range: 5a07217f034b3e50d8c7c7794f97a2df1742613b
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Dependencies: csf-v11/060
 Validation test: TBD
 
+Rebase notes: historical validation predates this pin; runtime not revalidated.
+
 diff --git a/src/panfrost/vulkan/panvk_vX_cmd_frame_shaders.c b/src/panfrost/vulkan/panvk_vX_cmd_frame_shaders.c
-index 594237c399a..7f10154d4d5 100644
+index 7a3c7bd45972c33de281acbd9e1b91c6875543e5..73477a761defd75a20efe3148227aa289472ee6a 100644
 --- a/src/panfrost/vulkan/panvk_vX_cmd_frame_shaders.c
 +++ b/src/panfrost/vulkan/panvk_vX_cmd_frame_shaders.c
 @@ -16,6 +16,8 @@
  #include "pan_shader.h"
  #include "pan_nir.h"
- 
+
 +#include "util/u_debug.h"
 +
  PRAGMA_DIAGNOSTIC_PUSH
@@ -26,7 +28,7 @@ index 594237c399a..7f10154d4d5 100644
 @@ -791,6 +793,10 @@ always_load(const struct pan_fb_load *load,
            (pan_fb_shader_key_target_written(&key->key.s) && load->s.always);
  }
- 
+
 +#if PAN_ARCH == 11
 +DEBUG_GET_ONCE_BOOL_OPTION(zs_preload_always, "PANVK_ZS_PRELOAD_ALWAYS", false)
 +#endif

@@ -4,7 +4,7 @@
   "mesaVersion": "27.0.0-devel",
   "mesaBranch": "main",
   "pinnedOn": "2026-11-27",
-  "patchSeriesId": "sha256:f0122de7c697cad131fb567344c5088d6531059254472e695c358f210f84c544",
+  "patchSeriesId": "sha256:77a85cebde5e624304551cbca8a54d83b16cde4b2c97bee776b8a81e64eb4307",
   "referenceRepos": {
     "g720-csf": {
       "url": "https://github.com/wonderkast02/panvk-g720-kbase-csf",
@@ -49,6 +49,6 @@
     "No release may be built from an unrecorded moving branch.",
     "patchSeriesId is sha256 of mesaCommit + profile JSON + patches/** (scripts/compute-patch-series-id.py).",
     "Secondary history repos are intentionally unpinned; they are not build inputs.",
-    "F1 selected Mesa 651a12d357cefc7ee30f53f6bed0422d51202040; the patch series has not been rebased, so patchSeriesId remains the pre-F1 value until F2 completes."
+    "The unified F2 series replays 202 patches on the pinned Mesa tree. patchSeriesId identifies the full patch input set; it does not qualify build, package, runtime or release gates."
   ]
 }

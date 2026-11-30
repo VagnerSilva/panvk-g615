@@ -1,0 +1,50 @@
+Subject: [DRAFT PATCH] panvk: restore v11-only geometry invocation limits
+
+Purpose: The F2 replay of csf-v11/071 raised maxGeometryShaderInvocations to
+64 on every v10+ architecture and kept the enable_gs_xfb drirc override on
+v11. Restore the intent of the repository's 071: report 64 only on the v11
+gpu_prerast GS path, keep the upstream native-GS limit of 32 on other
+architectures, and exclude v11 from the drirc override that resets the
+native-GS limits.
+Source/Reference: patches/csf-v11/071-raise-maxgeometryshaderinvocations-to-64.patch
+(repository version) versus the F2 replay commit ba86e35.
+Tested GPU: Moto G86 / Mali-G615 MC2 (PAN_ARCH 11), Android 16, ICD sha256
+7ddb93c0bd68839f12dc9a4766e4f7e5f92f47dd26f782a7d130fa211de517b2 (Build ID
+5e7dc0ebfc9c5a925a08d3e861affbaaec88aba6): two_queue_arena sec20,
+large_draw gs_direct and tess_direct passed. The limit change itself is a
+properties report and was not separately exercised on hardware.
+Tested Kbase UAPI: No UAPI changes; target is Moto G86 / Mali-G615 MC2 / CSF.
+Mesa base range: Post-243 candidate c8877c9 with 244, draft 245, draft 246
+and draft 247.
+Dependencies: csf-v11/071 (F2 replay) and the above candidate.
+Validation test: test_native_geometry_limits_do_not_override_g615 failed on
+the candidate without this patch (arch 10, 11, 12) and passes with it. The
+full 101-test tests/test_g615_shared_fixes.py suite passes on 244-248.
+Limitations: Non-v11 architectures are outside the G615 product scope and
+were not tested on hardware.
+Status: Superseded: the implementation is folded into csf-v11/071 in the
+unified series. Retained here only as the review/history copy.
+
+diff --git a/src/panfrost/vulkan/panvk_vX_physical_device.c b/src/panfrost/vulkan/panvk_vX_physical_device.c
+index 47952d4d9edefe3498c8e4807a36228da1a69a0f..f05057f908c10791202122e9ac2bd5ecf181d638 100644
+--- a/src/panfrost/vulkan/panvk_vX_physical_device.c
++++ b/src/panfrost/vulkan/panvk_vX_physical_device.c
+@@ -985,7 +985,8 @@ panvk_per_arch(get_physical_device_properties)(
+       .maxTessellationControlTotalOutputComponents = PAN_ARCH >= 10 ? 4096 : 0,
+       .maxTessellationEvaluationInputComponents = PAN_ARCH >= 10 ? 128 : 0,
+       .maxTessellationEvaluationOutputComponents = PAN_ARCH >= 10 ? 128 : 0,
+-      .maxGeometryShaderInvocations = PAN_ARCH >= 10 ? 64 : 0,
++      .maxGeometryShaderInvocations =
++         PAN_ARCH == 11 ? 64 : PAN_ARCH >= 10 ? 32 : 0,
+       .maxGeometryInputComponents = PAN_ARCH >= 10 ? 64 : 0,
+       .maxGeometryOutputComponents = PAN_ARCH >= 10 ? 128 : 0,
+       .maxGeometryOutputVertices = PAN_ARCH >= 10 ? 256 : 0,
+@@ -1498,7 +1499,7 @@ panvk_per_arch(get_physical_device_properties)(
+             "PanVK-kbase " PANVK_KBASE_RELEASE " (Mesa " PACKAGE_VERSION
+             MESA_GIT_SHA1 ")");
+ 
+-   if (instance->drirc.misc.enable_gs_xfb) {
++   if (PAN_ARCH != 11 && instance->drirc.misc.enable_gs_xfb) {
+       properties->maxGeometryShaderInvocations = 32;
+       /* These are the same as maxVertexOutputComponents. GS outputs
+        * components is only limited by the HW VS limit. GS input is limited by

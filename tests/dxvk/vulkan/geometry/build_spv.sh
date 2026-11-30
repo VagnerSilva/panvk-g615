@@ -3,7 +3,7 @@
 set -e
 cd "$(dirname "$0")"
 T=$(mktemp -d)
-for m in 0 1 2 3 4 5 6 7 8 9 10; do
+for m in 0 1 2 3 4 5 6 7 8 9 10 11; do
    glslangValidator -V --target-env vulkan1.1 -S geom -DMODE=$m --vn gs_mode$m \
       -o "$T/gs$m.h" geometry.geom >/dev/null
 done

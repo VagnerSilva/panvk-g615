@@ -2,14 +2,15 @@ From: abhay-byte <zenithblue.dev@gmail.com>
 Subject: [PATCH csf-v11 057] panfrost/kbase: report the timestamp frequency from cntfrq
 Generated-by: LLM
 
-Purpose: Derive the Kbase timestamp frequency from the AArch64 system timer.
-Source/Reference: local fix, work/mesa e11eb16d3f2 (historical)
-Tested GPU: historical Mali-G615 MC6 (0xb8a31030, PAN_ARCH 11; not revalidated)
-Tested Kbase UAPI: historical 1.21 (not revalidated)
-Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040 + csf-v11/056
+Purpose: TBD; biblioklept
+Source/Reference: TBD, work/mesa e11eb16d3f2
+Tested GPU: Mali-G615 MC6 (0xb8a31030, PAN_ARCH 11)
+Tested Kbase UAPI: 1.21
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Dependencies: csf-v11/056
-Validation test: strict post-056 replay without offsets/fuzz; timestamp rate
-  and build/device behavior not validated for this rebase
+Validation test: TBD
+
+Rebase notes: historical validation predates this pin; runtime not revalidated.
 
 diff --git a/src/panfrost/lib/kmod/kbase_kmod.c b/src/panfrost/lib/kmod/kbase_kmod.c
 index ba114e4171c6b69a6852aa689db9819592f979c5..35408f5770e09bca2e44bdb59d02a8009ee8bad1 100644
@@ -34,7 +35,7 @@ index ba114e4171c6b69a6852aa689db9819592f979c5..35408f5770e09bca2e44bdb59d02a800
 +   if (props->timestamp_frequency)
 +      props->timestamp_cycles_to_ns_factor =
 +         1000000000.0 / props->timestamp_frequency;
- 
+
     /* Priorities: kbase currently only advertises medium. */
     props->allowed_group_priorities_mask =
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
@@ -42,7 +43,7 @@ index e294d9853c1c8a30e64c58c45f15743d5b6505b3..94b8660dd3a78dd1e76be151bd310782
 --- a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
 @@ -1529,8 +1529,7 @@ init_utrace(struct panvk_gpu_queue *queue)
- 
+
  #ifdef HAVE_PAN_KMOD_KBASE
     /* kbase queues use the synchronous submission model and never process
 -    * utrace on the GPU timeline (timestamp_frequency is 0 there), so no
@@ -59,6 +60,6 @@ index e294d9853c1c8a30e64c58c45f15743d5b6505b3..94b8660dd3a78dd1e76be151bd310782
 +   if (gpu_queue_uses_kbase(submit->dev))
 +      submit->process_utrace = false;
 +#endif
- 
+
     submit->force_sync = PANVK_DEBUG(TRACE) || PANVK_DEBUG(SYNC);
  }

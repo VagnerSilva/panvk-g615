@@ -15,10 +15,10 @@ Validation test: strict post-070 replay; focused host limits regression.
   Historical CTS results belong to the previous base; GPU not revalidated.
 
 diff --git a/src/panfrost/vulkan/panvk_vX_physical_device.c b/src/panfrost/vulkan/panvk_vX_physical_device.c
-index a828d5c5af999941743320b1b645b4859ab5fde1..1ac0bbdd6b2995533e804175797ffb70686fb5e1 100644
+index 3faf52af832d4dcc09ebdb4e91d7033978ad9be8..9ae71b290c806e3955ccf84364c6b4a9e0cad690 100644
 --- a/src/panfrost/vulkan/panvk_vX_physical_device.c
 +++ b/src/panfrost/vulkan/panvk_vX_physical_device.c
-@@ -971,7 +971,8 @@ panvk_per_arch(get_physical_device_properties)(
+@@ -972,7 +972,8 @@ panvk_per_arch(get_physical_device_properties)(
        .maxTessellationControlTotalOutputComponents = PAN_ARCH >= 10 ? 4096 : 0,
        .maxTessellationEvaluationInputComponents = PAN_ARCH >= 10 ? 128 : 0,
        .maxTessellationEvaluationOutputComponents = PAN_ARCH >= 10 ? 128 : 0,
@@ -28,7 +28,7 @@ index a828d5c5af999941743320b1b645b4859ab5fde1..1ac0bbdd6b2995533e804175797ffb70
        .maxGeometryInputComponents = PAN_ARCH >= 10 ? 64 : 0,
        .maxGeometryOutputComponents = PAN_ARCH >= 10 ? 128 : 0,
        .maxGeometryOutputVertices = PAN_ARCH >= 10 ? 256 : 0,
-@@ -1470,7 +1471,7 @@ panvk_per_arch(get_physical_device_properties)(
+@@ -1471,7 +1472,7 @@ panvk_per_arch(get_physical_device_properties)(
     snprintf(properties->driverInfo, VK_MAX_DRIVER_INFO_SIZE,
              "Mesa " PACKAGE_VERSION MESA_GIT_SHA1);
  

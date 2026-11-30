@@ -47,16 +47,18 @@ Tested Kbase UAPI: CSF 1.21 / MediaTek
 Dependencies: csf-v11/122
 Generated-by: LLM
 ---
+Rebase notes: historical validation predates this pin; runtime not revalidated.
+
 diff --git a/src/panfrost/vulkan/panvk_vX_physical_device.c b/src/panfrost/vulkan/panvk_vX_physical_device.c
-index 8c3608d..8826aa7c 100644
+index d5a267848526fe04a14ec275a3de7b36382207e7..8c0258e783a90a162cdeae2419c29da400886778 100644
 --- a/src/panfrost/vulkan/panvk_vX_physical_device.c
 +++ b/src/panfrost/vulkan/panvk_vX_physical_device.c
-@@ -667,7 +667,7 @@ panvk_per_arch(get_physical_device_features)(
- 
+@@ -666,7 +666,7 @@ panvk_per_arch(get_physical_device_features)(
+
        /* VK_KHR_robustness2 */
        .robustBufferAccess2 = PAN_ARCH >= 10,
 -      .robustImageAccess2 = false,
 +      .robustImageAccess2 = PAN_ARCH >= 10,
        .nullDescriptor = PAN_ARCH >= 10,
- 
+
        /* VK_EXT_shader_tile_image */

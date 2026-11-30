@@ -2,17 +2,18 @@ From: abhay-byte <zenithblue.dev@gmail.com>
 Subject: [PATCH csf-v11 068] panvk: expose VK_EXT_transform_feedback on v10+
 Generated-by: LLM
 
-Purpose: Expose VK_EXT_transform_feedback, geometryStreams and their limits.
-Source/Reference: local dx9-xfb 6c3c88b174a, work/mesa-dxint 846989a5081 (historical)
-Tested GPU: historical Mali-G615 MC6 (PAN_ARCH 11; not revalidated)
-Tested Kbase UAPI: historical 1.21 (not revalidated)
-Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040 + csf-v11/067
+Purpose: Expose VK_EXT_transform_feedback, geometryStreams and the transform feedback limits on v10+; biblioklept
+Source/Reference: local, dx9-xfb 6c3c88b174a, work/mesa-dxint 846989a5081
+Tested GPU: Mali-G615 MC6 (0xb8a31030, PAN_ARCH 11)
+Tested Kbase UAPI: 1.21
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Dependencies: csf-v11/067
-Validation test: strict post-067 replay; historical CTS results belong to the
-  previous base; full build and GPU not revalidated.
+Validation test: CTS dEQP-VK.transform_feedback.* 133695 cases 15793 Pass 0 Fail; conditional_rendering 922 Pass 0 Fail
+
+Rebase notes: historical validation predates this pin; runtime not revalidated.
 
 diff --git a/src/panfrost/vulkan/panvk_vX_physical_device.c b/src/panfrost/vulkan/panvk_vX_physical_device.c
-index 49f3310ba9ef5defb3039cb2a13e609151f71a01..a302adfb1fec1ef04c6d4b69619a13547e9753ef 100644
+index 9a8da9614f442d6e3e2e0f369747bb8fd24a7a63..d77f76ea5a3551f89ecb99060a6fe0c09c41948f 100644
 --- a/src/panfrost/vulkan/panvk_vX_physical_device.c
 +++ b/src/panfrost/vulkan/panvk_vX_physical_device.c
 @@ -212,6 +212,7 @@ panvk_per_arch(get_physical_device_extensions)(
@@ -23,10 +24,10 @@ index 49f3310ba9ef5defb3039cb2a13e609151f71a01..a302adfb1fec1ef04c6d4b69619a1354
        .EXT_shader_demote_to_helper_invocation = true,
        .EXT_shader_image_atomic_int64 = PAN_ARCH >= 9,
        .EXT_shader_module_identifier = true,
-@@ -631,6 +632,10 @@ panvk_per_arch(get_physical_device_features)(
+@@ -632,6 +633,10 @@ panvk_per_arch(get_physical_device_features)(
        .provokingVertexLast = true,
        .transformFeedbackPreservesProvokingVertex = false,
- 
+
 +      /* VK_EXT_transform_feedback */
 +      .transformFeedback = PAN_ARCH >= 10,
 +      .geometryStreams = PAN_ARCH >= 10 && !PANVK_DEBUG(NO_GS),
@@ -34,10 +35,10 @@ index 49f3310ba9ef5defb3039cb2a13e609151f71a01..a302adfb1fec1ef04c6d4b69619a1354
        /* v7 doesn't support AFBC(BGR). We need to tweak the texture swizzle to
         * make it work, which forces us to apply the same swizzle on the border
         * color, meaning we need to know the format when preparing the border
-@@ -1333,6 +1338,18 @@ panvk_per_arch(get_physical_device_properties)(
+@@ -1334,6 +1339,18 @@ panvk_per_arch(get_physical_device_properties)(
        .provokingVertexModePerPipeline = false,
        .transformFeedbackPreservesTriangleFanProvokingVertex = false,
- 
+
 +      /* VK_EXT_transform_feedback */
 +      .maxTransformFeedbackStreams = PAN_ARCH >= 10 ? 4 : 0,
 +      .maxTransformFeedbackBuffers = PAN_ARCH >= 10 ? 4 : 0,

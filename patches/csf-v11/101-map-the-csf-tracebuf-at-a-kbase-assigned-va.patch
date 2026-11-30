@@ -12,53 +12,56 @@ On AUTO_VA VMs, let kbase pick the VA (no guard page) and skip the heap free.
 Purpose: make PANVK_DEBUG=trace work on kbase
 Tested GPU: Mali-G615 MC6 (Poco X6 Pro)
 Tested Kbase UAPI: CSF 1.21 (MediaTek)
-Mesa base range: 5a07217f034b (26.3.0-devel)
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Validation test: PanProbe with Mesa debug env (PANVK_DEBUG=trace)
 
 Generated-by: LLM
 ---
 
+Rebase notes: historical validation predates this pin; runtime not revalidated.
+
+diff --git a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
+index ebe7d1b5671e8a2e22cc20a9c749ac62e5186384..644a0c44d1473cf85c2e31dc924f5c8c2ea6873a 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
-@@ -1352,7 +1352,9 @@
+@@ -1352,7 +1352,9 @@ finish_subqueue_tracing(struct panvk_gpu_queue *queue,
           pan_kmod_vm_bind(dev->kmod.vm, PAN_KMOD_VM_OP_MODE_IMMEDIATE, &op, 1);
        assert(!ret);
- 
+
 -      panvk_as_free(dev, subq->tracebuf.addr.dev, subq->tracebuf.size + pgsize);
 +      if (!(dev->kmod.vm->flags & PAN_KMOD_VM_FLAG_AUTO_VA))
 +         panvk_as_free(dev, subq->tracebuf.addr.dev,
 +                       subq->tracebuf.size + pgsize);
     }
- 
+
     if (subq->tracebuf.addr.host) {
-@@ -1450,14 +1452,19 @@
+@@ -1450,14 +1452,19 @@ init_subqueue_tracing(struct panvk_gpu_queue *queue,
                            "Failed to CPU map tracebuf");
     }
- 
+
 -   /* Add a guard page. */
 +   /* Add a guard page.  kbase (AUTO_VA) assigns the VA itself and cannot map
 +    * at a caller-chosen address, so there is no guard page there. */
     uint64_t pgsize = panvk_get_gpu_page_size(dev);
 -   dev_addr = panvk_as_alloc(dev, PANVK_NO_EXEC_VA_HEAP,
 -                             subq->tracebuf.size + pgsize, pgsize);
--
--   if (!dev_addr)
--      return panvk_errorf(dev, VK_ERROR_OUT_OF_DEVICE_MEMORY,
--                          "Failed to allocate virtual address for tracebuf");
 +   const bool auto_va = dev->kmod.vm->flags & PAN_KMOD_VM_FLAG_AUTO_VA;
 +   dev_addr = PAN_KMOD_VM_MAP_AUTO_VA;
 +   if (!auto_va) {
 +      dev_addr = panvk_as_alloc(dev, PANVK_NO_EXEC_VA_HEAP,
 +                                subq->tracebuf.size + pgsize, pgsize);
-+
+
+-   if (!dev_addr)
+-      return panvk_errorf(dev, VK_ERROR_OUT_OF_DEVICE_MEMORY,
+-                          "Failed to allocate virtual address for tracebuf");
 +      if (!dev_addr)
 +         return panvk_errorf(dev, VK_ERROR_OUT_OF_DEVICE_MEMORY,
 +                             "Failed to allocate virtual address for tracebuf");
 +   }
- 
+
     struct pan_kmod_vm_op vm_op = {
        .type = PAN_KMOD_VM_OP_TYPE_MAP,
-@@ -1476,12 +1483,13 @@
+@@ -1476,12 +1483,13 @@ init_subqueue_tracing(struct panvk_gpu_queue *queue,
     int ret =
        pan_kmod_vm_bind(dev->kmod.vm, PAN_KMOD_VM_OP_MODE_IMMEDIATE, &vm_op, 1);
     if (ret) {
@@ -68,11 +71,9 @@ Generated-by: LLM
        return panvk_errorf(dev, VK_ERROR_OUT_OF_DEVICE_MEMORY,
                            "Failed to GPU map ringbuf BO");
     }
- 
+
 -   subq->tracebuf.addr.dev = dev_addr;
 +   subq->tracebuf.addr.dev = auto_va ? vm_op.va.start : dev_addr;
- 
+
     panvk_address_binding_report(dev, NULL, subq->tracebuf.addr.dev,
                                  subq->tracebuf.size,
--- 
-2.51.0

@@ -67,7 +67,7 @@ jm-v9 hunks in panvk_vX_device.c keep their line numbers.
 Tested GPU: none (host tests: tests/bc-host test_etc2 0 failures,
 bitstream and exact-error model checked against the Mesa ETC2/EAC
 decoder for every mode; bench_etc2 table above)
-Mesa base range: 5a07217f034b3e50d8c7c7794f97a2df1742613b
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Dependencies: csf-v11/197
 Validation test: tests/bc-host (make run); device: PanProbe bc_decode
  (ETC2/EAC shadow within the PSNR gate) and bc_perf with
@@ -87,8 +87,10 @@ Generated-by: LLM
  src/panfrost/vulkan/panvk_vX_device.c         |    2 +-
  10 files changed, 6112 insertions(+), 2622 deletions(-)
 
+Rebase notes: historical validation predates this pin; runtime not revalidated.
+
 diff --git a/src/panfrost/vulkan/bc/panvk_bc_etc2.comp b/src/panfrost/vulkan/bc/panvk_bc_etc2.comp
-index 10a0797..1afb88f 100644
+index 10a0797fccab51fc04d3d23539d3e592d7d1d666..1afb88f1a2764e7fe73b1810a95e6ab1def28656 100644
 --- a/src/panfrost/vulkan/bc/panvk_bc_etc2.comp
 +++ b/src/panfrost/vulkan/bc/panvk_bc_etc2.comp
 @@ -3,7 +3,8 @@
@@ -137,7 +139,7 @@ index 10a0797..1afb88f 100644
 + * host by including this file with PANVK_BC_C_TEST defined (skip line 1),
 + * see tests/bc-host in panvk-kbase-android.
   */
- 
+
  #ifndef PANVK_BC_C_TEST
  #extension GL_EXT_buffer_reference : require
  #extension GL_EXT_buffer_reference_uvec2 : require
@@ -148,7 +150,7 @@ index 10a0797..1afb88f 100644
 +
 +layout(constant_id = 2) const uint XC_MODE = 0u;      /* XC_* */
 +layout(constant_id = 3) const uint XC_OPTS = 0x30000u; /* PANVK_BC_LM_OPTS */
- 
+
 -layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 +layout(buffer_reference, std430, buffer_reference_align = 8) readonly buffer In2 {
 +    uvec2 data[];
@@ -157,19 +159,19 @@ index 10a0797..1afb88f 100644
 +layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer In4 {
 +    uvec4 data[];
 +};
- 
+
 -layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer InBuf {
 -    uint data[];
 +layout(buffer_reference, std430, buffer_reference_align = 8) writeonly buffer Out2 {
 +    uvec2 data[];
  };
- 
+
 -layout(buffer_reference, std430, buffer_reference_align = 4) writeonly buffer OutBuf {
 -    uint data[];
 +layout(buffer_reference, std430, buffer_reference_align = 16) writeonly buffer Out4 {
 +    uvec4 data[];
  };
- 
+
  layout(push_constant) uniform Registers
 @@ -48,8 +84,6 @@ layout(push_constant) uniform Registers
      uint by0;
@@ -178,7 +180,7 @@ index 10a0797..1afb88f 100644
 -    uint mode;        /* PANVK_BC_XC_* */
 -    uint opts;        /* PANVK_BC_LM_OPTS */
  } registers;
- 
+
  #define I(x) int(x)
 @@ -58,6 +92,7 @@ layout(push_constant) uniform Registers
  #define GLOBAL
@@ -186,9 +188,9 @@ index 10a0797..1afb88f 100644
  #define CEND );
 +#define UNROLL [[unroll]]
  #endif
- 
+
  /* Must match panvk_vX_cmd_meta.c. */
-@@ -73,7 +108,9 @@ layout(push_constant) uniform Registers
+@@ -73,6 +108,8 @@ layout(push_constant) uniform Registers
  /* PANVK_BC_LM_OPTS bits (default 0x30000). */
  #define OPT_PLANAR 0x10000u /* try the ETC2 planar mode */
  #define OPT_HMODE  0x20000u /* try the ETC2 H mode */
@@ -196,13 +198,12 @@ index 10a0797..1afb88f 100644
 +#define OPT_FLIPS  0x40000u /* encode both flips instead of picking one */
 +#define OPT_TAB8   0x80000u /* ETC1: 1D search over all 8 tables, not 3 */
 +/* Bits 20-21: EAC (table, multiplier) candidates tried per channel - 1. */
- 
+
  #define BIG_ERR 0x7fffffff
- 
 @@ -100,19 +137,245 @@ CARR(int, EAC_MOD, 128)
     -3, -5, -7, -9, 2, 4, 6, 8
  CEND
- 
+
 -/* Decoded block, pixel p = 4 * y + x. */
 -GLOBAL int g_r[16];
 -GLOBAL int g_g[16];
@@ -436,7 +437,7 @@ index 10a0797..1afb88f 100644
 +   0xc7c7c7c7u, 0xc7c7c7c7u, 0xc7c7c7c7u, 0xc7c7c7c7u, 0xc7c7c7c7u, 0xc7c7c7c7u, 0xc7c7c7c7u, 0xc7c7c7c7u
 +/* EAC_NEAR end */
 +CEND
- 
+
 -/* Results of the search helpers (no out parameters, see above). */
 -GLOBAL int g_sub_t;
 -GLOBAL uint g_sub_bits;
@@ -452,13 +453,13 @@ index 10a0797..1afb88f 100644
 +GLOBAL uint g_out1;
 +GLOBAL uint g_out2;
 +GLOBAL uint g_out3;
- 
+
  int
  rnd(float x)
 @@ -132,107 +395,258 @@ clamp255(int x)
     return clamp(x, 0, 255);
  }
- 
+
 +uint
 +bswap32(uint v)
 +{
@@ -520,7 +521,7 @@ index 10a0797..1afb88f 100644
 -          sq(clamp255(b) - g_b[p]);
 +   return sq(r - qr) + sq(g - qg) + sq(b - qb);
  }
- 
+
 +/* Texels (bit 2p) that use palette colour k. */
  uint
 -bswap32(uint v)
@@ -562,7 +563,7 @@ index 10a0797..1afb88f 100644
 +   x = x ^ t ^ (t << 6);
 +   return x;
  }
- 
+
 -/* ETC1 pixel index bits: per pixel 2-bit index idx at p = 4y + x, stored in
 - * 'bits' as idx << 2p. ETC wants the MSB plane at bit 16 + (4x + y) and the
 - * LSB plane at bit 4x + y of a big-endian 32-bit word. */
@@ -629,7 +630,7 @@ index 10a0797..1afb88f 100644
 +      v |= ((map >> U(2 * k)) & bit) != 0u ? pal_mask(k) : 0u;
 +   return v & hm;
 +}
- 
+
 -      if (err < best) {
 -         best = err;
 -         g_sub_t = t;
@@ -650,7 +651,7 @@ index 10a0797..1afb88f 100644
 +   e = rgb_err(r, g, b, q3r, q3g, q3b); if (e < be) { be = e; bi = 3; }
 +   return (be << 2) | bi;
  }
- 
+
 -/* Differential (or individual) mode with the given flip. Writes g_w0/g_w1. */
 +/* Luma offset (x3) of colour k from a base: what the ETC1 modifiers, which
 + * move all three channels, can follow. */
@@ -662,7 +663,7 @@ index 10a0797..1afb88f 100644
 -   int sr1 = 0, sg1 = 0, sb1 = 0, n1 = 0;
 +   return abs(pal_r(k) - br + pal_g(k) - bg + pal_b(k) - bb);
 +}
- 
+
 -   for (int p = 0; p < 16; p++) {
 -      if (transparent && g_t[p])
 -         continue;
@@ -777,7 +778,7 @@ index 10a0797..1afb88f 100644
 +{
 +   uint h0 = flip != 0 ? HM_T : HM_L;
 +   uint h1 = flip != 0 ? HM_B : HM_R;
- 
+
     /* 5-bit endpoints and their delta. */
 -   int r0 = clamp(rnd(F(sr0) * 31.0 / (255.0 * F(n0))), 0, 31);
 -   int g0 = clamp(rnd(F(sg0) * 31.0 / (255.0 * F(n0))), 0, 31);
@@ -813,10 +814,10 @@ index 10a0797..1afb88f 100644
        er0 = ir0 * 17; eg0 = ig0 * 17; eb0 = ib0 * 17;
        er1 = ir1 * 17; eg1 = ig1 * 17; eb1 = ib1 * 17;
        b0w = U((ir0 << 4) | ir1);
-@@ -266,19 +680,20 @@ etc_try_flip(int flip, bool punch_fmt, bool transparent)
+@@ -266,18 +680,19 @@ etc_try_flip(int flip, bool punch_fmt, bool transparent)
        b2w = U((ib0 << 4) | ib1);
     }
- 
+
 -   int err = etc_sub_search(0, flip, er0, eg0, eb0, transparent);
 +   int err = etc_sub(h0, tm, er0, eg0, eb0, transparent, opts);
     int t0 = g_sub_t;
@@ -827,22 +828,21 @@ index 10a0797..1afb88f 100644
     int t1 = g_sub_t;
 -   bits |= g_sub_bits;
 +   uint map1 = g_sub_map;
- 
+
     /* Bit 1 of byte 3 is the diff bit, or the opaque bit for RGB8A1. */
     uint dbit = punch_fmt ? (transparent ? 0u : 2u) : (diff ? 2u : 0u);
     uint b3w = (U(t0) << 5) | (U(t1) << 2) | dbit | U(flip);
- 
+
     g_w0 = b0w | (b1w << 8) | (b2w << 16) | (b3w << 24);
 -   g_w1 = etc_pack_indices(bits);
 +   g_w1 = etc_pack_planes(etc_plane(map0, h0, 1u) | etc_plane(map1, h1, 1u),
 +                          etc_plane(map0, h0, 2u) | etc_plane(map1, h1, 2u));
     return err;
  }
- 
 @@ -300,91 +715,90 @@ etc_force_overflow(uint byte_v)
     return (v1 + v2 < 4u) ? (byte_v | 0x04u) : (byte_v | 0xe0u);
  }
- 
+
 -/* H mode: two 444 base colours +- a distance. Seeds the two colours with
 - * the BC colour index groups (endpoint 0 side, endpoint 1 side). */
 +/* Largest luma offset (x3) for H distance i: 3 (d_i + d_i+1) / 2. */
@@ -874,7 +874,7 @@ index 10a0797..1afb88f 100644
 +   int na = w00 + w01 + w02 + w03, nb = w10 + w11 + w12 + w13;
 +   if (na == 0 || nb == 0)
        return BIG_ERR;
- 
+
 -   int q0r = clamp(rnd(F(s0r) * 15.0 / (255.0 * F(n0))), 0, 15);
 -   int q0g = clamp(rnd(F(s0g) * 15.0 / (255.0 * F(n0))), 0, 15);
 -   int q0b = clamp(rnd(F(s0b) * 15.0 / (255.0 * F(n0))), 0, 15);
@@ -931,7 +931,7 @@ index 10a0797..1afb88f 100644
 -   if (best == BIG_ERR)
 +   if (v0 == v1)
        return BIG_ERR;
- 
+
 -   uint r1 = U(best_swap ? q1r : q0r), g1 = U(best_swap ? q1g : q0g),
 -        b1 = U(best_swap ? q1b : q0b);
 -   uint r2 = U(best_swap ? q0r : q1r), g2 = U(best_swap ? q0g : q1g),
@@ -956,7 +956,7 @@ index 10a0797..1afb88f 100644
 +              n3 * sq(u3 - d3);
 +      if (e < best) { best = e; di = i0 + j; }
 +   }
- 
+
 -   uint b0w = (r1 << 3) | (g1 >> 1);
 -   uint b1w = ((g1 & 1u) << 4) | (b1 & 8u) | ((b1 >> 1) & 3u);
 -   uint b2w = ((b1 & 1u) << 7) | (r2 << 3) | (g2 >> 1);
@@ -989,22 +989,22 @@ index 10a0797..1afb88f 100644
 +   uint b2w = ((b1q & 1u) << 7) | (r2q << 3) | (g2q >> 1);
 +   uint b3w = ((g2q & 1u) << 7) | (b2q << 3) | (((dib >> 2) & 1u) << 2) | 2u |
 +              ((dib >> 1) & 1u);
- 
+
     b0w = etc_no_overflow(b0w);
     b1w = etc_force_overflow(b1w);
- 
+
     g_w0 = b0w | (b1w << 8) | (b2w << 16) | (b3w << 24);
 -   g_w1 = etc_pack_indices(best_bits);
 -   return best;
 +   g_w1 = etc_pack_planes(etc_plane(map, HM_ALL, 1u), etc_plane(map, HM_ALL, 2u));
 +   return err;
  }
- 
+
  /* Planar mode: least-squares plane per channel, O/H/V in 676. */
 @@ -394,40 +808,58 @@ etc_planar_q(float v, int maxq)
     return clamp(rnd(v * F(maxq) / 255.0), 0, maxq);
  }
- 
+
 +/* Sum of (2x - 3) (columns) or (2y - 3) (rows) over the texels of m. */
  int
 -etc_planar_err(int o_r, int o_g, int o_b, int h_r, int h_g, int h_b, int v_r,
@@ -1023,7 +1023,7 @@ index 10a0797..1afb88f 100644
 +   return -3 * bitCount(m & 0x01010101u) - bitCount(m & 0x04040404u) +
 +          bitCount(m & 0x10101010u) + 3 * bitCount(m & 0x40404040u);
  }
- 
+
  int
 -etc_try_planar()
 +pos_y2(uint m)
@@ -1063,7 +1063,7 @@ index 10a0797..1afb88f 100644
 +              n1 * (r1 * r1 + gg1 * gg1 + bb1 * bb1) +
 +              n2 * (r2 * r2 + gg2 * gg2 + bb2 * bb2) +
 +              n3 * (r3 * r3 + gg3 * gg3 + bb3 * bb3);
- 
+
 -   for (int p = 0; p < 16; p++) {
 -      float dx = F(p & 3) - 1.5, dy = F(p >> 2) - 1.5;
 -      mr += F(g_r[p]); mg += F(g_g[p]); mb += F(g_b[p]);
@@ -1078,13 +1078,13 @@ index 10a0797..1afb88f 100644
     float ab = mb / 16.0 - 1.5 * (bxb + byb);
 +   float res = ss - (mr * mr + mg * mg + mb * mb) / 16.0 -
 +               (xr * xr + xg * xg + xb * xb + yr * yr + yg * yg + yb * yb) / 20.0;
- 
+
     uint ro = U(etc_planar_q(ar, 63)), go = U(etc_planar_q(ag, 127)),
          bo = U(etc_planar_q(ab, 63));
 @@ -438,11 +870,6 @@ etc_try_planar()
          gv = U(etc_planar_q(ag + 4.0 * byg, 127)),
          bv = U(etc_planar_q(ab + 4.0 * byb, 63));
- 
+
 -   int err = etc_planar_err(
 -      I((ro << 2) | (ro >> 4)), I((go << 1) | (go >> 6)), I((bo << 2) | (bo >> 4)),
 -      I((rh << 2) | (rh >> 4)), I((gh << 1) | (gh >> 6)), I((bh << 2) | (bh >> 4)),
@@ -1094,13 +1094,13 @@ index 10a0797..1afb88f 100644
     uint b1w = ((go & 63u) << 1) | (bo >> 5);
     uint b2w = (((bo >> 3) & 3u) << 3) | ((bo >> 1) & 3u);
 @@ -458,118 +885,356 @@ etc_try_planar()
- 
+
     g_w0 = b0w | (b1w << 8) | (b2w << 16) | (b3w << 24);
     g_w1 = b4w | (b5w << 8) | (b6w << 16) | (b7w << 24);
 -   return err;
 +   return I(max(res, 0.0) + PLANAR_Q_ERR);
  }
- 
+
 -/* ETC2 RGB8 / RGB8A1 block for g_r/g_g/g_b (g_t, g_grp). Result in
 - * g_w0/g_w1. */
 -void
@@ -1177,7 +1177,7 @@ index 10a0797..1afb88f 100644
     g_w1 = w1;
 +   return best;
  }
- 
+
 -/* EAC block for g_v. kind 0: ETC2 alpha (0..255), 1: R11 (0..2047),
 - * 2: signed R11 (-1023..1023). Result in g_w0/g_w1. */
 +/* ============================ EAC ============================ */
@@ -1212,7 +1212,7 @@ index 10a0797..1afb88f 100644
 +   return k < 4 ? (k < 2 ? (k == 0 ? g_pv0 : g_pv1) : (k == 2 ? g_pv2 : g_pv3))
 +                : (k < 6 ? (k == 4 ? g_pv4 : g_pv5) : (k == 6 ? g_pv6 : g_pv7));
  }
- 
+
 -void
 -eac_encode(int kind, uint opts)
 +int
@@ -1348,7 +1348,7 @@ index 10a0797..1afb88f 100644
 +      num += pv_n(k) * (pv(k) - c0 - eac_qmod(q) * step);
     }
 +   int base = clamp(rnd(F(num) / F(16 * sc)), eac_bmin(kind), eac_bmax(kind));
- 
+
 -   int scale = kind == 0 ? 1 : 8;
 -   int bmin = kind == 2 ? -127 : 0;
 -   int bmax = kind == 2 ? 127 : 255;
@@ -1504,7 +1504,7 @@ index 10a0797..1afb88f 100644
 +   g_sub_t = err;
 +   return tm;
 +}
- 
+
 -   /* Bytes: base, mult << 4 | table, then the 48 index bits big-endian. */
 -   uint b0w = U(best_base) & 0xffu;
 -   uint b1w = (U(best_mult) << 4) | U(best_t);
@@ -1535,12 +1535,12 @@ index 10a0797..1afb88f 100644
 +          ((ihi & 0xffu) << 24);
 +   g_w1 = bswap32(ilo);
  }
- 
+
  /* ---- BC decoders (same arithmetic as the exact decode shaders) ---- */
 @@ -580,7 +1245,8 @@ unorm8(float f)
     return clamp(rnd(f * 255.0), 0, 255);
  }
- 
+
 -/* BC1 colour block (words c0, c1) into g_r/g_g/g_b/g_t/g_grp. */
 +/* BC1 colour block (words c0, c1): every palette entry is the expression
 + * the per-texel exact decode evaluates. */
@@ -1550,7 +1550,7 @@ index 10a0797..1afb88f 100644
 @@ -591,36 +1257,37 @@ bc_decode_color(uint c0w, uint c1w, bool four)
     float r1 = F((e1 >> 11) & 31u) / 31.0, g1 = F((e1 >> 5) & 63u) / 63.0,
           b1 = F(e1 & 31u) / 31.0;
- 
+
 -   for (int p = 0; p < 16; p++) {
 -      int bits = I((c1w >> U(2 * p)) & 3u);
 -      float r, g, b;
@@ -1595,7 +1595,7 @@ index 10a0797..1afb88f 100644
 +   g_grp = opaque ? 0xau : 0xeu;
 +   g_c3t = !opaque;
  }
- 
+
  /* RGTC/BC3 alpha channel (words a0, a1) as floats in [0, 1] / [-1, 1],
   * converted to the EAC domain of 'kind'. */
 +int
@@ -1614,7 +1614,7 @@ index 10a0797..1afb88f 100644
 @@ -634,80 +1301,98 @@ bc_decode_rgtc(uint a0w, uint a1w, bool snorm, int kind)
     }
     bool range7 = ep0 > ep1;
- 
+
 -   for (int p = 0; p < 16; p++) {
 -      int off = 16 + 3 * p;
 -      uint bits;
@@ -1651,7 +1651,7 @@ index 10a0797..1afb88f 100644
 +      g_pv6 = rgtc_out(snorm ? -1.0 : 0.0, kind);
 +      g_pv7 = rgtc_out(1.0, kind);
 +   }
- 
+
 -      if (kind == 0)
 -         g_v[p] = unorm8(res);
 -      else if (kind == 1)
@@ -1671,7 +1671,7 @@ index 10a0797..1afb88f 100644
 +   g_n1 = n1;
 +   g_six = !range7 && (n1 & 0xffff0000u) == 0u;
  }
- 
+
 -/* Transcode one BC block (w[0..3]) for 'mode'. Returns the ETC2/EAC words
 - * through g_out[]. */
 -GLOBAL uint g_out[4];
@@ -1682,7 +1682,7 @@ index 10a0797..1afb88f 100644
 +   bc_decode_rgtc(a0w, a1w, snorm, kind);
 +   eac_emit(eac_encode_pal(kind, opts));
 +}
- 
+
 +/* Transcode one BC block (w0..w3) for 'mode'. The ETC2/EAC words go to
 + * g_out0..3. */
  void
@@ -1742,7 +1742,7 @@ index 10a0797..1afb88f 100644
        }
     }
  }
- 
+
  #ifndef PANVK_BC_C_TEST
 +/* a + m0 * m1 for a 64-bit address a (arrays above 4 GiB). */
 +uvec2
@@ -1761,13 +1761,13 @@ index 10a0797..1afb88f 100644
 @@ -718,19 +1403,18 @@ main()
     if (x >= registers.bw || y >= registers.bh)
        return;
- 
+
 -   uint mode = registers.mode;
 -   uint nw = (mode == U(XC_BC1_RGB) || mode == U(XC_BC1_RGBA) ||
 -              mode == U(XC_BC4_U) || mode == U(XC_BC4_S)) ? 2u : 4u;
 +   bool wide = !(XC_MODE == U(XC_BC1_RGB) || XC_MODE == U(XC_BC1_RGBA) ||
 +                 XC_MODE == U(XC_BC4_U) || XC_MODE == U(XC_BC4_S));
- 
+
 -   InBuf ibuf = InBuf(registers.src);
 -   uint iw = (z * registers.src_slice_B + y * registers.src_row_B) / 4u +
 -             x * nw;
@@ -1782,10 +1782,10 @@ index 10a0797..1afb88f 100644
 +      w = In4(sa).data[x];
 +   else
 +      w = uvec4(In2(sa).data[x], 0u, 0u);
- 
+
 -   transcode_block(mode, w0, w1, w2, w3, registers.opts);
 +   transcode_block(XC_MODE, w.x, w.y, w.z, w.w, XC_OPTS);
- 
+
     /* U-interleaved: 4x4-block tiles stored linearly per tile row, blocks in
      * a tile at | y1 | x1^y1 | y0 | x0^y0 |. */
 @@ -738,15 +1422,13 @@ main()
@@ -1813,7 +1813,7 @@ index 10a0797..1afb88f 100644
  }
  #endif
 diff --git a/src/panfrost/vulkan/bc/panvk_bc_etc2_spv.h b/src/panfrost/vulkan/bc/panvk_bc_etc2_spv.h
-index 8dc0d55..07e8f09 100644
+index 8dc0d55cc6a32908b83307ebfc9eed92520a7ec6..07e8f09225cb10ee18d7e86bd6cfaa923cec4269 100644
 --- a/src/panfrost/vulkan/bc/panvk_bc_etc2_spv.h
 +++ b/src/panfrost/vulkan/bc/panvk_bc_etc2_spv.h
 @@ -1,2228 +1,4755 @@
@@ -8791,7 +8791,7 @@ index 8dc0d55..07e8f09 100644
 +	0x0000176f,0x0004003d,0x00000145,0x00001771,0x00000148,0x000200fe,0x00001771,0x00010038
  };
 diff --git a/src/panfrost/vulkan/csf/panvk_cmd_buffer.h b/src/panfrost/vulkan/csf/panvk_cmd_buffer.h
-index c2bcdca..34b446b 100644
+index 7a28efc2405da779ff43e8fce33719cfa6adc9b1..06888eb15c3d1426b627563d044599b87ab422ae 100644
 --- a/src/panfrost/vulkan/csf/panvk_cmd_buffer.h
 +++ b/src/panfrost/vulkan/csf/panvk_cmd_buffer.h
 @@ -642,6 +642,10 @@ struct panvk_cmd_buffer {
@@ -8803,39 +8803,39 @@ index c2bcdca..34b446b 100644
 +    * when the command buffer is reset or freed. */
 +   struct util_dynarray bc_timing;
  };
- 
+
  struct panvk_vmr_segment {
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c
-index 659cfd6..5be7d79 100644
+index 905e418af0f148e1250021d4b279df3040b78ae3..3eacd48474f7dcbab20e6c2429a176b922fece0e 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c
-@@ -1069,6 +1069,9 @@ panvk_reset_cmdbuf(struct vk_command_buffer *vk_cmdbuf,
- 
+@@ -1070,6 +1070,9 @@ panvk_reset_cmdbuf(struct vk_command_buffer *vk_cmdbuf,
+
     vk_command_buffer_reset(&cmdbuf->vk);
- 
+
 +   /* Not pending any more: BC timestamps are final. */
 +   panvk_per_arch(cmd_bc_release)(cmdbuf);
 +
     panvk_pool_reset(&cmdbuf->cs_pool);
     panvk_pool_reset(&cmdbuf->desc_pool);
     panvk_pool_reset(&cmdbuf->tls_pool);
-@@ -1104,6 +1107,8 @@ panvk_destroy_cmdbuf(struct vk_command_buffer *vk_cmdbuf)
+@@ -1105,6 +1108,8 @@ panvk_destroy_cmdbuf(struct vk_command_buffer *vk_cmdbuf)
     for (uint32_t i = 0; i < ARRAY_SIZE(cmdbuf->state.cs); i++)
        cs_builder_fini(&cmdbuf->state.cs[i].builder);
- 
+
 +   panvk_per_arch(cmd_bc_release)(cmdbuf);
 +   util_dynarray_fini(&cmdbuf->bc_timing);
     util_dynarray_fini(&cmdbuf->vmr_segs);
     panvk_pool_cleanup(&cmdbuf->cs_pool);
     panvk_pool_cleanup(&cmdbuf->desc_pool);
 diff --git a/src/panfrost/vulkan/panvk_device.h b/src/panfrost/vulkan/panvk_device.h
-index e90787b..e37f239 100644
+index fb2c5914df644a0269d6f869330e605c6413b2cd..1f1945ea97f2304ada098e345b9f75be552257de 100644
 --- a/src/panfrost/vulkan/panvk_device.h
 +++ b/src/panfrost/vulkan/panvk_device.h
-@@ -82,6 +82,15 @@ struct panvk_device {
- 
+@@ -82,5 +82,14 @@ struct panvk_device {
+
     struct vk_meta_device meta;
- 
+
 +   /* BC emulation (csf-v11/200): PANVK_DEBUG=bc_timing GPU timestamps,
 +    * under the lock in panvk_vX_cmd_meta.c. */
 +   struct {
@@ -8847,11 +8847,10 @@ index e90787b..e37f239 100644
 +
     /* Bound in place of a missing FS so the depth bounds test still runs. */
     struct panvk_shader *depth_bounds_fs;
- 
 @@ -353,6 +362,10 @@ panvk_per_arch(create_device)(struct panvk_physical_device *physical_device,
  void panvk_per_arch(destroy_device)(struct panvk_device *device,
                                      const VkAllocationCallbacks *pAllocator);
- 
+
 +/* Device teardown of the BC emulation state (csf-v11/200), then of the
 + * vk_meta device (it replaces panvk_meta_cleanup() in destroy_device). */
 +void panvk_per_arch(device_bc_finish)(struct panvk_device *dev);
@@ -8860,19 +8859,18 @@ index e90787b..e37f239 100644
  panvk_common_check_status(struct panvk_device *dev)
  {
 diff --git a/src/panfrost/vulkan/panvk_instance.c b/src/panfrost/vulkan/panvk_instance.c
-index a0c9bd1..69e1914 100644
+index 3cca3ec3fe71c52e84de2466834155cd5b3dc5b2..f56617982eba59d5cdb649412dd4c7bc7ffbf88e 100644
 --- a/src/panfrost/vulkan/panvk_instance.c
 +++ b/src/panfrost/vulkan/panvk_instance.c
-@@ -67,6 +67,7 @@ static const struct debug_control panvk_debug_options[] = {
+@@ -67,5 +67,6 @@ static const struct debug_control panvk_debug_options[] = {
     {"robust_ssbo_vec", PANVK_DEBUG_ROBUST_SSBO_VEC},
     {"bc_compute", PANVK_DEBUG_BC_COMPUTE},
     {"bc_wide", PANVK_DEBUG_BC_WIDE},
 +   {"bc_timing", PANVK_DEBUG_BC_TIMING},
     {NULL, 0},
  };
- 
 diff --git a/src/panfrost/vulkan/panvk_instance.h b/src/panfrost/vulkan/panvk_instance.h
-index 3a51098..3adbf76 100644
+index 3a51098bc2337fb705bc5e4530276058a88da0ad..3adbf76c60e8eb915b3e15ea03a12dc34d480aee 100644
 --- a/src/panfrost/vulkan/panvk_instance.h
 +++ b/src/panfrost/vulkan/panvk_instance.h
 @@ -42,6 +42,7 @@ enum panvk_debug_flags {
@@ -8881,14 +8879,14 @@ index 3a51098..3adbf76 100644
     PANVK_DEBUG_BC_WIDE = 1 << 27,
 +   PANVK_DEBUG_BC_TIMING = 1 << 29,
  };
- 
+
  extern uint64_t panvk_debug;
 diff --git a/src/panfrost/vulkan/panvk_meta.h b/src/panfrost/vulkan/panvk_meta.h
-index 6313b96..3d13c58 100644
+index 6313b9651f3faf5bba97bfe58ff167239bd397fb..3d13c58a0f3a2ab92d305a9fc37d440cc00f629a 100644
 --- a/src/panfrost/vulkan/panvk_meta.h
 +++ b/src/panfrost/vulkan/panvk_meta.h
 @@ -200,4 +200,10 @@ struct panvk_cmd_buffer;
- 
+
  void panvk_per_arch(cmd_bc_decode_zero_initialized)(
     struct panvk_cmd_buffer *cmdbuf, const VkDependencyInfo *dep_info);
 +
@@ -8899,7 +8897,7 @@ index 6313b96..3d13c58 100644
 +#endif
  #endif
 diff --git a/src/panfrost/vulkan/panvk_vX_cmd_meta.c b/src/panfrost/vulkan/panvk_vX_cmd_meta.c
-index 529d7a2..2d0e6eb 100644
+index 4f6cb86e1a1949e26b74ea911e9554151370463e..4d933a96a8cfeed9673b7ccd13f661fba85b3a42 100644
 --- a/src/panfrost/vulkan/panvk_vX_cmd_meta.c
 +++ b/src/panfrost/vulkan/panvk_vX_cmd_meta.c
 @@ -885,6 +885,9 @@ bc_decode_region(struct panvk_cmd_buffer *cmdbuf, struct panvk_image *img,
@@ -8909,7 +8907,7 @@ index 529d7a2..2d0e6eb 100644
 +#include "util/os_misc.h"
 +#include "vk_enum_to_str.h"
 +#include <stdio.h>
- 
+
  struct panvk_bc_xcode_push {
     uint32_t src[2];
 @@ -897,8 +900,6 @@ struct panvk_bc_xcode_push {
@@ -8919,12 +8917,12 @@ index 529d7a2..2d0e6eb 100644
 -   uint32_t mode;
 -   uint32_t opts;
  };
- 
+
  /* XC_* in panvk_bc_etc2.comp. */
 @@ -930,9 +931,36 @@ bc_xcode_mode(VkFormat format)
     }
  }
- 
+
 +/* Transcoder workgroup size (csf-v11/200): PANVK_BC_LM_WG=<x>x<y>, default
 + * 8x8, x * y <= 256. A specialization constant of the shader. */
 +static void
@@ -8963,7 +8961,7 @@ index 529d7a2..2d0e6eb 100644
 @@ -947,14 +975,35 @@ get_bc_xcode_pipeline(struct panvk_device *dev, VkPipelineLayout *layout_out,
     if (result != VK_SUCCESS)
        return result;
- 
+
 -   const enum panvk_meta_object_key_type key =
 -      PANVK_META_OBJECT_KEY_BC_XCODE_SHADER;
 +   struct {
@@ -8982,7 +8980,7 @@ index 529d7a2..2d0e6eb 100644
        *pipeline_out = cached;
        return VK_SUCCESS;
     }
- 
+
 +   const VkSpecializationMapEntry spec_map[4] = {
 +      {.constantID = 0, .offset = offsetof(__typeof__(key), wg[0]), .size = 4},
 +      {.constantID = 1, .offset = offsetof(__typeof__(key), wg[1]), .size = 4},
@@ -8998,13 +8996,7 @@ index 529d7a2..2d0e6eb 100644
     const VkShaderModuleCreateInfo module_info = {
        .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
        .codeSize = sizeof(panvk_bc_etc2_spv),
-@@ -961,12 +1010,13 @@ get_bc_xcode_pipeline(struct panvk_device *dev, VkPipelineLayout *layout_out,
-       .pCode = panvk_bc_etc2_spv,
-    };
-    const VkComputePipelineCreateInfo info = {
-       .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
-       .stage = {
-          .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+@@ -967,6 +1016,7 @@ get_bc_xcode_pipeline(struct panvk_device *dev, VkPipelineLayout *layout_out,
           .pNext = &module_info,
           .stage = VK_SHADER_STAGE_COMPUTE_BIT,
           .pName = "main",
@@ -9013,7 +9005,7 @@ index 529d7a2..2d0e6eb 100644
        .layout = *layout_out,
     };
 @@ -999,7 +1049,8 @@ bc_xcode_region(struct panvk_cmd_buffer *cmdbuf, struct panvk_image *img,
- 
+
     VkPipelineLayout layout;
     VkPipeline pipeline;
 -   VkResult result = get_bc_xcode_pipeline(dev, &layout, &pipeline);
@@ -9029,7 +9021,7 @@ index 529d7a2..2d0e6eb 100644
 -      .mode = bc_xcode_mode(img->vk.format),
 -      .opts = panvk_bc_lm_opts(),
     };
- 
+
     disp->CmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
     disp->CmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0,
                            sizeof(push), &push);
@@ -9039,12 +9031,12 @@ index 529d7a2..2d0e6eb 100644
 +   disp->CmdDispatch(cmd, DIV_ROUND_UP(bw, wg[0]), DIV_ROUND_UP(bh, wg[1]),
 +                     layers);
  }
- 
+
  /* All-zero BC blocks for the decode of a bc_no_raw image leaving
 @@ -1046,6 +1098,167 @@ bc_zero_src(struct panvk_cmd_buffer *cmdbuf, const struct panvk_image *img)
     return (struct bc_decode_src){.addr = ptr.gpu};
  }
- 
+
 +/* PANVK_DEBUG=bc_timing (csf-v11/200): GPU time of every BC upload / copy
 + * (raw copy + decode or transcode), from two ALL_COMMANDS timestamps in a
 + * device-wide query pool. The pairs are read back when the command buffer
@@ -9214,7 +9206,7 @@ index 529d7a2..2d0e6eb 100644
  {
     VK_FROM_HANDLE(panvk_image, bc_img, pCopyMemoryInfo->image);
 +   const VkDeviceMemoryImageCopyKHR *r0 = &pCopyMemoryInfo->pRegions[0];
- 
+
     if (bc_img->bc_gfx) {
        VK_FROM_HANDLE(panvk_cmd_buffer, cmdbuf, commandBuffer);
 @@ -1190,6 +1404,7 @@ panvk_per_arch(CmdCopyMemoryToImageKHR)(
@@ -9222,10 +9214,10 @@ index 529d7a2..2d0e6eb 100644
        const uint32_t blk_B = vk_format_get_blocksize(bc_img->vk.format);
        const bool xcode = bc_img->bc_lowmem == 1;
 +      const uint32_t timing = bc_timing_begin(cmdbuf);
- 
+
        /* bc_no_raw images keep no raw blocks: only the shadow is written. */
        if (!bc_img->bc_no_raw)
-@@ -1226,12 +1441,18 @@ panvk_per_arch(CmdCopyMemoryToImageKHR)(
+@@ -1226,11 +1441,17 @@ panvk_per_arch(CmdCopyMemoryToImageKHR)(
           meta_compute_end(cmdbuf, &csave);
        else
           meta_gfx_end(cmdbuf, &save);
@@ -9236,15 +9228,14 @@ index 529d7a2..2d0e6eb 100644
 +                    xcode ? BC_TIMING_XCODE : BC_TIMING_DECODE);
        return;
     }
- 
+
     if (bc_img->bc_emul) {
        VK_FROM_HANDLE(panvk_cmd_buffer, cmdbuf, commandBuffer);
        struct panvk_cmd_meta_compute_save_ctx save = {0};
 +      const uint32_t timing = bc_timing_begin(cmdbuf);
- 
+
        copy_memory_to_image_raw(commandBuffer, pCopyMemoryInfo);
- 
-@@ -1242,6 +1463,11 @@ panvk_per_arch(CmdCopyMemoryToImageKHR)(
+@@ -1242,5 +1463,10 @@ panvk_per_arch(CmdCopyMemoryToImageKHR)(
                            r->imageExtent);
        }
        meta_compute_end(cmdbuf, &save);
@@ -9255,11 +9246,10 @@ index 529d7a2..2d0e6eb 100644
 +                    BC_TIMING_DECODE);
        return;
     }
- 
 @@ -1559,9 +1785,34 @@ bc_copy_image_no_raw(struct panvk_cmd_buffer *cmdbuf,
     STACK_ARRAY_FINISH(srcs);
  }
- 
+
 +static void cmd_copy_image(VkCommandBuffer commandBuffer,
 +                           const VkCopyImageInfo2 *pCopyImageInfo);
 +
@@ -9292,7 +9282,7 @@ index 529d7a2..2d0e6eb 100644
     VK_FROM_HANDLE(panvk_image, bc_src, pCopyImageInfo->srcImage);
     VK_FROM_HANDLE(panvk_image, bc_dst, pCopyImageInfo->dstImage);
 diff --git a/src/panfrost/vulkan/panvk_vX_device.c b/src/panfrost/vulkan/panvk_vX_device.c
-index 17b3987..1e3521b 100644
+index 8b66c938b909e9b7c762f4db79bf105eb7e3e435..e1bc35ca8046e5dc2fb8424f4c15be2d89c166e6 100644
 --- a/src/panfrost/vulkan/panvk_vX_device.c
 +++ b/src/panfrost/vulkan/panvk_vX_device.c
 @@ -945,7 +945,7 @@ panvk_per_arch(destroy_device)(struct panvk_device *device,

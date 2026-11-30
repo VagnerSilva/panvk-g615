@@ -15,20 +15,22 @@ Purpose: make PANVK_DEBUG=trace usable on kbase
 
 Tested GPU: Mali-G615 MC6 (Poco X6 Pro)
 Tested Kbase UAPI: CSF 1.21 (MediaTek)
-Mesa base range: 5a07217f034b (26.3.0-devel)
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Validation test: PanProbe 17/17 with MESA_DEBUG=1 PANVK_DEBUG=trace and without
 
 Generated-by: LLM
 ---
 
+Rebase notes: historical validation predates this pin; runtime not revalidated.
+
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
-index 4e5265a..3711c0f 100644
+index ea4fb2f828244f94e3411655e7c8d8da15f0676d..9e6f4185d0033b46443c6926f0d8651dfeffe176 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
 @@ -2825,6 +2825,35 @@ panvk_queue_submit_init_signals(struct panvk_queue_submit *submit,
     }
  }
- 
+
 +/* If we're tracing, reset the desc ringbufs and the CS tracebufs before each
 + * submission (tracing forces synchronous submits, so nothing is in flight).
 + * Without the reset on kbase, every submit re-decoded all earlier traces:
@@ -64,7 +66,7 @@ index 4e5265a..3711c0f 100644
 @@ -2924,6 +2953,8 @@ panvk_queue_submit_ioctl_kbase(struct panvk_queue_submit *submit,
           return result;
     }
- 
+
 +   reset_trace_bufs(queue);
 +
     /* Flush pending synchronization requests before submitting the job, to
@@ -73,7 +75,7 @@ index 4e5265a..3711c0f 100644
 @@ -3046,23 +3077,7 @@ panvk_queue_submit_ioctl(struct panvk_queue_submit *submit)
     struct panvk_gpu_queue *queue = submit->queue;
     int ret;
- 
+
 -   if (PANVK_DEBUG(TRACE)) {
 -      /* If we're tracing, we need to reset the desc ringbufs and the CS
 -       * tracebuf. */
@@ -92,6 +94,6 @@ index 4e5265a..3711c0f 100644
 -      }
 -   }
 +   reset_trace_bufs(queue);
- 
+
     /* Flush pending synchronization requests before submitting the job, to
      * make sure things are GPU-visible. */

@@ -5,63 +5,97 @@ Purpose: panvk: build only v11 and reject non-CSF Kbase devices
 Source/Reference: Mesa 13baeb70c066a9f82d2bcfb29f06e4865212affa and the retired JM patch inventory.
 Tested GPU: not run for this extracted series (target: Mali-G615).
 Tested Kbase UAPI: not run for this extracted series (target: CSF 1.21).
-Mesa base range: 27.0.0-devel (13baeb70c066a9f82d2bcfb29f06e4865212affa).
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Dependencies: preceding G615 profile patches in scripts/apply-patches.sh.
 Validation test: G615 host regressions, strict replay, Android and glibc builds.
 
+F2 rebase: reject unbuilt architectures in the optional DRM discovery path
+before the v11-only dispatch. Shared compiler and model targets remain intact.
+
+Rebase notes: historical validation predates this pin; runtime not revalidated.
+
+diff --git a/src/panfrost/lib/kmod/kbase_kmod.c b/src/panfrost/lib/kmod/kbase_kmod.c
+index 8888de5e0dcb48aae4f663aa1aa3fe7c21913af8..dfd6c3873712c0a4cc7c9f7a4b66e320c7d88797 100644
+--- a/src/panfrost/lib/kmod/kbase_kmod.c
++++ b/src/panfrost/lib/kmod/kbase_kmod.c
+@@ -2412,3 +2412,12 @@ const struct pan_kmod_ops kbase_kmod_ops = {
+    .query_timestamp        = kbase_kmod_query_timestamp,
+    .bo_set_label           = kbase_kmod_bo_set_label,
+ };
++
++bool
++kbase_kmod_is_csf(const struct pan_kmod_dev *dev)
++{
++   assert(dev->ops == &kbase_kmod_ops);
++   const struct kbase_kmod_dev *kbase_dev =
++      container_of(dev, const struct kbase_kmod_dev, base);
++   return kbase_dev->is_csf;
++}
+diff --git a/src/panfrost/lib/kmod/kbase_kmod.h b/src/panfrost/lib/kmod/kbase_kmod.h
+index b6dbfb26586346c6602f5c3abeb75ead56479d76..fdb9b02c32fd5e1cbb3925c845540325b2a5f978 100644
+--- a/src/panfrost/lib/kmod/kbase_kmod.h
++++ b/src/panfrost/lib/kmod/kbase_kmod.h
+@@ -142,6 +142,8 @@ uint64_t kbase_kmod_alias_create(struct pan_kmod_dev *dev, uint64_t bo_va,
+ void kbase_kmod_alias_destroy(struct pan_kmod_dev *dev, uint64_t va,
+                               uint64_t size, uint32_t nents);
+
++bool kbase_kmod_is_csf(const struct pan_kmod_dev *dev);
++
+ #if defined(__cplusplus)
+ } // extern "C"
+ #endif
 diff --git a/src/panfrost/vulkan/meson.build b/src/panfrost/vulkan/meson.build
-index 12661b10e508b830eeda9eaa0a2361cb18efd1bb..69ad3d64e007581ed41b4819e1e803b6682d56cb 100644
+index 94aeb91cb61b8afd49a583660d070489790657b3..1238c485247fff6e34d1a50e7b528028a7e2304a 100644
 --- a/src/panfrost/vulkan/meson.build
 +++ b/src/panfrost/vulkan/meson.build
-@@ -72,21 +72,21 @@
+@@ -72,21 +72,21 @@ panvk_deps = []
  panvk_flags = []
  panvk_per_arch_libs = []
- 
+
 -bifrost_archs = [6, 7]
 +bifrost_archs = []
  bifrost_inc_dir = ['bifrost']
  bifrost_files = [
    'bifrost/panvk_vX_meta_desc_copy.c',
  ]
- 
+
 -valhall_archs = [9, 10, 11]
 +valhall_archs = [11]
  valhall_inc_dir = ['valhall']
  valhall_files = []
- 
+
 -fifthgen_archs = [12, 13, 14]
 +fifthgen_archs = []
  fifthgen_inc_dir = ['fifthgen']
  fifthgen_files = []
- 
+
 -jm_archs = [6, 7]
 +jm_archs = []
  jm_inc_dir = ['jm']
  jm_files = [
    'jm/panvk_vX_cmd_buffer.c',
-@@ -99,7 +99,7 @@
+@@ -99,7 +99,7 @@ jm_files = [
    'jm/panvk_vX_gpu_queue.c',
  ]
- 
+
 -csf_archs = [10, 11, 12, 13, 14]
 +csf_archs = [11]
  csf_inc_dir = ['csf']
  csf_files = [
    'csf/panvk_gpu_prerast.c',
-@@ -144,7 +144,7 @@
+@@ -144,6 +144,6 @@ common_per_arch_files = [
    sha1_h,
  ]
- 
+
 -foreach arch : [6, 7, 10, 11, 12, 13, 14]
 +foreach arch : [11]
    per_arch_files = common_per_arch_files
    inc_panvk_per_arch = []
- 
 diff --git a/src/panfrost/vulkan/panvk_macros.h b/src/panfrost/vulkan/panvk_macros.h
 index 3052c0c05613006eae12e27ce0fbd19e39f120ce..eabe3f5ba1e7ca51b9342891a8de5c367b8fefa1 100644
 --- a/src/panfrost/vulkan/panvk_macros.h
 +++ b/src/panfrost/vulkan/panvk_macros.h
-@@ -46,26 +46,8 @@
+@@ -46,27 +46,9 @@ panvk_catch_indirect_alloc_failure(VkResult error)
  #define panvk_arch_dispatch(arch, name, ...)                                   \
     do {                                                                        \
        switch (arch) {                                                          \
@@ -76,7 +110,7 @@ index 3052c0c05613006eae12e27ce0fbd19e39f120ce..eabe3f5ba1e7ca51b9342891a8de5c36
 -         break;                                                                \
        case 11:                                                                 \
           panvk_arch_name(name, v11)(__VA_ARGS__);                              \
--         break;                                                                \
+          break;                                                                \
 -      case 12:                                                                 \
 -         panvk_arch_name(name, v12)(__VA_ARGS__);                              \
 -         break;                                                                \
@@ -85,10 +119,11 @@ index 3052c0c05613006eae12e27ce0fbd19e39f120ce..eabe3f5ba1e7ca51b9342891a8de5c36
 -         break;                                                                \
 -      case 14:                                                                 \
 -         panvk_arch_name(name, v14)(__VA_ARGS__);                              \
-          break;                                                                \
+-         break;                                                                \
        default:                                                                 \
           UNREACHABLE("Unsupported architecture");                              \
-@@ -75,26 +57,8 @@
+       }                                                                        \
+@@ -75,27 +57,9 @@ panvk_catch_indirect_alloc_failure(VkResult error)
  #define panvk_arch_dispatch_ret(arch, name, ret, ...)                          \
     do {                                                                        \
        switch (arch) {                                                          \
@@ -103,7 +138,7 @@ index 3052c0c05613006eae12e27ce0fbd19e39f120ce..eabe3f5ba1e7ca51b9342891a8de5c36
 -         break;                                                                \
        case 11:                                                                 \
           ret = panvk_arch_name(name, v11)(__VA_ARGS__);                        \
--         break;                                                                \
+          break;                                                                \
 -      case 12:                                                                 \
 -         ret = panvk_arch_name(name, v12)(__VA_ARGS__);                        \
 -         break;                                                                \
@@ -112,17 +147,18 @@ index 3052c0c05613006eae12e27ce0fbd19e39f120ce..eabe3f5ba1e7ca51b9342891a8de5c36
 -         break;                                                                \
 -      case 14:                                                                 \
 -         ret = panvk_arch_name(name, v14)(__VA_ARGS__);                        \
-          break;                                                                \
+-         break;                                                                \
        default:                                                                 \
           UNREACHABLE("Unsupported architecture");                              \
+       }                                                                        \
 diff --git a/src/panfrost/vulkan/panvk_physical_device.c b/src/panfrost/vulkan/panvk_physical_device.c
-index 758faab61eca8303ace9695a08cae1c622b278f6..70b0a92da891435a904f23d8b4dce2619b02bb82 100644
+index fec33d3e42eb8c6547bed41c961546b4122ed823..11827e0bcd3199bbbf51b41db64b81d40689aed0 100644
 --- a/src/panfrost/vulkan/panvk_physical_device.c
 +++ b/src/panfrost/vulkan/panvk_physical_device.c
-@@ -76,13 +76,7 @@
+@@ -78,13 +78,7 @@
     void panvk_v##_ver##_destroy_device(                                        \
        struct panvk_device *device, const VkAllocationCallbacks *pAllocator)
- 
+
 -PER_ARCH_FUNCS(6);
 -PER_ARCH_FUNCS(7);
 -PER_ARCH_FUNCS(10);
@@ -130,13 +166,26 @@ index 758faab61eca8303ace9695a08cae1c622b278f6..70b0a92da891435a904f23d8b4dce261
 -PER_ARCH_FUNCS(12);
 -PER_ARCH_FUNCS(13);
 -PER_ARCH_FUNCS(14);
- 
+
  static VkResult
  create_kmod_dev(struct panvk_physical_device *device,
-@@ -1370,9 +1364,10 @@
+@@ -1221,6 +1215,12 @@ panvk_physical_device_init(struct panvk_physical_device *device,
+       goto fail;
+    }
+
++   if (arch != 11) {
++      result = panvk_errorf(instance, VK_ERROR_INCOMPATIBLE_DRIVER,
++                            "Architecture v%u is not built in this ICD", arch);
++      goto fail;
++   }
++
+    switch (arch) {
+    case 6:
+    case 7:
+@@ -1376,9 +1376,10 @@ panvk_physical_device_init_kbase(struct panvk_physical_device *device,
        goto fail_kbase;
     }
- 
+
 -   if (!panvk_is_supported_kbase_model(device->model)) {
 +   if (!kbase_kmod_is_csf(device->kmod.dev) ||
 +       !panvk_is_supported_kbase_model(device->model)) {
@@ -146,33 +195,3 @@ index 758faab61eca8303ace9695a08cae1c622b278f6..70b0a92da891435a904f23d8b4dce261
                              device->model->gpu_prod_id);
        goto fail_kbase;
     }
-diff --git a/src/panfrost/lib/kmod/kbase_kmod.c b/src/panfrost/lib/kmod/kbase_kmod.c
-index 1e6b69aaf1756830d0f85825225d8a4009de12f6..052eb9c0196f6085d18f1039c7919b2a986e7c27 100644
---- a/src/panfrost/lib/kmod/kbase_kmod.c
-+++ b/src/panfrost/lib/kmod/kbase_kmod.c
-@@ -2403,3 +2403,12 @@
-    .query_timestamp        = kbase_kmod_query_timestamp,
-    .bo_set_label           = kbase_kmod_bo_set_label,
- };
-+
-+bool
-+kbase_kmod_is_csf(const struct pan_kmod_dev *dev)
-+{
-+   assert(dev->ops == &kbase_kmod_ops);
-+   const struct kbase_kmod_dev *kbase_dev =
-+      container_of(dev, const struct kbase_kmod_dev, base);
-+   return kbase_dev->is_csf;
-+}
-diff --git a/src/panfrost/lib/kmod/kbase_kmod.h b/src/panfrost/lib/kmod/kbase_kmod.h
-index 8397d6964b8d93e3e080447960b091bd93fe3d81..4c7953ec3c32992fa34ed5a3fcc652eed30ba8ad 100644
---- a/src/panfrost/lib/kmod/kbase_kmod.h
-+++ b/src/panfrost/lib/kmod/kbase_kmod.h
-@@ -142,6 +142,8 @@
- void kbase_kmod_alias_destroy(struct pan_kmod_dev *dev, uint64_t va,
-                               uint64_t size, uint32_t nents);
- 
-+bool kbase_kmod_is_csf(const struct pan_kmod_dev *dev);
-+
- #if defined(__cplusplus)
- } // extern "C"
- #endif

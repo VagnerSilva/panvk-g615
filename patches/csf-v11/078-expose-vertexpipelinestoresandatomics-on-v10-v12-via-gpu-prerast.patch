@@ -7,12 +7,14 @@ Purpose: Expose vertexPipelineStoresAndAtomics on v10-v12 by running vertex shad
 Source/Reference: local, work/mesa-vpsa2-final dx-vpsa2-final 61d58783ae1
 Tested GPU: Mali-G615 MC6 (0xb8a31030, PAN_ARCH 11)
 Tested Kbase UAPI: 1.21
-Mesa base range: 5a07217f034b3e50d8c7c7794f97a2df1742613b
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Dependencies: csf-v11/077
 Validation test: CTS dEQP-VK.glsl.atomic_operations.*_vertex* 66 Pass 0 Fail (was NotSupported); memory_model.message_passing.*vert* 320 Pass 0 Fail; binding_model.shader_access.*vertex* 2086 Pass 0 Fail; tests/dxvk/vulkan/vertex-stores 10/10 PASS
 
+Rebase notes: historical validation predates this pin; runtime not revalidated.
+
 diff --git a/src/panfrost/vulkan/csf/panvk_gpu_prerast.c b/src/panfrost/vulkan/csf/panvk_gpu_prerast.c
-index 60992fd87e9..090587b7c4d 100644
+index 60992fd87e9ae422c502a2ab7f8d5ee89ba794ff..090587b7c4df4d242330cf2d8940ed7993c43376 100644
 --- a/src/panfrost/vulkan/csf/panvk_gpu_prerast.c
 +++ b/src/panfrost/vulkan/csf/panvk_gpu_prerast.c
 @@ -79,8 +79,9 @@ panvk_per_arch(gpu_prerast_can_lower)(
@@ -28,39 +30,45 @@ index 60992fd87e9..090587b7c4d 100644
          (poly && !shader->polygon_compiled) ||
          (gs && (!gs->gpu_prerast.gs.kernel_compiled ||
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-index 56f40199713..04fe0b7241f 100644
+index c6ce14d4a01ad3c4b710e450032a3ea8331f8587..a7b36b9e98b506fea7a61d1c4932aeb5782d9d46 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-@@ -4794,6 +4794,18 @@ gpu_prerast_needed(const struct panvk_cmd_buffer *cmdbuf,
+@@ -5245,6 +5245,7 @@ gpu_prerast_needed(const struct panvk_cmd_buffer *cmdbuf,
+                    const struct panvk_draw_info *draw)
+ {
+    return !draw->gpu_prerast_generated &&
++          (PAN_ARCH == 11 || !cmdbuf->state.gfx.gs.shader) &&
+           ((PAN_ARCH == 11 &&
+             (draw->prim == MESA_PRIM_PATCHES || cmdbuf->state.gfx.gs.shader)) ||
+            gpu_prerast_xfb_active(cmdbuf) ||
+@@ -5252,6 +5253,16 @@ gpu_prerast_needed(const struct panvk_cmd_buffer *cmdbuf,
                PANVK_GPU_PRERAST_POLY_NONE);
  }
- 
-+/* VS stores and atomics run once per vertex through gpu_prerast. Draws it
-+ * cannot lower fall back to IDVS.
-+ */
+
 +static bool
 +gpu_prerast_wanted(const struct panvk_cmd_buffer *cmdbuf,
 +                   const struct panvk_draw_info *draw)
 +{
 +   return gpu_prerast_needed(cmdbuf, draw) ||
 +          (PAN_ARCH < 13 && !draw->gpu_prerast_generated &&
++           (PAN_ARCH == 11 || !cmdbuf->state.gfx.gs.shader) &&
 +           cmdbuf->state.gfx.vs.shader->gpu_prerast.has_side_effects);
 +}
 +
- /* Returns true if the draw was split into draws that fit the arena. */
  static bool
  gpu_prerast_split(struct panvk_cmd_buffer *cmdbuf,
-@@ -4874,6 +4886,8 @@ gpu_prerast_split(struct panvk_cmd_buffer *cmdbuf,
-        * vertex range, the kernels need a first-vertex/strip-end input for
-        * that.
-        */
+                   const struct panvk_draw_info *draw)
+@@ -5323,6 +5334,8 @@ gpu_prerast_split(struct panvk_cmd_buffer *cmdbuf,
+       align = overlap = 2;
+       break;
+    default:
 +      if (!gpu_prerast_needed(cmdbuf, draw))
 +         return false;
        gpu_prerast_unhandled("vertex count over the arena capacity");
        return true;
     }
-@@ -4885,6 +4899,8 @@ gpu_prerast_split(struct panvk_cmd_buffer *cmdbuf,
-     */
+@@ -5331,6 +5344,8 @@ gpu_prerast_split(struct panvk_cmd_buffer *cmdbuf,
+       max_verts > overlap ? (max_verts - overlap) / align * align : 0;
     if (!step || (overlap && draw->index.index_size &&
                   draw->index.restart_enable)) {
 +      if (!gpu_prerast_needed(cmdbuf, draw))
@@ -68,20 +76,20 @@ index 56f40199713..04fe0b7241f 100644
        gpu_prerast_unhandled("vertex count over the arena capacity");
        return true;
     }
-@@ -4929,7 +4945,7 @@ panvk_cmd_draw(struct panvk_cmd_buffer *cmdbuf, struct panvk_draw_info draw)
+@@ -5376,7 +5391,7 @@ panvk_cmd_draw(struct panvk_cmd_buffer *cmdbuf, struct panvk_draw_info draw)
        draw.pstats_counted = true;
     }
- 
+
 -   if (gpu_prerast_needed(cmdbuf, &draw) && gpu_prerast_split(cmdbuf, &draw))
 +   if (gpu_prerast_wanted(cmdbuf, &draw) && gpu_prerast_split(cmdbuf, &draw))
        return;
- 
+
     if (draw.indirect.buffer_dev_addr)
 diff --git a/src/panfrost/vulkan/panvk_vX_physical_device.c b/src/panfrost/vulkan/panvk_vX_physical_device.c
-index 5e6d037d1d3..66a11693d7e 100644
+index b2db170ff584d38544e887cda8ffb49400ef162a..b0033c97b5e37e465366f7b944120e01f36c71c1 100644
 --- a/src/panfrost/vulkan/panvk_vX_physical_device.c
 +++ b/src/panfrost/vulkan/panvk_vX_physical_device.c
-@@ -343,8 +343,10 @@ panvk_per_arch(get_physical_device_features)(
+@@ -345,8 +345,10 @@ panvk_per_arch(get_physical_device_features)(
        .occlusionQueryPrecise = true,
        .pipelineStatisticsQuery = PAN_ARCH >= 10,
        /* On v13+, the hardware isn't speculatively referencing to invalid
@@ -94,13 +102,13 @@ index 5e6d037d1d3..66a11693d7e 100644
           instance->drirc.misc.force_enable_shader_atomics,
        .fragmentStoresAndAtomics = true,
 diff --git a/src/panfrost/vulkan/panvk_vX_shader.c b/src/panfrost/vulkan/panvk_vX_shader.c
-index 074168afc5c..2dc8cd2bab2 100644
+index bed26c84032d3cb0502b25d09659593eb8eb3296..f0ffd39864f2da9764e97883ed630cb7e845eec8 100644
 --- a/src/panfrost/vulkan/panvk_vX_shader.c
 +++ b/src/panfrost/vulkan/panvk_vX_shader.c
-@@ -1173,6 +1173,45 @@ panvk_gpu_prerast_passthrough_nir(const nir_shader *source, uint64_t outputs,
+@@ -1266,6 +1266,45 @@ panvk_gpu_prerast_passthrough_nir(const nir_shader *source, uint64_t outputs,
     return b.shader;
  }
- 
+
 +static nir_def *
 +panvk_gpu_prerast_vs_is_restart(nir_builder *b)
 +{
@@ -143,7 +151,7 @@ index 074168afc5c..2dc8cd2bab2 100644
  static void
  panvk_gpu_prerast_emit_generated_records(nir_shader *nir)
  {
-@@ -1182,27 +1221,7 @@ panvk_gpu_prerast_emit_generated_records(nir_shader *nir)
+@@ -1275,27 +1314,7 @@ panvk_gpu_prerast_emit_generated_records(nir_shader *nir)
     nir_def *vertex = nir_channel(&b, gid, 0);
     nir_def *instance = nir_channel(&b, gid, 1);
     nir_def *params = load_sysval(&b, graphics, 64, gpu_prerast_params);
@@ -172,7 +180,7 @@ index 074168afc5c..2dc8cd2bab2 100644
     nir_def *verts = nir_load_global(
        &b, 1, 32,
        nir_iadd_imm(&b, params,
-@@ -3131,6 +3150,8 @@ panvk_compile_shader(struct panvk_device *dev,
+@@ -3246,6 +3265,8 @@ panvk_compile_shader(struct panvk_device *dev,
           info->nir->info.clip_distance_array_size;
        shader->gpu_prerast.io.cull_distance_array_size =
           info->nir->info.cull_distance_array_size;
@@ -181,15 +189,15 @@ index 074168afc5c..2dc8cd2bab2 100644
        shader->gpu_prerast.has_side_effects = info->nir->info.writes_memory;
     }
  #endif
-@@ -3161,6 +3182,7 @@ panvk_compile_shader(struct panvk_device *dev,
+@@ -3298,6 +3319,7 @@ panvk_compile_shader(struct panvk_device *dev,
           BITSET_TEST(state->dynamic, MESA_VK_DYNAMIC_RS_POLYGON_MODE);
        const bool want_prerast =
           PANVK_DEBUG(GPU_PRERAST) || info->nir->xfb_info ||
 +         (PAN_ARCH < 13 && info->nir->info.writes_memory) ||
-          (info->next_stage_mask & (VK_SHADER_STAGE_GEOMETRY_BIT |
-                                    VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT)) ||
-          (dev->vk.enabled_features.fillModeNonSolid &&
-@@ -3270,6 +3292,9 @@ panvk_compile_shader(struct panvk_device *dev,
+          (PAN_ARCH == 11 &&
+           (info->next_stage_mask & (VK_SHADER_STAGE_GEOMETRY_BIT |
+                                    VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT))) ||
+@@ -3409,6 +3431,9 @@ panvk_compile_shader(struct panvk_device *dev,
                                            nir_metadata_all, &out_types);
                 NIR_PASS(_, nir, pan_nir_lower_vs_inputs_poly);
                 NIR_PASS(_, nir, panvk_gpu_prerast_lower_vs_outputs);

@@ -4,12 +4,14 @@ Subject: [PATCH csf-v11 076] panvk: honour the geometry shader viewport index on
 Generated-by: LLM
 
 Purpose: Apply the geometry-shader-selected viewport transform and scissor in the gpu_prerast passthrough VS when multiViewport is used; biblioklept
-Source/Reference: local, work/mesa-p5 dx-p5 03a0a66f14d; rebased using historical local merge base cc03863af449b9535132b5121f477a7644f8427b and commit 258014ff85fdc3957d52cea1dffa870a81b6ff4d
+Source/Reference: local, work/mesa-p5 dx-p5 03a0a66f14d
 Tested GPU: Mali-G615 MC6 (0xb8a31030, PAN_ARCH 11)
 Tested Kbase UAPI: 1.21
-Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040 + csf-v11/075
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Dependencies: csf-v11/075
-Validation test: Historical CTS on prior Mesa base: dEQP-VK.draw.{renderpass,dynamic_rendering.*}.scissor.* 88 Pass 0 Fail (was 18 Fail); 6828-case draw/geometry/clipping sample 0 new Fail. Rebase: strict application, selected host tests, and four AArch64/glibc object compilations; full build and runtime/device validation not executed.
+Validation test: CTS dEQP-VK.draw.{renderpass,dynamic_rendering.*}.scissor.* 88 Pass 0 Fail (was 18 Fail); 6828-case draw/geometry/clipping sample 0 new Fail
+
+Rebase notes: historical validation predates this pin; runtime not revalidated.
 
 diff --git a/src/panfrost/compiler/bifrost/bifrost_nir.c b/src/panfrost/compiler/bifrost/bifrost_nir.c
 index ef11dd15bcfeaa865f22fef16ff5c63e817d777b..e3e2ae984e6a85df4556d5bf4e270a260aa8d504 100644
@@ -23,7 +25,7 @@ index ef11dd15bcfeaa865f22fef16ff5c63e817d777b..e3e2ae984e6a85df4556d5bf4e270a26
 +      if (!inputs->skip_viewport_transform)
 +         NIR_PASS(_, nir, nir_lower_viewport_transform);
        NIR_PASS(_, nir, nir_lower_point_size, 1.0, 0.0);
- 
+
        /* Copy varying format & Layout */
 diff --git a/src/panfrost/compiler/pan_compiler.h b/src/panfrost/compiler/pan_compiler.h
 index 58a02bbcf111635a2ff2d01d3a0be8503320dd19..50fb0b23bb2374047b5bff967ea372f68bed7833 100644
@@ -38,16 +40,16 @@ index 58a02bbcf111635a2ff2d01d3a0be8503320dd19..50fb0b23bb2374047b5bff967ea372f6
 +    */
 +   bool skip_viewport_transform;
     uint32_t view_mask;
- 
+
     /* Number of colour buffers gl_FragColor broadcasts to.  Only useful for
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-index 681ccb4b50243cc0ce8ca7f9665629eff5fc6b65..dc0544177c26ef96d310ecc66c99fdeaf907fbdf 100644
+index 78485e4adcaaf2803ce0cd2dd5da1deb2b78ed55..628662c2c88591be334d2869e7bdc17e8feec5ad 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
 @@ -1166,6 +1166,57 @@ prepare_blend(struct panvk_cmd_buffer *cmdbuf)
     return VK_SUCCESS;
  }
- 
+
 +static void
 +panvk_full_fb_box(const struct panvk_cmd_buffer *cmdbuf,
 +                  uint32_t *max_x, uint32_t *max_y)
@@ -181,12 +183,12 @@ index 681ccb4b50243cc0ce8ca7f9665629eff5fc6b65..dc0544177c26ef96d310ecc66c99fdea
 +            cfg.scissor_maximum_y = CLAMP(maxy, 0, UINT16_MAX);
 +         }
        }
- 
+
        struct mali_scissor_packed *scissor_box_ptr = &scissor_box;
 @@ -1205,38 +1286,46 @@ prepare_vp(struct panvk_cmd_buffer *cmdbuf)
                     *((uint64_t *)scissor_box_ptr));
     }
- 
+
 -   if (dyn_gfx_state_dirty(cmdbuf, VP_VIEWPORTS) ||
 -       dyn_gfx_state_dirty(cmdbuf, VP_DEPTH_CLIP_NEGATIVE_ONE_TO_ONE) ||
 -       dyn_gfx_state_dirty(cmdbuf, RS_DEPTH_CLIP_ENABLE) ||
@@ -354,12 +356,12 @@ index 681ccb4b50243cc0ce8ca7f9665629eff5fc6b65..dc0544177c26ef96d310ecc66c99fdea
 +            cfg.scissor_maximum_y = CLAMP(maxy, 0, UINT16_MAX);
 +         }
        }
- 
+
        struct mali_scissor_packed *scissor_box_ptr = &scissor_box;
 @@ -1296,14 +1413,15 @@ prepare_vp(struct panvk_cmd_buffer *cmdbuf)
                     *((uint64_t *)scissor_box_ptr));
     }
- 
+
 -   if (dyn_gfx_state_dirty(cmdbuf, VP_VIEWPORTS) ||
 -       dyn_gfx_state_dirty(cmdbuf, VP_DEPTH_CLIP_NEGATIVE_ONE_TO_ONE) ||
 -       dyn_gfx_state_dirty(cmdbuf, RS_DEPTH_CLIP_ENABLE) ||
@@ -386,7 +388,7 @@ index 833b5983753de465eca0935029879de8d151a75e..a728a70d18229d09362bc79cf5b56519
 @@ -287,6 +287,17 @@ struct panvk_cmd_graphics_state {
     BITSET_DECLARE(dirty, PANVK_CMD_GRAPHICS_DIRTY_STATE_COUNT);
  };
- 
+
 +#if PAN_ARCH >= 10
 +/* Geometry shader whose passthrough selects a viewport, or NULL. */
 +static inline const struct panvk_shader *
@@ -404,7 +406,7 @@ index 833b5983753de465eca0935029879de8d151a75e..a728a70d18229d09362bc79cf5b56519
 @@ -322,6 +333,49 @@ struct panvk_device_draw_context {
  };
  #endif
- 
+
 +/* dEQP-VK.draw.renderpass.inverted_depth_ranges.nodepthclamp_deltazero.
 + * A zero depth range flattens clip-space Z before the viewport clip.
 + */
@@ -458,7 +460,7 @@ index 73f655d8df3afc2b13a791afcc96b7633b5915ed..89c8064a59bb4f3a7e6b40da1b281f4d
 @@ -15,7 +15,7 @@
  #include "util/macros.h"
  #include "vulkan/vulkan_core.h"
- 
+
 -#define PANVK_GPU_PRERAST_ABI_VERSION 6
 +#define PANVK_GPU_PRERAST_ABI_VERSION 7
  #define PANVK_GPU_PRERAST_MAX_EXECUTION_BYTES (256ull * 1024 * 1024)
@@ -467,7 +469,7 @@ index 73f655d8df3afc2b13a791afcc96b7633b5915ed..89c8064a59bb4f3a7e6b40da1b281f4d
 @@ -98,6 +98,31 @@ struct panvk_gpu_prerast_record {
     uint32_t varying_data[];
  };
- 
+
 +/* Indexed by gl_ViewportIndex from the prerast passthrough. The scale and
 + * offset match nir_lower_viewport_transform. min/max are the exclusive
 + * window edges of viewport[i] intersected with scissor[i].
@@ -502,7 +504,7 @@ index 73f655d8df3afc2b13a791afcc96b7633b5915ed..89c8064a59bb4f3a7e6b40da1b281f4d
     bool xfb;
 +   uint8_t scissor_clip_loc;
  };
- 
+
  /* TCS/TES state the tessellation kernels need. The tessellation modes are
 diff --git a/src/panfrost/vulkan/panvk_shader.h b/src/panfrost/vulkan/panvk_shader.h
 index ac334f7691e4487c488b34193dd4596919af3243..9abbecbc90aacad5569ba874a81fe33c6e435b70 100644
@@ -514,7 +516,7 @@ index ac334f7691e4487c488b34193dd4596919af3243..9abbecbc90aacad5569ba874a81fe33c
     aligned_u64 gpu_prerast_tess;
 +   aligned_u64 gpu_prerast_viewports;
  #endif
- 
+
     struct {
 diff --git a/src/panfrost/vulkan/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/panvk_vX_cmd_draw.c
 index 265a1c88b413b3f9b3fd3b3de4009a8d0daaa51a..1942b00c256def22f43e33b24bbb5a26db6242e0 100644
@@ -523,7 +525,7 @@ index 265a1c88b413b3f9b3fd3b3de4009a8d0daaa51a..1942b00c256def22f43e33b24bbb5a26
 @@ -851,10 +851,85 @@ prepare_iam_sysvals(struct panvk_cmd_buffer *cmdbuf, BITSET_WORD *dirty_sysvals)
        set_gfx_sysval(cmdbuf, dirty_sysvals, iam[i], iam[i]);
  }
- 
+
 -/* This value has been selected to get
 - * dEQP-VK.draw.renderpass.inverted_depth_ranges.nodepthclamp_deltazero passing.
 - */
@@ -607,13 +609,13 @@ index 265a1c88b413b3f9b3fd3b3de4009a8d0daaa51a..1942b00c256def22f43e33b24bbb5a26
 +   set_gfx_sysval(cmdbuf, dirty_sysvals, gpu_prerast_viewports, ptr.gpu);
 +}
 +#endif
- 
+
  void
  panvk_per_arch(cmd_prepare_draw_sysvals)(struct panvk_cmd_buffer *cmdbuf,
 @@ -898,32 +973,6 @@ panvk_per_arch(cmd_prepare_draw_sysvals)(struct panvk_cmd_buffer *cmdbuf,
           &cmdbuf->vk.dynamic_graphics_state.vp;
        const VkViewport *viewport = &vp->viewports[0];
- 
+
 -      /* Doing the viewport transform in the vertex shader and then depth
 -       * clipping with the viewport depth range gets a similar result to
 -       * clipping in clip-space, but loses precision when the viewport depth
@@ -657,10 +659,10 @@ index 265a1c88b413b3f9b3fd3b3de4009a8d0daaa51a..1942b00c256def22f43e33b24bbb5a26
 -                     vp->depth_clip_negative_one_to_one ?
 -                        0.5f * (z_max - z_min) : z_max - z_min);
 +      set_gfx_sysval(cmdbuf, dirty_sysvals, viewport.scale.z, z_scale);
- 
+
        /* Upload the viewport offset. Defined as (ox, oy, oz) at the start of
         * section 24.5 ("Controlling the Viewport") of the Vulkan spec. At the
-@@ -954,12 +1003,14 @@ panvk_per_arch(cmd_prepare_draw_sysvals)(struct panvk_cmd_buffer *cmdbuf,
+@@ -954,11 +1003,13 @@ panvk_per_arch(cmd_prepare_draw_sysvals)(struct panvk_cmd_buffer *cmdbuf,
                       (0.5f * viewport->width) + viewport->x);
        set_gfx_sysval(cmdbuf, dirty_sysvals, viewport.offset.y,
                       (0.5f * viewport->height) + viewport->y);
@@ -668,20 +670,19 @@ index 265a1c88b413b3f9b3fd3b3de4009a8d0daaa51a..1942b00c256def22f43e33b24bbb5a26
 -                     vp->depth_clip_negative_one_to_one ?
 -                        0.5f * (z_min + z_max) : z_min);
 +      set_gfx_sysval(cmdbuf, dirty_sysvals, viewport.offset.z, z_offset);
- 
+
     }
- 
+
 +#if PAN_ARCH >= 10
 +   panvk_upload_prerast_viewports(cmdbuf, dirty_sysvals);
 +#endif
 +
     if (dyn_gfx_state_dirty(cmdbuf, INPUT_ATTACHMENT_MAP))
        prepare_iam_sysvals(cmdbuf, dirty_sysvals);
- 
-@@ -1043,6 +1094,20 @@ panvk_per_arch(cmd_prepare_draw_sysvals)(struct panvk_cmd_buffer *cmdbuf,
+@@ -1043,5 +1094,19 @@ panvk_per_arch(cmd_prepare_draw_sysvals)(struct panvk_cmd_buffer *cmdbuf,
           gfx_state_set_dirty(cmdbuf, GS_PUSH_UNIFORMS);
     }
- 
+
 +#if PAN_ARCH >= 10
 +   {
 +      const struct panvk_shader *pshader =
@@ -698,14 +699,13 @@ index 265a1c88b413b3f9b3fd3b3de4009a8d0daaa51a..1942b00c256def22f43e33b24bbb5a26
 +
     if (fs) {
        BITSET_AND(dirty_shader_sysvals, dirty_sysvals, fs->fau.used_sysvals);
- 
 diff --git a/src/panfrost/vulkan/panvk_vX_shader.c b/src/panfrost/vulkan/panvk_vX_shader.c
-index 718cb34205ee5302e054c5414a1206f0be97077d..9d9d8917b6b1dd711d9544debd9d171c3f33e735 100644
+index d1732fd2377ea55f1e3e72f9b730b6b0e91e352a..bed26c84032d3cb0502b25d09659593eb8eb3296 100644
 --- a/src/panfrost/vulkan/panvk_vX_shader.c
 +++ b/src/panfrost/vulkan/panvk_vX_shader.c
 @@ -633,16 +633,20 @@ panvk_lower_clip_cull_vs(nir_shader *nir)
  }
- 
+
  static bool
 -panvk_lower_clip_cull_fs(nir_shader *nir, uint64_t prev_outputs)
 +panvk_lower_clip_cull_fs(nir_shader *nir, uint64_t prev_outputs,
@@ -718,18 +718,18 @@ index 718cb34205ee5302e054c5414a1206f0be97077d..9d9d8917b6b1dd711d9544debd9d171c
     static const char *names[4] = {"clip0", "clip1", "cull0", "cull1"};
 +   const bool extra_scissor = scissor_loc >= VARYING_SLOT_VAR0 &&
 +                              scissor_loc < VARYING_SLOT_MAX;
- 
+
     if (!(prev_outputs & (VARYING_BIT_CLIP_DIST0 | VARYING_BIT_CLIP_DIST1 |
 -                         VARYING_BIT_CULL_DIST0 | VARYING_BIT_CULL_DIST1)))
 +                         VARYING_BIT_CULL_DIST0 | VARYING_BIT_CULL_DIST1)) &&
 +       !extra_scissor)
        return false;
- 
+
     struct panvk_dist_elem old_clip[8], old_cull[8];
 @@ -666,6 +670,13 @@ panvk_lower_clip_cull_fs(nir_shader *nir, uint64_t prev_outputs)
        kill = nir_ior(&b, kill, nir_bany(&b, c));
     }
- 
+
 +   if (extra_scissor) {
 +      nir_variable *var = panvk_create_dist_var(nir, nir_var_shader_in,
 +                                                scissor_loc, "vp_scissor");
@@ -743,7 +743,7 @@ index 718cb34205ee5302e054c5414a1206f0be97077d..9d9d8917b6b1dd711d9544debd9d171c
 @@ -1111,6 +1122,95 @@ panvk_gpu_prerast_collect_out_type(nir_builder *b, nir_intrinsic_instr *intr,
     return false;
  }
- 
+
 +/* First free clip-distance slot, else the first free generic. 0 if none.
 + * The stored value is multiplied by clip W so perspective interpolation
 + * yields a window-space edge distance. The FS kills on < 0, which is exact
@@ -849,7 +849,7 @@ index 718cb34205ee5302e054c5414a1206f0be97077d..9d9d8917b6b1dd711d9544debd9d171c
 @@ -2088,12 +2189,25 @@ panvk_gpu_prerast_gs_passthrough_nir(const nir_shader_compiler_options *options,
        nir_u2u64(&b, nir_imul_imm(&b, nir_load_vertex_id(&b),
                                   gs->record_stride)));
- 
+
 +   nir_def *vp_index = NULL;
 +   if (scissor_loc && (gs->outputs_written & VARYING_BIT_VIEWPORT)) {
 +      unsigned vp_slot = util_bitcount64(gs->outputs_written &
@@ -890,7 +890,7 @@ index 718cb34205ee5302e054c5414a1206f0be97077d..9d9d8917b6b1dd711d9544debd9d171c
                         .write_mask = BITFIELD_MASK(ncomp), .src_type = type,
                         .io_semantics = {.location = location, .num_slots = 1});
     }
- 
+
 +   if (planes)
 +      panvk_prerast_store_clip(&b, planes, scissor_loc, idx++);
 +
@@ -901,7 +901,7 @@ index 718cb34205ee5302e054c5414a1206f0be97077d..9d9d8917b6b1dd711d9544debd9d171c
     b.shader->num_outputs = idx;
     return b.shader;
  }
-@@ -3091,6 +3218,7 @@ panvk_compile_shader(struct panvk_device *dev,
+@@ -3089,6 +3216,7 @@ panvk_compile_shader(struct panvk_device *dev,
                       const struct vk_graphics_pipeline_state *state,
                       const struct pan_varying_layout *vs_varying_layout,
                       const uint32_t *noperspective_varyings,
@@ -909,8 +909,8 @@ index 718cb34205ee5302e054c5414a1206f0be97077d..9d9d8917b6b1dd711d9544debd9d171c
                       const VkAllocationCallbacks *pAllocator,
                       struct vk_shader **shader_out)
  {
-@@ -3522,8 +3650,12 @@ panvk_compile_shader(struct panvk_device *dev,
- 
+@@ -3520,8 +3648,12 @@ panvk_compile_shader(struct panvk_device *dev,
+
        struct panvk_shader_variant *pt =
           &shader->variants[PANVK_GS_VARIANT_PASSTHROUGH];
 +      if ((gs->outputs_written & VARYING_BIT_VIEWPORT) &&
@@ -923,7 +923,7 @@ index 718cb34205ee5302e054c5414a1206f0be97077d..9d9d8917b6b1dd711d9544debd9d171c
        struct panvk_shader_desc_info pt_desc_info = {0};
        panvk_lower_nir(dev, pt_nir, info->set_layout_count, info->set_layouts,
                        info->robustness, state, &pt_desc_info);
-@@ -3533,6 +3665,7 @@ panvk_compile_shader(struct panvk_device *dev,
+@@ -3531,6 +3663,7 @@ panvk_compile_shader(struct panvk_device *dev,
        pan_build_varying_layout_compact(&pt_layout, pt_nir, inputs.arch);
        struct pan_compile_inputs pt_inputs = inputs;
        pt_inputs.varying_layout = &pt_layout;
@@ -931,17 +931,17 @@ index 718cb34205ee5302e054c5414a1206f0be97077d..9d9d8917b6b1dd711d9544debd9d171c
        pt->own_bin = true;
        result = panvk_compile_nir(dev, pt_nir, info->flags, &pt_inputs, state,
                                   noperspective_varyings, &pt_desc_info, pt);
-@@ -3634,7 +3767,8 @@ panvk_compile_shader(struct panvk_device *dev,
+@@ -3632,7 +3765,8 @@ panvk_compile_shader(struct panvk_device *dev,
                 prev_dist_outputs |= BITFIELD64_BIT(slot->location);
           }
        }
 -      NIR_PASS(_, nir, panvk_lower_clip_cull_fs, prev_dist_outputs);
 +      NIR_PASS(_, nir, panvk_lower_clip_cull_fs, prev_dist_outputs,
 +               scissor_loc);
- 
+
        /* We need to lower input attachments before we lower descriptors */
        NIR_PASS(_, nir, panvk_per_arch(nir_lower_input_attachment_loads),
-@@ -3802,26 +3936,38 @@ compile_shaders(struct vk_device *vk_dev, uint32_t shader_count,
+@@ -3800,26 +3934,38 @@ compile_shaders(struct vk_device *vk_dev, uint32_t shader_count,
         * find a varying layout we can use instead of making up our own.
         */
        const struct pan_varying_layout *vs_varying_layout = NULL;
@@ -950,7 +950,7 @@ index 718cb34205ee5302e054c5414a1206f0be97077d..9d9d8917b6b1dd711d9544debd9d171c
            infos[i - 1].next_stage_mask == VK_SHADER_STAGE_FRAGMENT_BIT) {
           struct panvk_shader *prev_shader =
              container_of(shaders_out[i - 1], struct panvk_shader, vk);
- 
+
 -         /* The last geometry stage before the FS will always have a HW vertex
 -          * shader variant.
 +         /* The last geometry stage before the FS has a raster vertex
@@ -980,18 +980,18 @@ index 718cb34205ee5302e054c5414a1206f0be97077d..9d9d8917b6b1dd711d9544debd9d171c
 +            scissor_loc = prev_shader->gpu_prerast.gs.scissor_clip_loc;
 +#endif
        }
- 
+
        result = panvk_compile_shader(dev, &infos[i], state, vs_varying_layout,
 -                                    noperspective_varyings_ptr, pAllocator,
 -                                    &shaders_out[i]);
 +                                    noperspective_varyings_ptr, scissor_loc,
 +                                    pAllocator, &shaders_out[i]);
- 
+
        if (result != VK_SUCCESS)
           goto err_cleanup;
-@@ -4780,7 +4926,7 @@ VkResult panvk_per_arch(create_shader)(
+@@ -4778,7 +4924,7 @@ VkResult panvk_per_arch(create_shader)(
     panvk_preprocess_nir(dev->vk.physical, nir, &rs);
- 
+
     struct vk_shader *vk_shader;
 -   VkResult result = panvk_compile_shader(dev, &info, NULL, NULL, NULL, NULL,
 +   VkResult result = panvk_compile_shader(dev, &info, NULL, NULL, NULL, 0, NULL,

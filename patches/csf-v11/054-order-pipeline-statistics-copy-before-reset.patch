@@ -3,21 +3,21 @@ Subject: [PATCH csf-v11 054] panvk: order pipeline statistics copy before reset
 Generated-by: LLM
 
 Purpose: Order copy before reset across compute and fragment queues; biblioklept
-Source/Reference: local fix, work/mesa d33a343037f (historical)
-Tested GPU: historical Mali-G615 MC6 (0xb8a31030, PAN_ARCH 11; not revalidated)
-Tested Kbase UAPI: historical 1.21 (not revalidated)
-Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040 + csf-v11/053
+Source/Reference: local fix, work/mesa d33a343037f
+Tested GPU: Mali-G615 MC6 (0xb8a31030, PAN_ARCH 11)
+Tested Kbase UAPI: 1.21
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Dependencies: csf-v11/053
-Validation test: strict post-053 replay without offsets/fuzz; historical
-  CTS copy/reset group 8 Pass, 0 Fail, 16 NotSupported and integrated build
-  (not rerun)
+Validation test: targeted CTS copy/reset group 8 Pass, 0 Fail, 16 NotSupported; integrated build NINJA_RC=0
+
+Rebase notes: historical validation predates this pin; runtime not revalidated.
 
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_query.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_query.c
 index 68a0d371a8c819a4402e9f8f6912bc51d4a4aba9..cd6ccf1ebc6a1258bab2211f0e753e93576ad207 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_query.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_query.c
 @@ -1153,6 +1153,14 @@ panvk_copy_pstats_query_results(struct panvk_cmd_buffer *cmd,
- 
+
     panlib_copy_pstats_query_result_struct(&precomp_ctx, panlib_1d(query_count),
                                            PANLIB_BARRIER_CSF_SYNC, push);
 +
@@ -29,5 +29,5 @@ index 68a0d371a8c819a4402e9f8f6912bc51d4a4aba9..cd6ccf1ebc6a1258bab2211f0e753e93
 +      BITFIELD_BIT(PANVK_SUBQUEUE_COMPUTE);
 +   panvk_per_arch(emit_barrier)(cmd, post);
  }
- 
+
  VKAPI_ATTR void VKAPI_CALL

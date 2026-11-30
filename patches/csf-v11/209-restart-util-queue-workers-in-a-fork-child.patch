@@ -44,14 +44,16 @@ pthread_once part.
  src/util/u_queue.h |   3 ++
  2 files changed, 123 insertions(+)
 
+Rebase notes: historical validation predates this pin; runtime not revalidated.
+
 diff --git a/src/util/u_queue.c b/src/util/u_queue.c
-index 6c135210..3031506e 100644
+index ba95d37d134932e1b4a43da75d3846433d8d2cf7..c0f5d8125a77fd4efe82e8a6543142bff05ca6fa 100644
 --- a/src/util/u_queue.c
 +++ b/src/util/u_queue.c
 @@ -34,6 +34,13 @@
  #include "util/timespec.h"
  #include "u_process.h"
- 
+
 +#include "util/detect_os.h"
 +#include "util/u_cpu_detect.h"
 +
@@ -62,18 +64,19 @@ index 6c135210..3031506e 100644
  #if defined(__linux__)
  #include <sys/time.h>
  #include <sys/resource.h>
-@@ -47,5 +54,7 @@
+@@ -46,6 +53,8 @@
+
  static void
  util_queue_kill_threads_locked(struct util_queue *queue, unsigned keep_num_threads);
 +static bool
 +util_queue_create_thread(struct util_queue *queue, unsigned index);
- 
+
  /****************************************************************************
   * Wait for all queues to assert idle when exit() is called.
 @@ -78,11 +87,124 @@ atexit_handler(void)
     mtx_unlock(&exit_mutex);
  }
- 
+
 +#if DETECT_OS_POSIX
 +/****************************************************************************
 + * fork() support
@@ -193,12 +196,12 @@ index 6c135210..3031506e 100644
 +   pthread_atfork(atfork_prepare, atfork_parent, atfork_child);
 +#endif
  }
- 
+
  static void
 @@ -555,6 +677,10 @@ util_queue_add_job_locked(struct util_queue *queue,
  {
     struct util_queue_job *ptr;
- 
+
 +#if DETECT_OS_POSIX
 +   if (queue->num_threads == 0 && queue->respawn_after_fork)
 +      util_queue_respawn_after_fork_locked(queue);
@@ -207,7 +210,7 @@ index 6c135210..3031506e 100644
        /* well no good option here, but any leaks will be
         * short-lived as things are shutting down..
 diff --git a/src/util/u_queue.h b/src/util/u_queue.h
-index 7cbb89cd..f38e7730 100644
+index de32baf3a005ab4de9e6fab6fd3a97dbf6e3aa1d..ffbd199498bab9ccec41ce2b94ec2777a56d3334 100644
 --- a/src/util/u_queue.h
 +++ b/src/util/u_queue.h
 @@ -237,6 +237,9 @@ struct util_queue {
@@ -220,5 +223,3 @@ index 7cbb89cd..f38e7730 100644
     int max_jobs;
     int write_idx, read_idx; /* ring buffer pointers */
     size_t total_jobs_size;  /* memory use of all jobs in the queue */
--- 
-2.55.0

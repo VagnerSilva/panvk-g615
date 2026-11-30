@@ -1,0 +1,114 @@
+Subject: [PATCH csf-v11 245] panvk: make indirect attribute patches replayable
+
+Purpose: Recompute per-instance attribute offsets from the original vertex
+attribute offset on every execution, including firstInstance zero, and handle
+bit 31 correctly when multiplying a runtime firstInstance by the binding stride.
+Source/Reference: Local correction to the Mesa 27 replay derived from
+https://gitlab.freedesktop.org/mesa/mesa/-/commit/651a12d357cefc7ee30f53f6bed0422d51202040.
+Tested GPU: Not executed on hardware.
+Tested Kbase UAPI: Not tested on hardware.
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040 with csf-v11/242-244.
+Dependencies: csf-v11/242-244. The default series applies this before 246 and
+then applies experimental-kbase-sync/002-005, 007 and 008.
+Validation test: Source-backed indirect-draw replay regression, including
+indexed and non-indexed draws, count-buffer limits, zero firstInstance and
+32-bit edge values; Android/Bionic and Linux/glibc v11 object compilation.
+The separate cross-queue arena synchronization is supplied by 246. This
+patch alone does not establish simultaneous-use safety.
+Status: Active in the unified default series. Strict full-series replay and
+the 101-test host suite pass; no standalone hardware test isolates this fix.
+
+diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
+index 58d657bd73c543518659731aa134a337a2db870a..fb97ed06a8c73bef934da5beb442dd31cd739d55 100644
+--- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
+@@ -3934,53 +3934,54 @@ patch_vs_attribs(struct panvk_cmd_buffer *cmdbuf,
+    cs_while(b, MALI_CS_CONDITION_GREATER, draw_count) {
+       cs_load32_to(b, first_instance, draw_params,
+                    draw->index.index_size ? 16 : 12);
++      cs_flush_loads(b);
+
+-      /* If firstInstance=0, skip the offset adjustment. */
+-      cs_if(b, MALI_CS_CONDITION_NEQUAL, first_instance) {
+-         u_foreach_bit(i, patch_attribs) {
+-            const struct vk_vertex_attribute_state *attrib_info =
+-               &vi->attributes[i];
+-            const uint32_t stride =
+-               dyns->vi_binding_strides[attrib_info->binding];
+-
+-            cs_load32_to(b, attrib_offset, vs_drv_set,
+-                         pan_size(ATTRIBUTE) * i + (2 * sizeof(uint32_t)));
++      u_foreach_bit(i, patch_attribs) {
++         const struct vk_vertex_attribute_state *attrib_info =
++            &vi->attributes[i];
++         const uint32_t stride =
++            dyns->vi_binding_strides[attrib_info->binding];
+
++         cs_move32_to(b, attrib_offset, attrib_info->offset);
++         cs_if(b, MALI_CS_CONDITION_NEQUAL, first_instance) {
+             /* Emulated immediate multiply: we walk the bits in
+              * base_instance, and accumulate (stride << bit_pos) if the bit
+              * is present. This is sub-optimal, but it's simple :-). */
+             cs_move_reg32(b, multiplicand, first_instance);
+
+-            /* Flush the loads here so that we don't get automatic flushes
+-             * over and over again due to the divergent nature of the if/else
+-             * in the loop below. */
+-            cs_flush_loads(b);
+             for (uint32_t i = 31; i > 0; i--) {
++               int32_t bit = i == 31 ? INT32_MIN : 1 << i;
+                uint32_t add = stride << i;
+
+-               /* bit31 is the sign bit, so we don't need to subtract to
+-                * check the presence of the bit. */
+-               if (i < 31)
+-                  cs_add_imm32(b, multiplicand, multiplicand, -(1 << i));
++               if (i == 31) {
++                  cs_if(b, MALI_CS_CONDITION_LESS, multiplicand) {
++                     cs_add_imm32(b, multiplicand, multiplicand, bit);
++                     if (add)
++                        cs_add_imm32(b, attrib_offset, attrib_offset, add);
++                  }
++                  continue;
++               }
++
++               cs_add_imm32(b, multiplicand, multiplicand, -bit);
+
+                if (add) {
+                   cs_if(b, MALI_CS_CONDITION_LESS, multiplicand)
+-                     cs_add_imm32(b, multiplicand, multiplicand, 1 << i);
++                     cs_add_imm32(b, multiplicand, multiplicand, bit);
+                   cs_else(b)
+                      cs_add_imm32(b, attrib_offset, attrib_offset, add);
+                } else {
+                   cs_if(b, MALI_CS_CONDITION_LESS, multiplicand)
+-                     cs_add_imm32(b, multiplicand, multiplicand, 1 << i);
++                     cs_add_imm32(b, multiplicand, multiplicand, bit);
+                }
+             }
+
+             cs_if(b, MALI_CS_CONDITION_NEQUAL, multiplicand)
+                cs_add_imm32(b, attrib_offset, attrib_offset, stride);
+-
+-            cs_store32(b, attrib_offset, vs_drv_set,
+-                       pan_size(ATTRIBUTE) * i + (2 * sizeof(uint32_t)));
+-            cs_flush_stores(b);
+          }
++
++         cs_store32(b, attrib_offset, vs_drv_set,
++                    pan_size(ATTRIBUTE) * i + (2 * sizeof(uint32_t)));
++         cs_flush_stores(b);
+       }
+
+       cs_add_imm32(b, draw_count, draw_count, -1);
+@@ -6208,9 +6209,7 @@ gpu_prerast_chunk_loop(struct panvk_cmd_buffer *cmdbuf,
+       panvk_get_cs_builder(cmdbuf, PANVK_SUBQUEUE_VERTEX_TILER);
+    struct panvk_precomp_ctx ctx = panvk_per_arch(precomp_cs)(cmdbuf);
+
+-   /* The descriptor patch adds to the attribute offsets, so it can only run
+-    * once: the chunks keep the API base instance.
+-    */
++   /* Patch once before the chunk loop; chunks keep the API base instance. */
+    if (indirect)
+       patch_vs_attribs(cmdbuf, draw, PANVK_SUBQUEUE_COMPUTE);
+    gpu_prerast_acquire_arena(cmdbuf, arena);

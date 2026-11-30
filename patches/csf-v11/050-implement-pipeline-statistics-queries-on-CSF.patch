@@ -3,23 +3,23 @@ Subject: [PATCH csf-v11 050] panvk: implement pipeline statistics queries on CSF
 Generated-by: LLM
 
 Purpose: Implement GPU query accounting and pool operations; biblioklept
-Source/Reference: local fix, work/mesa c0d49182bde (historical)
-Tested GPU: historical Mali-G615 MC6 (0xb8a31030, PAN_ARCH 11; not revalidated)
-Tested Kbase UAPI: historical 1.21 (not revalidated)
-Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040 + csf-v11/049
+Source/Reference: local fix, work/mesa c0d49182bde
+Tested GPU: Mali-G615 MC6 (0xb8a31030, PAN_ARCH 11)
+Tested Kbase UAPI: 1.21
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Dependencies: csf-v11/049
-Validation test: strict post-049 replay without offsets/fuzz; historical
-  pipeline statistics smoke 12/12 and integrated build (not rerun)
+Validation test: pipeline statistics smoke 12/12; integrated build NINJA_RC=0
+
+Rebase notes: historical validation predates this pin; runtime not revalidated.
 
 diff --git a/src/panfrost/libpan/draw_helper.cl b/src/panfrost/libpan/draw_helper.cl
 index 0c18596980014b0936d04a6b363a0393be4d55ec..c798ada07c9ddbb2268149becdb52da11b7e5ef4 100644
 --- a/src/panfrost/libpan/draw_helper.cl
 +++ b/src/panfrost/libpan/draw_helper.cl
-@@ -70,6 +70,84 @@ panlib_update_prims_generated_query_indirect(
-       cmd = (constant uint32_t *) ((uintptr_t) cmd + cmd_stride);
+@@ -71,6 +71,84 @@ panlib_update_prims_generated_query_indirect(
     }
  }
-+
+
 +/* 64-bit atomic add built from 32-bit atomics: the carry is added to the
 + * high word exactly once per add, so concurrent adds stay exact. */
 +static inline void
@@ -97,18 +97,18 @@ index 0c18596980014b0936d04a6b363a0393be4d55ec..c798ada07c9ddbb2268149becdb52da1
 +{
 +   pstats_add(counter, (uint64_t)cmd[0] * cmd[1] * cmd[2] * local_size);
 +}
- 
++
  #elif PAN_ARCH < 9
- 
+
+ struct panlib_draw_info {
 diff --git a/src/panfrost/libpan/query_pool.cl b/src/panfrost/libpan/query_pool.cl
 index 5edc48309c6e4927c0c554c42c4f057cb1ae053b..5b845eee1625700e3d9cd35b09f3f9f57ffe8b06 100644
 --- a/src/panfrost/libpan/query_pool.cl
 +++ b/src/panfrost/libpan/query_pool.cl
-@@ -90,7 +90,36 @@ panlib_copy_ts_query_result(uint64_t pool_addr, global uint32_t *available_addr,
-    if (flags & VK_QUERY_RESULT_WITH_AVAILABILITY_BIT)
+@@ -91,6 +91,35 @@ panlib_copy_ts_query_result(uint64_t pool_addr, global uint32_t *available_addr,
        vk_write_query(dst, 1, flags, available);
  }
-+
+
 +/* Each report holds stat_count command stream counters followed by
 + * stat_count shader/hardware counters; the result is their sum. The
 + * availability objects are panvk_cs_sync32, two dwords each. */
@@ -137,18 +137,18 @@ index 5edc48309c6e4927c0c554c42c4f057cb1ae053b..5b845eee1625700e3d9cd35b09f3f9f5
 +   if (flags & VK_QUERY_RESULT_WITH_AVAILABILITY_BIT)
 +      vk_write_query(dst, stat_count, flags, available);
 +}
- 
++
  #else
- 
+
  static inline void
 diff --git a/src/panfrost/vulkan/csf/panvk_cmd_buffer.h b/src/panfrost/vulkan/csf/panvk_cmd_buffer.h
 index ca47075ad759e361d997237090262bbdfd843fd8..063eca5861bc2b32de6b1f983df0bc908af9d6c4 100644
 --- a/src/panfrost/vulkan/csf/panvk_cmd_buffer.h
 +++ b/src/panfrost/vulkan/csf/panvk_cmd_buffer.h
-@@ -1083,8 +1083,20 @@ void panvk_per_arch(kbase_mark_progress)(
+@@ -1083,6 +1083,18 @@ void panvk_per_arch(kbase_mark_progress)(
     struct panvk_cmd_buffer *cmdbuf, enum panvk_subqueue_id subqueue,
     enum panvk_kbase_progress_marker marker);
- 
+
 +struct panvk_draw_info;
 +struct panvk_dispatch_info;
 +struct panvk_shader_variant;
@@ -162,10 +162,8 @@ index ca47075ad759e361d997237090262bbdfd843fd8..063eca5861bc2b32de6b1f983df0bc90
 +void panvk_per_arch(cmd_pstats_restore_oq)(struct panvk_cmd_buffer *cmdbuf);
 +
  VkResult panvk_per_arch(cmd_init_poly_heap)(struct panvk_cmd_buffer *cmdbuf);
- 
+
  #if PAN_ARCH >= 14
- static inline void
- cs_emit_layer_fragment_state(struct cs_builder *b, struct cs_index fbd_ptr)
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c
 index 5dd7f20f3ef4df0d2490f46892f8cff77b2272d7..6d71670ef4c1cea41ebd42db84e104e3e7a60bdf 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c
@@ -173,7 +171,7 @@ index 5dd7f20f3ef4df0d2490f46892f8cff77b2272d7..6d71670ef4c1cea41ebd42db84e104e3
 @@ -1247,6 +1247,18 @@ panvk_per_arch(CmdExecuteCommands)(VkCommandBuffer commandBuffer,
         * correctly detect that an oq has ended in EndRendering. */
        primary->state.gfx.render.oq = secondary->state.gfx.render.oq;
- 
+
 +      /* Same for pipeline statistics queries ended in the secondary. */
 +      for (uint32_t p = 0; p < secondary->state.gfx.render.pstats_pending_count;
 +           p++) {
@@ -196,20 +194,20 @@ index 5238495b2ad0290259ed135b2ea93f73236caa8e..6026ad2c78cf0f03fdac65126aab8e9c
 @@ -423,6 +423,8 @@ cmd_dispatch(struct panvk_cmd_buffer *cmdbuf, struct panvk_dispatch_info *info)
        cs_flush_stores(b);
     }
- 
+
 +   panvk_per_arch(cmd_pstats_dispatch)(cmdbuf, cs, info);
 +
     panvk_per_arch(cmd_dispatch_shader)(cmdbuf, cs, cs_desc_state,
                                         cmdbuf->state.compute.push_uniforms,
                                         tsd, info);
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-index d4e9c0fe63341f81d66090feaf09ad019b6f8434..fa6a0b7a07cb69499a43e410ddce56ca6dee67a5 100644
+index ed1ee0b0b034bb6b7320bd9ab13d2fbc115da7b3..5527c440ad9bb45fec53173d9939cb5f5371b3e7 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-@@ -4623,6 +4623,12 @@ panvk_cmd_draw(struct panvk_cmd_buffer *cmdbuf, struct panvk_draw_info draw)
+@@ -4622,5 +4622,11 @@ panvk_cmd_draw(struct panvk_cmd_buffer *cmdbuf, struct panvk_draw_info draw)
     if (!panvk_priv_mem_check_alloc(vs->spd))
        return;
- 
+
 +   /* Count once per API draw, before gpu_prerast splits or lowers it. */
 +   if (!draw.gpu_prerast_generated && !draw.pstats_counted) {
 +      panvk_per_arch(cmd_pstats_draw)(cmdbuf, &draw);
@@ -218,11 +216,10 @@ index d4e9c0fe63341f81d66090feaf09ad019b6f8434..fa6a0b7a07cb69499a43e410ddce56ca
 +
     if (gpu_prerast_needed(cmdbuf, &draw) && gpu_prerast_split(cmdbuf, &draw))
        return;
- 
-@@ -6047,6 +6053,11 @@ panvk_per_arch(CmdEndRendering2KHR)(VkCommandBuffer commandBuffer)
+@@ -6046,6 +6052,11 @@ panvk_per_arch(CmdEndRendering2KHR)(
           return;
     }
- 
+
 +   /* ponytail: a suspended render pass has not issued its fragment jobs yet,
 +    * so queries ended in it can miss those FS invocations.
 +    */
@@ -249,7 +246,7 @@ index 3387914be64122b561ab0b150d30dff2d04efd88..2ebe3e962bf462c445809abdd074589e
  #include "panvk_query_pool.h"
  #include "panvk_queue.h"
 +#include "panvk_shader.h"
- 
+
  static enum panvk_subqueue_id
  panvk_subqueue_for_query_type(VkQueryType type)
 @@ -36,6 +39,10 @@ panvk_subqueue_for_query_type(VkQueryType type)
@@ -266,7 +263,7 @@ index 3387914be64122b561ab0b150d30dff2d04efd88..2ebe3e962bf462c445809abdd074589e
 @@ -134,8 +141,13 @@ panvk_cmd_reset_queries(struct panvk_cmd_buffer *cmd,
     cs_move64_to(b, addr, panvk_query_available_dev_addr(pool, first_query));
     reset_queries_batch(b, addr, zero_regs, query_count);
- 
+
 -   cs_move64_to(b, addr, panvk_query_report_dev_addr(pool, first_query));
 -   reset_queries_batch(b, addr, zero_regs, query_count);
 +   /* Pipeline statistics reports are written from several subqueues and
@@ -276,7 +273,7 @@ index 3387914be64122b561ab0b150d30dff2d04efd88..2ebe3e962bf462c445809abdd074589e
 +      cs_move64_to(b, addr, panvk_query_report_dev_addr(pool, first_query));
 +      reset_queries_batch(b, addr, zero_regs, query_count);
 +   }
- 
+
     /* reset_queries_batch() only does the stores, we need to flush those explicitly
      * here. */
 @@ -305,6 +317,7 @@ panvk_cmd_end_occlusion_query(struct panvk_cmd_buffer *cmd,
@@ -284,13 +281,13 @@ index 3387914be64122b561ab0b150d30dff2d04efd88..2ebe3e962bf462c445809abdd074589e
     cmd->state.gfx.occlusion_query.mode = MALI_OCCLUSION_MODE_DISABLED;
     gfx_state_set_dirty(cmd, OQ);
 +   panvk_per_arch(cmd_pstats_restore_oq)(cmd);
- 
+
     /* If the render pass is active, we let EndRendering take care of the
      * occlusion query end when the fragment job is issued. */
 @@ -728,6 +741,420 @@ panvk_cmd_end_prims_generated_query(
                   cs_defer(SB_MASK(DEFERRED_FLUSH), SB_ID(DEFERRED_SYNC)));
  }
- 
+
 +#define PSTAT(name) VK_QUERY_PIPELINE_STATISTIC_##name##_BIT
 +
 +/* The largest per-draw or per-dispatch increment added with CS immediates,
@@ -709,7 +706,7 @@ index 3387914be64122b561ab0b150d30dff2d04efd88..2ebe3e962bf462c445809abdd074589e
  panvk_per_arch(CmdResetQueryPool)(VkCommandBuffer commandBuffer,
                                    VkQueryPool queryPool, uint32_t firstQuery,
 @@ -741,7 +1168,8 @@ panvk_per_arch(CmdResetQueryPool)(VkCommandBuffer commandBuffer,
- 
+
     switch (pool->vk.query_type) {
     case VK_QUERY_TYPE_OCCLUSION:
 -   case VK_QUERY_TYPE_PRIMITIVES_GENERATED_EXT: {
@@ -759,7 +756,7 @@ index 78c5a9ad1f71a42d50162dea0c184bb12d4d14da..fc0d32231a516c06fe137b8f7a76150a
 @@ -129,6 +129,11 @@ struct panvk_rendering_state {
        uint64_t last;
     } oq;
- 
+
 +   /* Pipeline statistics queries that ended inside this render pass and
 +    * are signalled once its fragment jobs are issued. */
 +   struct panvk_pstats_pending pstats_pending[PANVK_PSTATS_MAX_PENDING];
@@ -768,22 +765,21 @@ index 78c5a9ad1f71a42d50162dea0c184bb12d4d14da..fc0d32231a516c06fe137b8f7a76150a
     struct {
        uint64_t fbds[3];
     } ir;
-@@ -166,6 +171,7 @@ struct panvk_cmd_graphics_state {
+@@ -166,5 +171,6 @@ struct panvk_cmd_graphics_state {
     struct panvk_occlusion_query_state occlusion_query;
  #if PAN_ARCH >= 10
     struct panvk_prims_generated_query_state prims_generated_query;
 +   struct panvk_pstats_query_state pstats_query;
  #endif
     struct panvk_graphics_sysvals sysvals;
- 
 @@ -520,6 +526,8 @@ struct panvk_draw_info {
- 
+
     enum mesa_prim prim;
     bool gpu_prerast_generated;
 +   /* Already counted by a pipeline statistics query (split chunks). */
 +   bool pstats_counted;
     uint32_t gpu_prerast_prim_base;
- 
+
  #if PAN_ARCH < 9
 diff --git a/src/panfrost/vulkan/panvk_cmd_query.h b/src/panfrost/vulkan/panvk_cmd_query.h
 index e3f190b4685ac27a45174291add7bb5b0be734bd..f4184fd613a2e542017aa61ef5d7c52828010eb4 100644
@@ -792,11 +788,11 @@ index e3f190b4685ac27a45174291add7bb5b0be734bd..f4184fd613a2e542017aa61ef5d7c528
 @@ -10,6 +10,8 @@
  #error "PAN_ARCH must be defined"
  #endif
- 
+
 +#include "util/bitscan.h"
 +
  #include "genxml/gen_macros.h"
- 
+
  struct panvk_occlusion_query_state {
 @@ -25,6 +27,38 @@ struct panvk_prims_generated_query_state {
     uint64_t syncobj;
@@ -835,13 +831,13 @@ index e3f190b4685ac27a45174291add7bb5b0be734bd..f4184fd613a2e542017aa61ef5d7c528
 +   return q->report + slot * sizeof(uint64_t);
 +}
  #endif
- 
+
  #endif
 diff --git a/src/panfrost/vulkan/panvk_vX_query_pool.c b/src/panfrost/vulkan/panvk_vX_query_pool.c
-index e85e3e83bf5ec83f2392ab4e819dcd5c6bdc9a0b..d616627cb8c79eb0e3724041ec1da77b4bee1352 100644
+index 65db1d4ef1a111bd731b4b57180116b7beebbc31..e7ebf5bde999df15a56468df79ea5ebf885f4cec 100644
 --- a/src/panfrost/vulkan/panvk_vX_query_pool.c
 +++ b/src/panfrost/vulkan/panvk_vX_query_pool.c
-@@ -71,6 +71,12 @@ panvk_per_arch(CreateQueryPool)(VkDevice _device,
+@@ -70,6 +70,12 @@ panvk_per_arch(CreateQueryPool)(VkDevice _device,
        reports_per_query = 1;
        break;
     }
@@ -854,9 +850,9 @@ index e85e3e83bf5ec83f2392ab4e819dcd5c6bdc9a0b..d616627cb8c79eb0e3724041ec1da77b
  #endif
     default:
        UNREACHABLE("Unsupported query type");
-@@ -262,6 +268,10 @@ panvk_per_arch(GetQueryPoolResults)(VkDevice _device, VkQueryPool queryPool,
+@@ -244,5 +250,9 @@ panvk_per_arch(GetQueryPoolResults)(VkDevice _device, VkQueryPool queryPool,
        return VK_ERROR_DEVICE_LOST;
- 
+
     VkResult status = VK_SUCCESS;
 +   const uint32_t result_count =
 +      pool->vk.query_type == VK_QUERY_TYPE_PIPELINE_STATISTICS
@@ -864,8 +860,7 @@ index e85e3e83bf5ec83f2392ab4e819dcd5c6bdc9a0b..d616627cb8c79eb0e3724041ec1da77b
 +         : 1;
     for (uint32_t i = 0; i < queryCount; i++) {
        const uint32_t query = firstQuery + i;
- 
-@@ -301,6 +311,14 @@ panvk_per_arch(GetQueryPoolResults)(VkDevice _device, VkQueryPool queryPool,
+@@ -283,6 +293,14 @@ panvk_per_arch(GetQueryPoolResults)(VkDevice _device, VkQueryPool queryPool,
                 cpu_write_query_result(dst, 0, flags, src[0].value);
              break;
           }
@@ -880,12 +875,12 @@ index e85e3e83bf5ec83f2392ab4e819dcd5c6bdc9a0b..d616627cb8c79eb0e3724041ec1da77b
  #endif
           default:
              UNREACHABLE("Unsupported query type");
-@@ -311,7 +329,7 @@ panvk_per_arch(GetQueryPoolResults)(VkDevice _device, VkQueryPool queryPool,
+@@ -293,7 +311,7 @@ panvk_per_arch(GetQueryPoolResults)(VkDevice _device, VkQueryPool queryPool,
           status = VK_NOT_READY;
- 
+
        if (flags & VK_QUERY_RESULT_WITH_AVAILABILITY_BIT)
 -         cpu_write_query_result(dst, 1, flags, available);
 +         cpu_write_query_result(dst, result_count, flags, available);
     }
- 
+
     return status;

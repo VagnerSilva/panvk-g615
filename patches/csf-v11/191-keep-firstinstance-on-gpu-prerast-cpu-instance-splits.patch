@@ -57,8 +57,10 @@ Generated-by: LLM
  src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c | 64 ++++++++++++++++-----
  2 files changed, 57 insertions(+), 13 deletions(-)
 
+Rebase notes: historical validation predates this pin; runtime not revalidated.
+
 diff --git a/src/panfrost/vulkan/csf/panvk_cmd_buffer.h b/src/panfrost/vulkan/csf/panvk_cmd_buffer.h
-index bdc295e..c2bcdca 100644
+index a4dd5006c20e50d42f5cf2babbc89735c785a6a2..7a28efc2405da779ff43e8fce33719cfa6adc9b1 100644
 --- a/src/panfrost/vulkan/csf/panvk_cmd_buffer.h
 +++ b/src/panfrost/vulkan/csf/panvk_cmd_buffer.h
 @@ -627,6 +627,12 @@ struct panvk_cmd_buffer {
@@ -71,14 +73,14 @@ index bdc295e..c2bcdca 100644
 +       * so gl_InstanceIndex and attribute divisors see the API instance.
 +       */
 +      uint32_t gpu_prerast_inst_base;
- 
+
        struct panvk_cond_render_state cond_render;
     } state;
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-index 1733fa3..f4c1b7e 100644
+index 70f786e7dc9f4a01a0dd3791878bdabfcae2f2d8..a5dd409daedc3a6f4004113ccdf0d01180a828af 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-@@ -4730,13 +4730,17 @@ gpu_prerast_vs(struct panvk_cmd_buffer *cmdbuf,
+@@ -4723,13 +4723,17 @@ gpu_prerast_vs(struct panvk_cmd_buffer *cmdbuf,
        cs_load32_to(compute, value, addr, 0);
        cs_load32_to(compute, first_index_reg, addr, 4);
        cs_wait_slot(compute, SB_ID(LS));
@@ -97,10 +99,10 @@ index 1733fa3..f4c1b7e 100644
     }
     if (poly_mode != PANVK_GPU_PRERAST_POLY_NONE) {
        const struct vk_dynamic_graphics_state *dyns =
-@@ -4785,20 +4789,31 @@ gpu_prerast_vs(struct panvk_cmd_buffer *cmdbuf,
+@@ -4778,20 +4782,31 @@ gpu_prerast_vs(struct panvk_cmd_buffer *cmdbuf,
     return true;
  }
- 
+
 +/* Whether gpu_prerast_draw() lowers the draw, or leaves it to IDVS. */
 +static bool
 +gpu_prerast_lowers(const struct panvk_cmd_buffer *cmdbuf,
@@ -128,17 +130,17 @@ index 1733fa3..f4c1b7e 100644
 -   struct panvk_draw_info probe = *source;
 -   if (chunked && !probe.indirect.buffer_dev_addr)
 -      probe.vertex.count = probe.instance.count = 1;
- 
+
 -   if (!panvk_per_arch(gpu_prerast_can_lower)(cmdbuf, &probe,
 -                                               &shader->gpu_prerast))
 +   if (!gpu_prerast_lowers(cmdbuf, source))
        return false;
- 
+
     if (chunked) {
-@@ -6113,6 +6128,23 @@ gpu_prerast_chunk_loop(struct panvk_cmd_buffer *cmdbuf,
+@@ -6111,6 +6126,23 @@ gpu_prerast_chunk_loop(struct panvk_cmd_buffer *cmdbuf,
        vk_command_buffer_set_error(&cmdbuf->vk, VK_ERROR_OUT_OF_DEVICE_MEMORY);
  }
- 
+
 +/* Draws a CPU split chunk that starts inst instances into the draw. The
 + * chunk keeps the API firstInstance: gl_BaseInstance and the per-instance
 + * attribute offsets stay the API ones, and gpu_prerast_vs() adds the offset
@@ -159,15 +161,15 @@ index 1733fa3..f4c1b7e 100644
  /* A triangle fan over the arena, as indexed fans of the hub and the next
   * window of vertices. Windows share one vertex, so each API triangle is drawn
   * once with its own vertices, winding and primitive ID. The 32-bit chunk
-@@ -6135,7 +6167,6 @@ gpu_prerast_split_fan(struct panvk_cmd_buffer *cmdbuf,
+@@ -6133,7 +6165,6 @@ gpu_prerast_split_fan(struct panvk_cmd_buffer *cmdbuf,
     chunk.instance.count = 1;
- 
+
     for (uint32_t inst = 0; inst < draw->instance.count; inst++) {
 -      chunk.instance.base = draw->instance.base + inst;
        for (uint32_t s = 1; s + 1 < draw->vertex.count; s += win - 1) {
           const uint32_t n = MIN2(win, draw->vertex.count - s);
           struct pan_ptr ib =
-@@ -6160,7 +6191,7 @@ gpu_prerast_split_fan(struct panvk_cmd_buffer *cmdbuf,
+@@ -6158,7 +6189,7 @@ gpu_prerast_split_fan(struct panvk_cmd_buffer *cmdbuf,
           chunk.index.buffer_size = (n + 1) * sizeof(uint32_t);
           chunk.vertex.count = n + 1;
           chunk.gpu_prerast_prim_base = s - 1;
@@ -176,7 +178,7 @@ index 1733fa3..f4c1b7e 100644
        }
     }
     return true;
-@@ -6210,9 +6241,8 @@ gpu_prerast_split(struct panvk_cmd_buffer *cmdbuf,
+@@ -6206,9 +6237,8 @@ gpu_prerast_split(struct panvk_cmd_buffer *cmdbuf,
           MIN2(max_verts / draw->vertex.count,
                fan ? PANLIB_CHUNK_MAX_INSTANCES : UINT32_MAX);
        for (uint32_t i = 0; i < draw->instance.count; i += step) {
@@ -187,15 +189,15 @@ index 1733fa3..f4c1b7e 100644
        }
        return true;
     }
-@@ -6251,7 +6281,6 @@ gpu_prerast_split(struct panvk_cmd_buffer *cmdbuf,
- 
+@@ -6241,7 +6271,6 @@ gpu_prerast_split(struct panvk_cmd_buffer *cmdbuf,
+
     chunk.instance.count = 1;
     for (uint32_t inst = 0; inst < draw->instance.count; inst++) {
 -      chunk.instance.base = draw->instance.base + inst;
        for (uint32_t i = 0; i + overlap < draw->vertex.count; i += step) {
           chunk.vertex.count = MIN2(step + overlap, draw->vertex.count - i);
           if (draw->index.index_size)
-@@ -6259,7 +6288,7 @@ gpu_prerast_split(struct panvk_cmd_buffer *cmdbuf,
+@@ -6249,7 +6278,7 @@ gpu_prerast_split(struct panvk_cmd_buffer *cmdbuf,
           else
              chunk.vertex.base = draw->vertex.base + i;
           chunk.gpu_prerast_prim_base = i / prim_div;
@@ -204,10 +206,10 @@ index 1733fa3..f4c1b7e 100644
        }
     }
     return true;
-@@ -6316,6 +6345,15 @@ panvk_cmd_draw(struct panvk_cmd_buffer *cmdbuf, struct panvk_draw_info draw)
+@@ -6309,6 +6338,15 @@ panvk_cmd_draw(struct panvk_cmd_buffer *cmdbuf, struct panvk_draw_info draw)
     if (gpu_prerast_wanted(cmdbuf, &draw) && gpu_prerast_split(cmdbuf, &draw))
        return;
- 
+
 +   /* A split chunk that falls back to IDVS has no instance ID offset: shift
 +    * the base instead, which keeps gl_InstanceIndex but not gl_BaseInstance.
 +    */

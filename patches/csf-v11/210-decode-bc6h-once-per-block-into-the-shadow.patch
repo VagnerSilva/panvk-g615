@@ -54,8 +54,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  6 files changed, 3578 insertions(+), 15 deletions(-)
  create mode 100644 src/panfrost/vulkan/bc/panvk_bc_bc6_blk_spv.h
 
+Rebase notes: historical validation predates this pin; runtime not revalidated.
+
 diff --git a/src/panfrost/vulkan/bc/gen_spv.sh b/src/panfrost/vulkan/bc/gen_spv.sh
-index 99a05cee..57d09d9d 100644
+index 99a05cee6b2fde104c3e971d303ac87dbcea8f46..57d09d9d79a6bcf764667b86ace746ef67c07a88 100644
 --- a/src/panfrost/vulkan/bc/gen_spv.sh
 +++ b/src/panfrost/vulkan/bc/gen_spv.sh
 @@ -15,6 +15,10 @@ glslangValidator -V --target-env vulkan1.1 --vn panvk_bc_etc2_spv \
@@ -70,13 +72,13 @@ index 99a05cee..57d09d9d 100644
  glslangValidator -V --target-env vulkan1.1 --vn panvk_bc_scopy_spv \
     -o panvk_bc_scopy_spv.h panvk_bc_scopy.comp
 diff --git a/src/panfrost/vulkan/bc/panvk_bc_bc6.comp b/src/panfrost/vulkan/bc/panvk_bc_bc6.comp
-index 8644ec21..d9d11c81 100644
+index 8644ec21c94a39b355ce0a534a2e5aee14ad0f9b..d9d11c81c34b5d1e9dcd8315da3f0b159c144a80 100644
 --- a/src/panfrost/vulkan/bc/panvk_bc_bc6.comp
 +++ b/src/panfrost/vulkan/bc/panvk_bc_bc6.comp
 @@ -2,9 +2,21 @@
  #extension GL_EXT_buffer_reference : require
  #extension GL_EXT_buffer_reference_uvec2 : require
- 
+
 +#ifdef PANVK_BC_BLOCK
 +#extension GL_EXT_control_flow_attributes : require
 +#endif
@@ -98,7 +100,7 @@ index 8644ec21..d9d11c81 100644
 @@ -17,6 +29,33 @@ layout(buffer_reference, std430, buffer_reference_align = 4) writeonly buffer Ou
      uint data[];
  };
- 
+
 +#ifdef PANVK_BC_BLOCK
 +layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer In4 {
 +    uvec4 data[];
@@ -134,13 +136,13 @@ index 8644ec21..d9d11c81 100644
      int y0;
  } registers;
 +#endif
- 
+
  /* Copyright (c) 2020-2024 Hans-Kristian Arntzen
   *
 @@ -795,6 +835,7 @@ DecodedInterpolation decode_bc6_mode30(uvec4 payload, int linear_pixel, int part
      return DecodedInterpolation(ep0, ep1, w);
  }
- 
+
 +#ifndef PANVK_BC_BLOCK
  void main()
  {
@@ -330,7 +332,7 @@ index 8644ec21..d9d11c81 100644
 +#endif
 diff --git a/src/panfrost/vulkan/bc/panvk_bc_bc6_blk_spv.h b/src/panfrost/vulkan/bc/panvk_bc_bc6_blk_spv.h
 new file mode 100644
-index 00000000..c5f72695
+index 0000000000000000000000000000000000000000..c5f72695230981569a07d279554bcbd5ae5948fb
 --- /dev/null
 +++ b/src/panfrost/vulkan/bc/panvk_bc_bc6_blk_spv.h
 @@ -0,0 +1,3279 @@
@@ -3614,7 +3616,7 @@ index 00000000..c5f72695
 +	0x00010038
 +};
 diff --git a/src/panfrost/vulkan/panvk_image.c b/src/panfrost/vulkan/panvk_image.c
-index 098d12a8..5abd6ba2 100644
+index aed5a9a8433c0bf1e742c01c979e52ac7b092f0e..4ae1c9fb344ba9f3b0b94f8beeb927cc4899075f 100644
 --- a/src/panfrost/vulkan/panvk_image.c
 +++ b/src/panfrost/vulkan/panvk_image.c
 @@ -839,6 +839,26 @@ static void panvk_bc_raw_rebind(struct panvk_image *image);
@@ -3644,7 +3646,7 @@ index 098d12a8..5abd6ba2 100644
  static bool
  panvk_bc_lowmem_astc(const struct panvk_physical_device *phys_dev,
                       VkFormat format)
-@@ -977,6 +997,14 @@ panvk_image_init(struct panvk_image *image,
+@@ -965,6 +985,14 @@ panvk_image_init(struct panvk_image *image,
           image->bc_no_raw = no_raw || lazy;
           image->bc_raw_store = raw_store && !lazy;
           image->bc_raw_lazy = lazy;
@@ -3660,10 +3662,10 @@ index 098d12a8..5abd6ba2 100644
           image->bc_lowmem = 2;
           image->bc_no_raw = no_raw;
 diff --git a/src/panfrost/vulkan/panvk_image.h b/src/panfrost/vulkan/panvk_image.h
-index 992232b5..0432d7aa 100644
+index a8c47c81a4bdc2802b84090e5440c51f2aad9f20..f67ea48dc65a206458f0b1ae7eed258423d04df7 100644
 --- a/src/panfrost/vulkan/panvk_image.h
 +++ b/src/panfrost/vulkan/panvk_image.h
-@@ -70,7 +70,10 @@ struct panvk_image {
+@@ -65,7 +65,10 @@ struct panvk_image {
      * 2: BC6H/BC7, the exact bc_shadow, only set together with bc_no_raw
      *    or bc_raw_store (csf-v11/201);
      * 3: BC6H UF16, bc_shadow is an ASTC 4x4 HDR image (U-interleaved)
@@ -3675,10 +3677,10 @@ index 992232b5..0432d7aa 100644
      * bc_no_raw: the image can never be read back (no TRANSFER_SRC or
      * HOST_TRANSFER usage), so planes[0] (the raw blocks) gets no memory and
      * is never written: uploads and copies go straight to the shadow. */
-@@ -102,11 +105,13 @@ struct panvk_image {
+@@ -93,11 +96,13 @@ struct panvk_image {
  VK_DEFINE_NONDISP_HANDLE_CASTS(panvk_image, vk.base, VkImage,
                                 VK_OBJECT_TYPE_IMAGE)
- 
+
 -/* The shadow is written by a transcoder (ETC2/EAC or ASTC). */
 +/* The shadow is written by a compute transcoder (ETC2/EAC or ASTC) or the
 + * BC6H block decoder. */
@@ -3689,10 +3691,10 @@ index 992232b5..0432d7aa 100644
 +   return image->bc_lowmem == 1 || image->bc_lowmem == 3 ||
 +          image->bc_lowmem == 4;
  }
- 
+
  struct util_dynarray;
 diff --git a/src/panfrost/vulkan/panvk_vX_cmd_meta.c b/src/panfrost/vulkan/panvk_vX_cmd_meta.c
-index d96a4678..abc57076 100644
+index ca8a558904a85290a3764f38aa1e2327a1705914..7338564dc9c58aed99a5a38f3d0fcd06deb15cee 100644
 --- a/src/panfrost/vulkan/panvk_vX_cmd_meta.c
 +++ b/src/panfrost/vulkan/panvk_vX_cmd_meta.c
 @@ -886,6 +886,7 @@ bc_decode_region(struct panvk_cmd_buffer *cmdbuf, struct panvk_image *img,
@@ -3706,7 +3708,7 @@ index d96a4678..abc57076 100644
 @@ -971,13 +972,31 @@ bc_xcode_wg(uint32_t wg[2])
     wg[1] = cached[1];
  }
- 
+
 +/* Shader of a transcoded (panvk_bc_xcoded()) image. */
 +enum bc_xcode_shader {
 +   BC_XCODE_ETC2,   /* BC1-BC5 -> ETC2/EAC, panvk_bc_etc2.comp */
@@ -3808,6 +3810,3 @@ index d96a4678..abc57076 100644
  static bool
  bc_xcode_fuses_raw(const struct panvk_image *img)
  {
--- 
-2.55.0
-

@@ -13,13 +13,16 @@ so the result is the same as before. NIR is identical on the synthetic
 captures; host time of the 65 large synthetic shaders: preprocess
 1198 -> 1144 ms, postprocess 334 -> 307 ms.
 ---
+Rebase notes: historical validation predates this pin; runtime not revalidated.
+
 diff --git a/src/panfrost/compiler/bifrost/bifrost_nir.c b/src/panfrost/compiler/bifrost/bifrost_nir.c
+index 81dd7488a2c641b26daf16a6ba83350c8166648b..3cb0e55f921b219362ba39bd22acfc52e4af897a 100644
 --- a/src/panfrost/compiler/bifrost/bifrost_nir.c
 +++ b/src/panfrost/compiler/bifrost/bifrost_nir.c
 @@ -228,53 +228,61 @@ mem_vectorize_cb(unsigned align_mul, unsigned align_offset, unsigned bit_size,
     return bytes <= combined_align;
  }
- 
+
 +/* Each pass is skipped while no other pass has made progress since it last
 + * ran without making progress, as it would find nothing to do again. No pass
 + * is assumed idempotent, so the result is the same as running every pass on
@@ -33,22 +36,22 @@ diff --git a/src/panfrost/compiler/bifrost/bifrost_nir.c b/src/panfrost/compiler
 +
 +#define BI_LOOP_PASS(progress, pass, ...)                                      \
 +   NIR_LOOP_PASS_NOT_IDEMPOTENT(progress, skip, nir, pass, ##__VA_ARGS__)
- 
+
     do {
        progress = false;
- 
+
 -      NIR_PASS(progress, nir, nir_split_array_vars, nir_var_function_temp);
 -      NIR_PASS(progress, nir, nir_shrink_vec_array_vars, nir_var_function_temp);
 -      NIR_PASS(progress, nir, nir_opt_deref);
 +      BI_LOOP_PASS(progress, nir_split_array_vars, nir_var_function_temp);
 +      BI_LOOP_PASS(progress, nir_shrink_vec_array_vars, nir_var_function_temp);
 +      BI_LOOP_PASS(progress, nir_opt_deref);
- 
+
 -      NIR_PASS(progress, nir, nir_lower_vars_to_ssa);
 -      NIR_PASS(progress, nir, nir_lower_wrmasks);
 +      BI_LOOP_PASS(progress, nir_lower_vars_to_ssa);
 +      BI_LOOP_PASS(progress, nir_lower_wrmasks);
- 
+
        if (allow_copies) {
           /* Only run this pass in the first call to bi_optimize_loop. Later
            * calls assume that we've lowered away any copy_deref instructions
@@ -57,14 +60,14 @@ diff --git a/src/panfrost/compiler/bifrost/bifrost_nir.c b/src/panfrost/compiler
 -         NIR_PASS(progress, nir, nir_opt_find_array_copies);
 +         BI_LOOP_PASS(progress, nir_opt_find_array_copies);
        }
- 
+
 -      NIR_PASS(progress, nir, nir_opt_copy_prop_vars);
 -      NIR_PASS(progress, nir, nir_opt_dead_write_vars);
 -      NIR_PASS(progress, nir, nir_opt_combine_stores, nir_var_all);
 +      BI_LOOP_PASS(progress, nir_opt_copy_prop_vars);
 +      BI_LOOP_PASS(progress, nir_opt_dead_write_vars);
 +      BI_LOOP_PASS(progress, nir_opt_combine_stores, nir_var_all);
- 
+
 -      NIR_PASS(progress, nir, nir_lower_alu_width, bi_vectorize_filter, &arch);
 -      NIR_PASS(progress, nir, nir_opt_vectorize, bi_vectorize_filter, &arch);
 -      NIR_PASS(progress, nir, nir_opt_copy_prop);
@@ -75,7 +78,7 @@ diff --git a/src/panfrost/compiler/bifrost/bifrost_nir.c b/src/panfrost/compiler
 +      BI_LOOP_PASS(progress, nir_opt_copy_prop);
 +      BI_LOOP_PASS(progress, nir_opt_dce);
 +      BI_LOOP_PASS(progress, nir_opt_cse);
- 
+
        nir_opt_peephole_select_options peephole_select_options = {
           .limit = 64,
           .expensive_alu_ok = true,
@@ -89,17 +92,17 @@ diff --git a/src/panfrost/compiler/bifrost/bifrost_nir.c b/src/panfrost/compiler
 +      BI_LOOP_PASS(progress, nir_opt_idiv_const, 8);
 +      BI_LOOP_PASS(progress, nir_opt_algebraic);
 +      BI_LOOP_PASS(progress, nir_opt_constant_folding);
- 
+
 -      NIR_PASS(progress, nir, nir_opt_dead_cf);
 +      BI_LOOP_PASS(progress, nir_opt_dead_cf);
- 
+
        bool loop_progress = false;
 -      NIR_PASS(loop_progress, nir, nir_opt_loop);
 +      BI_LOOP_PASS(loop_progress, nir_opt_loop);
        progress |= loop_progress;
- 
+
        if (loop_progress) {
-@@ -282,24 +290,27 @@ bi_optimize_loop(nir_shader *nir, uint64_t gpu_id, bool allow_copies)
+@@ -282,24 +290,27 @@ bi_optimize_loop(nir_shader *nir, unsigned arch, bool allow_copies)
            * if we want any hope of nir_opt_if or nir_opt_loop_unroll to make
            * progress.
            */
@@ -108,7 +111,7 @@ diff --git a/src/panfrost/compiler/bifrost/bifrost_nir.c b/src/panfrost/compiler
 +         BI_LOOP_PASS(progress, nir_opt_copy_prop);
 +         BI_LOOP_PASS(progress, nir_opt_dce);
        }
- 
+
        /* XXX: On Bifrost (G52), this cause a failure on
         * "dEQP-VK.graphicsfuzz.spv-composite-phi" and is related to an unknown
         * scheduling issue */
@@ -130,10 +133,10 @@ diff --git a/src/panfrost/compiler/bifrost/bifrost_nir.c b/src/panfrost/compiler
 +      BI_LOOP_PASS(progress, nir_opt_remove_phis);
 +      BI_LOOP_PASS(progress, nir_opt_undef);
     } while (progress);
- 
+
 +#undef BI_LOOP_PASS
 +   _mesa_set_destroy(skip, NULL);
 +
     NIR_PASS(_, nir, nir_lower_undef_to_zero, NULL);
- 
+
     NIR_PASS(_, nir, nir_remove_dead_variables, nir_var_function_temp, NULL);

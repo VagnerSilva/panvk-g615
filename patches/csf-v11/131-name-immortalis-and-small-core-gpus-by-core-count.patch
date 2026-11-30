@@ -23,12 +23,16 @@ Measured on a G925 (gpu_id 0xd8300015, MC12):
  src/panfrost/vulkan/panvk_physical_device.c | 28 +++++++++++++++++++--
  1 file changed, 26 insertions(+), 2 deletions(-)
 
+Rebase notes: historical validation predates this pin; runtime not revalidated.
+
+diff --git a/src/panfrost/vulkan/panvk_physical_device.c b/src/panfrost/vulkan/panvk_physical_device.c
+index 25776e8cc919539debef4150d41871396f8b17e3..688933d9dc989e852940ddc671c9d8e9a68b3e19 100644
 --- a/src/panfrost/vulkan/panvk_physical_device.c
 +++ b/src/panfrost/vulkan/panvk_physical_device.c
-@@ -1153,6 +1153,28 @@
+@@ -1152,6 +1152,28 @@ panvk_physical_device_finish(struct panvk_physical_device *device)
     vk_physical_device_finish(&device->vk);
  }
- 
+
 +/* Arm ships some GPUs of one product id under several names, picked by the
 + * shader core count (same split as panthor). Keep the "Mali-" prefix, as Arm
 + * does: apps and tests match on it. */
@@ -54,23 +58,23 @@ Measured on a G925 (gpu_id 0xd8300015, MC12):
  VkResult
  panvk_physical_device_init(struct panvk_physical_device *device,
                             struct panvk_instance *instance,
-@@ -1213,7 +1235,8 @@
+@@ -1212,7 +1234,8 @@ panvk_physical_device_init(struct panvk_physical_device *device,
     device->formats.all = pan_format_table(arch);
     device->formats.blendable = pan_blendable_format_table(arch);
- 
+
 -   pan_model_device_name(device->name, sizeof(device->name), device->model, core_count, "");
 +   snprintf(device->name, sizeof(device->name), "%s MC%u",
 +           panvk_marketing_name(device->model, core_count), core_count);
- 
+
     result = get_core_masks(device, instance);
     if (result != VK_SUCCESS)
-@@ -1368,7 +1391,8 @@
+@@ -1367,7 +1390,8 @@ panvk_physical_device_init_kbase(struct panvk_physical_device *device,
        pan_query_core_count(&device->kmod.dev->props);
- 
+
     memset(device->name, 0, sizeof(device->name));
 -   sprintf(device->name, "%s MC%u", device->model->name, core_count);
 +   sprintf(device->name, "%s MC%u",
 +           panvk_marketing_name(device->model, core_count), core_count);
- 
+
     result = get_core_masks(device, instance);
     if (result != VK_SUCCESS)

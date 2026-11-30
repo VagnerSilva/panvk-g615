@@ -2,14 +2,15 @@ From: abhay-byte <zenithblue.dev@gmail.com>
 Subject: [PATCH csf-v11 059] panvk/csf: add opt-in GPU waits for same-queue kbase semaphores
 Generated-by: LLM
 
-Purpose: Add opt-in same-queue Kbase GPU semaphore waits; default stays CPU.
-Source/Reference: local fix, work/mesa 07688e5ff72 (historical)
-Tested GPU: historical Mali-G615 MC6 (0xb8a31030, PAN_ARCH 11; not revalidated)
-Tested Kbase UAPI: historical 1.21 (not revalidated)
-Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040 + csf-v11/058
+Purpose: TBD; biblioklept
+Source/Reference: TBD, work/mesa 07688e5ff72
+Tested GPU: Mali-G615 MC6 (0xb8a31030, PAN_ARCH 11)
+Tested Kbase UAPI: 1.21
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Dependencies: csf-v11/058
-Validation test: strict post-058 replay without offsets/fuzz; build and device
-  validation not run for this rebase. GPU waits remain opt-in with known faults.
+Validation test: TBD
+
+Rebase notes: historical validation predates this pin; runtime not revalidated.
 
 diff --git a/src/panfrost/vulkan/csf/panvk_queue.h b/src/panfrost/vulkan/csf/panvk_queue.h
 index d46d36eafcfea43350010fb12162dbfbf4a91307..8828d0809f428251ceafcaf447343865a1767367 100644
@@ -40,7 +41,7 @@ index 94b8660dd3a78dd1e76be151bd31078203770873..5403e75c36f4c36ae5ae4b0a77f4eb83
 @@ -559,6 +560,17 @@ kbase_subqueue_emit_job(struct panvk_gpu_queue *queue, uint32_t subqueue,
     uint64_t seqno_addr = kbase_subqueue_seqno_dev_addr(queue, subqueue);
     uint64_t target_seqno = subq->kbase.emitted_jobs + 1;
- 
+
 +   for (uint32_t i = 0; wait_seqnos && i < PANVK_SUBQUEUE_COUNT; i++) {
 +      if (!wait_seqnos[i])
 +         continue;
@@ -66,7 +67,7 @@ index 94b8660dd3a78dd1e76be151bd31078203770873..5403e75c36f4c36ae5ae4b0a77f4eb83
                               "Failed to initialize subqueue");
 @@ -2688,6 +2700,17 @@ panvk_queue_submit_init_signals(struct panvk_queue_submit *submit,
  }
- 
+
  #ifdef HAVE_PAN_KMOD_KBASE
 +/* Off by default: G615 query_pool.statistics_query CTS loses the device on
 + * subqueue 0 with GPU waits (1-3 of 17769), never with CPU waits. */
@@ -85,7 +86,7 @@ index 94b8660dd3a78dd1e76be151bd31078203770873..5403e75c36f4c36ae5ae4b0a77f4eb83
 @@ -2768,10 +2791,26 @@ panvk_queue_submit_ioctl_kbase(struct panvk_queue_submit *submit,
     //              __func__);
     // }
- 
+
 -   if (vk_submit->wait_count) {
 -      result = vk_sync_wait_many(&dev->vk, vk_submit->wait_count,
 -                                 vk_submit->waits, VK_SYNC_WAIT_COMPLETE,
@@ -113,7 +114,7 @@ index 94b8660dd3a78dd1e76be151bd31078203770873..5403e75c36f4c36ae5ae4b0a77f4eb83
        if (result != VK_SUCCESS)
           return result;
     }
-@@ -2791,10 +2830,14 @@ panvk_queue_submit_ioctl_kbase(struct panvk_queue_submit *submit,
+@@ -2791,9 +2830,13 @@ panvk_queue_submit_ioctl_kbase(struct panvk_queue_submit *submit,
                                         qsubmit->stream_addr,
                                         qsubmit->stream_size,
                                         qsubmit->latest_flush,
@@ -122,21 +123,20 @@ index 94b8660dd3a78dd1e76be151bd31078203770873..5403e75c36f4c36ae5ae4b0a77f4eb83
 +                                       queue->kbase_gpu_waits[qsubmit->queue_index]);
        if (result != VK_SUCCESS)
           return vk_queue_set_lost(&queue->vk, "kbase: ring emission failed");
- 
+
 +      memset(queue->kbase_gpu_waits[qsubmit->queue_index], 0,
 +             sizeof(queue->kbase_gpu_waits[0]));
 +
        touched |= BITFIELD_BIT(qsubmit->queue_index);
     }
- 
 diff --git a/src/panfrost/vulkan/panvk_physical_device.c b/src/panfrost/vulkan/panvk_physical_device.c
-index 0a06de6654de5c28635283b81d47e36efcb70d84..f94d5be8da7b39974ed29c40747e6fedd351078e 100644
+index a0caa12b18b9f6329e820b7992d4e759447eaca6..6936aa17a61483a5268eefaba21d437e67d6e3cc 100644
 --- a/src/panfrost/vulkan/panvk_physical_device.c
 +++ b/src/panfrost/vulkan/panvk_physical_device.c
-@@ -735,6 +735,37 @@ panvk_kbase_sync_set_pending(
+@@ -734,6 +734,37 @@ panvk_kbase_sync_set_pending(
     mtx_unlock(&ks->mutex);
  }
- 
+
 +bool
 +panvk_kbase_sync_peek(struct vk_sync *sync, void **data,
 +                      uint64_t targets[PANVK_KBASE_SYNC_TARGET_COUNT])
@@ -183,5 +183,5 @@ index e2e855f4dba3bae13a36b286c04d429d23d91c9c..d4bd81aa074ad8b354376a0b1ca0b2cd
 +bool panvk_kbase_sync_peek(struct vk_sync *sync, void **data,
 +                           uint64_t targets[PANVK_KBASE_SYNC_TARGET_COUNT]);
  #endif
- 
+
  void panvk_physical_device_finish(struct panvk_physical_device *device);

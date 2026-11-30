@@ -19,8 +19,10 @@ update region gets the same clipped rects.
  src/vulkan/wsi/wsi_common_x11.c | 33 +++++++++++++++++++++++++--------
  1 file changed, 25 insertions(+), 8 deletions(-)
 
+Rebase notes: historical validation predates this pin; runtime not revalidated.
+
 diff --git a/src/vulkan/wsi/wsi_common_x11.c b/src/vulkan/wsi/wsi_common_x11.c
-index 25d2619..536dcd7 100644
+index 6f1088168e8c0e8bf36e8ed7bf0e5d6d47050a36..9876b8a4a88d233f0aeff2c0b47bfb509d246e52 100644
 --- a/src/vulkan/wsi/wsi_common_x11.c
 +++ b/src/vulkan/wsi/wsi_common_x11.c
 @@ -1962,7 +1962,7 @@ x11_present_to_x11_sw(struct x11_swapchain *chain, uint32_t image_index)
@@ -35,7 +37,7 @@ index 25d2619..536dcd7 100644
 @@ -2292,17 +2292,34 @@ x11_queue_present(struct wsi_swapchain *wsi_chain,
         damage->rectangleCount <= MAX_DAMAGE_RECTS) {
        xcb_rectangle_t *rects = chain->images[image_index].rects;
- 
+
 -      update_area = chain->images[image_index].update_region;
 +      /* Clip to the image: VkRectLayerKHR offsets may be negative, and a
 +       * rect only partly inside must still update its visible part. The
@@ -48,6 +50,9 @@ index 25d2619..536dcd7 100644
 -         rects[i].y = rect->offset.y;
 -         rects[i].width = rect->extent.width;
 -         rects[i].height = rect->extent.height;
+-      }
+-      xcb_xfixes_set_region(chain->conn, update_area, damage->rectangleCount, rects);
+-      chain->images[image_index].rectangle_count = damage->rectangleCount;
 +         const int64_t x0 = MAX2((int64_t)rect->offset.x, 0);
 +         const int64_t y0 = MAX2((int64_t)rect->offset.y, 0);
 +         const int64_t x1 = MIN2((int64_t)rect->offset.x + rect->extent.width,
@@ -65,15 +70,10 @@ index 25d2619..536dcd7 100644
 +      if (count > 0) {
 +         update_area = chain->images[image_index].update_region;
 +         xcb_xfixes_set_region(chain->conn, update_area, count, rects);
-       }
--      xcb_xfixes_set_region(chain->conn, update_area, damage->rectangleCount, rects);
--      chain->images[image_index].rectangle_count = damage->rectangleCount;
++      }
 +      /* Nothing left inside the image: present it whole, as without
 +       * damage. */
 +      chain->images[image_index].rectangle_count = count;
     } else {
        chain->images[image_index].rectangle_count = 0;
     }
--- 
-2.55.0
-

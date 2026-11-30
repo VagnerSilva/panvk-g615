@@ -19,13 +19,16 @@ instruction counts):
   solved neighbours; first fit takes the lowest allowed register, which
   is the register the old loop found first.
 ---
+Rebase notes: historical validation predates this pin; runtime not revalidated.
+
 diff --git a/src/panfrost/compiler/bifrost/bi_ra.c b/src/panfrost/compiler/bifrost/bi_ra.c
+index abcc2f8b09d8649c559bfb628f3e5be37ab9170c..55ee9cfcc7198ec1e4200397acd86276bb6e9884 100644
 --- a/src/panfrost/compiler/bifrost/bi_ra.c
 +++ b/src/panfrost/compiler/bifrost/bi_ra.c
 @@ -141,6 +141,39 @@ lcra_test_linear(struct lcra_state *l, unsigned *solutions, unsigned i)
     return true;
  }
- 
+
 +/* Registers node i cannot take given the nodes solved so far. Bit (d + 7) of
 + * a constraint forbids c_i - c_j == d, i.e. c_i == c_j + d. One pass over the
 + * row gives the answer for all 64 registers, where lcra_test_linear needs a
@@ -63,9 +66,9 @@ diff --git a/src/panfrost/compiler/bifrost/bi_ra.c b/src/panfrost/compiler/bifro
  lcra_solve(struct lcra_state *l)
  {
 @@ -152,13 +185,11 @@ lcra_solve(struct lcra_state *l)
- 
+
        bool succ = false;
- 
+
 -      u_foreach_bit64(r, l->affinity[step]) {
 -         l->solutions[step] = r;
 -
@@ -79,12 +82,12 @@ diff --git a/src/panfrost/compiler/bifrost/bi_ra.c b/src/panfrost/compiler/bifro
 +         l->solutions[step] = ffsll(allowed) - 1;
 +         succ = true;
        }
- 
+
        /* Out of registers - prepare to spill */
 @@ -319,12 +350,47 @@ bi_make_affinity(uint64_t clobber, unsigned count, bool split_file)
     return ~clobbered;
  }
- 
+
 +/* The nodes with a nonzero live mask, so interference only walks live nodes
 + * instead of every node for every destination.
 + */
@@ -130,19 +133,19 @@ diff --git a/src/panfrost/compiler/bifrost/bi_ra.c b/src/panfrost/compiler/bifro
        /* Mark all registers live after the instruction as
         * interfering with the destination */
 @@ -348,7 +414,8 @@ bi_mark_interference(bi_block *block, struct lcra_state *l, uint8_t *live,
- 
+
           l->affinity[node] &= affinity;
- 
+
 -         for (unsigned i = 0; i < node_count; ++i) {
 +         for (unsigned k = 0; k < ls->count; ++k) {
 +            unsigned i = ls->list[k];
              uint8_t r = live[i];
- 
+
              /* Nodes only interfere if they occupy
 @@ -410,15 +477,28 @@ bi_mark_interference(bi_block *block, struct lcra_state *l, uint8_t *live,
              BITFIELD64_MASK(16) |
              BITFIELD64_BIT(bi_preload_reg(BI_PRELOAD_BLEND_LINK, arch));
- 
+
 -         for (unsigned i = 0; i < node_count; ++i) {
 -            if (live[i])
 -               l->affinity[i] &= ~clobber;
@@ -150,7 +153,7 @@ diff --git a/src/panfrost/compiler/bifrost/bi_ra.c b/src/panfrost/compiler/bifro
 +         for (unsigned k = 0; k < ls->count; ++k)
 +            l->affinity[ls->list[k]] &= ~clobber;
        }
- 
+
        /* Update live_in */
        preload_live = bi_postra_liveness_ins(preload_live, ins);
 -      bi_liveness_ins_update_ra(live, ins);
@@ -171,12 +174,12 @@ diff --git a/src/panfrost/compiler/bifrost/bi_ra.c b/src/panfrost/compiler/bifro
 +            bi_live_set_add(ls, v);
 +      }
     }
- 
+
     block->reg_live_in = preload_live;
 @@ -430,14 +510,23 @@ bi_compute_interference(bi_context *ctx, struct lcra_state *l, bool full_regs)
     bi_compute_liveness_ra(ctx);
     bi_postra_liveness(ctx);
- 
+
 +   struct bi_live_set ls = {
 +      .list = malloc(sizeof(unsigned) * ctx->ssa_alloc),
 +      .pos = malloc(sizeof(unsigned) * ctx->ssa_alloc),
@@ -184,18 +187,18 @@ diff --git a/src/panfrost/compiler/bifrost/bi_ra.c b/src/panfrost/compiler/bifro
 +
     bi_foreach_block_rev(ctx, blk) {
        uint8_t *live = mem_dup(blk->live_out, ctx->ssa_alloc);
- 
+
 -      bi_mark_interference(blk, l, live, blk->reg_live_out, ctx->ssa_alloc,
 -                           ctx->inputs->is_blend, !full_regs, ctx->arch);
 +      bi_mark_interference(blk, l, live, &ls, blk->reg_live_out,
 +                           ctx->ssa_alloc, ctx->inputs->is_blend, !full_regs,
 +                           ctx->arch);
- 
+
        free(live);
     }
 +
 +   free(ls.list);
 +   free(ls.pos);
  }
- 
+
  static struct lcra_state *

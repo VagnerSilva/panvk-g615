@@ -38,11 +38,15 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c | 17 ++++++++++++++++-
  2 files changed, 24 insertions(+), 3 deletions(-)
 
+Rebase notes: historical validation predates this pin; runtime not revalidated.
+The selection reads immutable precompiled TLS metadata directly, avoiding an
+extra shader upload and its allocation-failure path for an unused variant.
+
 diff --git a/src/panfrost/libpan/tess_fast.cl b/src/panfrost/libpan/tess_fast.cl
-index a321d032..4b258936 100644
+index a321d0328e4b434377596f353e2723842efcc3cc..4b258936d31d220ea528cba705259d4002baf64b 100644
 --- a/src/panfrost/libpan/tess_fast.cl
 +++ b/src/panfrost/libpan/tess_fast.cl
-@@ -79,6 +79,12 @@ panlib_tess_gen(constant struct poly_tess_params *p, uint32_t domain__3)
+@@ -79,5 +79,11 @@ panlib_tess_gen(constant struct poly_tess_params *p, uint32_t domain__3)
   * run its start, then invocation 0 writes the draw as panlib_tess_draw()
   * does. With gen set, the same workgroup also runs the WITH_COUNTS pass, so
   * a small chunk takes one dispatch instead of three. p is &t->p.
@@ -54,7 +58,6 @@ index a321d032..4b258936 100644
 + * gpu_prerast_tess()).
   */
  #define TESS_FUSE_WG 64
- 
 @@ -86,7 +92,7 @@ KERNEL(TESS_FUSE_WG)
  panlib_tess_count_draw(global struct panlib_tess_draw *t,
                         constant struct poly_tess_params *p,
@@ -65,7 +68,7 @@ index a321d032..4b258936 100644
  {
     local uint32_t scan[TESS_FUSE_WG];
 @@ -124,7 +130,7 @@ panlib_tess_count_draw(global struct panlib_tess_draw *t,
- 
+
        /* WITH_COUNTS reads the prefix of the patch before its own. */
        barrier(CLK_GLOBAL_MEM_FENCE | CLK_LOCAL_MEM_FENCE);
 -      if (gen) {
@@ -74,7 +77,7 @@ index a321d032..4b258936 100644
              tess_fast_patch(p, domain__3, i, POLY_TESS_MODE_WITH_COUNTS);
        }
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-index e414ca91..00c5c5f3 100644
+index 8b20d4c279aef8eb2000a2ab5fc1541781e79729..9152b10d4a50c042cb135c523e830dc679eefb4a 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
 @@ -33,6 +33,7 @@
@@ -85,7 +88,7 @@ index e414ca91..00c5c5f3 100644
  #include "panvk_query_pool.h"
  #include "panvk_shader.h"
  #include "panvk_tracepoints.h"
-@@ -5637,7 +5638,21 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
+@@ -5641,7 +5642,20 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
     const uint64_t direct_patches =
        indirect ? UINT64_MAX
                 : (uint64_t)(draw->vertex.count / ps) * draw->instance.count;
@@ -100,14 +103,45 @@ index e414ca91..00c5c5f3 100644
 +    * workgroup and tessellate in panlib_tess_gen().
 +    */
 +   if (fuse_gen) {
-+      const struct panvk_shader_variant *cd = panvk_per_arch(precomp_cache_get)(
-+         dev->precomp_cache, PANLIB_TESS_COUNT_DRAW(1, domain));
-+
-+      fuse_gen = cd && cd->info.tls_size <= 4096;
++      fuse_gen = panvk_per_arch(precomp_cache_tls_size)(
++                    dev->precomp_cache, PANLIB_TESS_COUNT_DRAW(1, domain)) <=
++                 4096;
 +   }
     const uint64_t prims_generated =
        gs ? 0 : cmdbuf->state.gfx.prims_generated_query.ptr;
     const uint32_t view_count =
--- 
-2.55.0
+diff --git a/src/panfrost/vulkan/panvk_precomp_cache.h b/src/panfrost/vulkan/panvk_precomp_cache.h
+index 23919b65d1f432ef66b6c8a58edac858d33a9be7..144fd60bd69e92baddcba9cb22cdb4bd77a5eb9d 100644
+--- a/src/panfrost/vulkan/panvk_precomp_cache.h
++++ b/src/panfrost/vulkan/panvk_precomp_cache.h
+@@ -36,6 +36,9 @@ struct panvk_precomp_cache *
+    panvk_per_arch(precomp_cache_init)(struct panvk_device *dev);
+ void panvk_per_arch(precomp_cache_cleanup)(struct panvk_precomp_cache *cache);
 
++uint32_t panvk_per_arch(precomp_cache_tls_size)(
++   const struct panvk_precomp_cache *cache, unsigned program);
++
+ const struct panvk_shader_variant *
+    panvk_per_arch(precomp_cache_get)(struct panvk_precomp_cache *cache,
+                                      unsigned program);
+diff --git a/src/panfrost/vulkan/panvk_vX_precomp_cache.c b/src/panfrost/vulkan/panvk_vX_precomp_cache.c
+index 70c87c0f20dbc8b7a9651e98b3538cbfe6587208..3d56d7c2d2d3e9dc0878aa74ad2bd07b1ecd6990 100644
+--- a/src/panfrost/vulkan/panvk_vX_precomp_cache.c
++++ b/src/panfrost/vulkan/panvk_vX_precomp_cache.c
+@@ -44,6 +44,16 @@ panvk_per_arch(precomp_cache_cleanup)(struct panvk_precomp_cache *cache)
+    vk_free(&cache->dev->vk.alloc, cache);
+ }
+
++uint32_t
++panvk_per_arch(precomp_cache_tls_size)(const struct panvk_precomp_cache *cache,
++                                       unsigned program)
++{
++   assert(program < ARRAY_SIZE(cache->precomp));
++   const struct bifrost_precompiled_kernel_info *info =
++      (const void *)cache->programs[program];
++   return info->info.tls_size;
++}
++
+ static struct panvk_shader *
+ panvk_get_precompiled_locked(struct panvk_precomp_cache *cache,
+                              unsigned program)

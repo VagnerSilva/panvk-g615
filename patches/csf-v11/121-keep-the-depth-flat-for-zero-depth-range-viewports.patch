@@ -23,12 +23,14 @@ Tested Kbase UAPI: CSF 1.21 / MediaTek
 Dependencies: csf-v11/076
 Generated-by: LLM
 ---
+Rebase notes: historical validation predates this pin; runtime not revalidated.
+
 diff --git a/src/panfrost/vulkan/panvk_cmd_draw.h b/src/panfrost/vulkan/panvk_cmd_draw.h
-index eca1746..dc50e8b 100644
+index b8bceecdfc0977ceb1623fb511092f36213cf1e2..c8dc33d5de7177c04721ddac11a0632a9369831e 100644
 --- a/src/panfrost/vulkan/panvk_cmd_draw.h
 +++ b/src/panfrost/vulkan/panvk_cmd_draw.h
 @@ -366,7 +366,12 @@ panvk_viewport_z_coeffs(const struct vk_viewport_state *vp,
- 
+
        if (dz < 0.0f)
           dz = -dz;
 -      if (dz < PANVK_MIN_DEPTH_CLIP_RANGE) {
@@ -41,5 +43,3 @@ index eca1746..dc50e8b 100644
           float z_sign = z_min <= z_max ? 1.0f : -1.0f;
           float z_center = 0.5f * (z_max + z_min);
           float lo = 0.5f * PANVK_MIN_DEPTH_CLIP_RANGE;
--- 
-2.51.0

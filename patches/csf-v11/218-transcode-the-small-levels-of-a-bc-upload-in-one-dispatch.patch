@@ -32,33 +32,30 @@ on a 100x60 chain (non-power-of-two widths).
  src/panfrost/vulkan/panvk_vX_cmd_meta.c    |  191 +-
  3 files changed, 2179 insertions(+), 1837 deletions(-)
 
+Rebase notes: historical validation predates this pin; runtime not revalidated.
+The batch now falls back to per-region dispatch when the physical X limit or
+32-bit shader index would be exceeded. Workgroup bounds avoid multiplication
+overflow, both cached dimensions use atomic access, and invalid batch limits
+emit a warning and use the default. The original palette attribution remains.
+
 diff --git a/src/panfrost/vulkan/bc/panvk_bc_etc2.comp b/src/panfrost/vulkan/bc/panvk_bc_etc2.comp
-index 22c4b21a..248bcfc2 100644
+index 22c4b21afb4ef4351ab5eba29ef33b3c90f011b6..b5db1990305b61c1200ffe09e1dcfc021069b626 100644
 --- a/src/panfrost/vulkan/bc/panvk_bc_etc2.comp
 +++ b/src/panfrost/vulkan/bc/panvk_bc_etc2.comp
 @@ -66,6 +66,9 @@ layout(local_size_x = 8, local_size_y = 8, local_size_z = 1,
- 
+
  layout(constant_id = 2) const uint XC_MODE = 0u;      /* XC_* */
  layout(constant_id = 3) const uint XC_OPTS = 0x30000u; /* PANVK_BC_LM_OPTS */
 +/* csf-v11/218: 1 = one dispatch over several small whole levels, whose
 + * addresses come from a table at registers.src (see main()). */
 +layout(constant_id = 4) const uint XC_BATCH = 0u;
- 
+
  layout(buffer_reference, std430, buffer_reference_align = 8) readonly buffer In2 {
      uvec2 data[];
-@@ -1498,7 +1501,7 @@ eac_fast(uint a0w, uint a1w)
-  * channels together, so for a colour at luma offset s (x3) from a base,
-  * |p - (base + m)|^2 = |p - base|^2 - 2 m s + 3 m^2 and the best modifier
-  * is the one nearest s / 3 (the palette fit of GunaCharanTeja's
-- * csf-v11/214, MIT). Only the chosen indices get the exact (clamped)
-+ * csf-v11/218, MIT). Only the chosen indices get the exact (clamped)
-  * error, instead of the nearest of the 4 clamped levels for every colour
-  * (48 distances per half).
-  *
 @@ -1918,21 +1921,76 @@ addr_mad(uvec2 a, uint m0, uint m1)
     return a;
  }
- 
+
 +/* csf-v11/218, XC_BATCH: the small levels of an upload in one dispatch.
 + * registers.src is a table of up to 16 levels, registers.bw the total
 + * block count, registers.bh the level count; invocation i transcodes
@@ -123,16 +120,16 @@ index 22c4b21a..248bcfc2 100644
 +      x = gl_GlobalInvocationID.x;
 +      y = gl_GlobalInvocationID.y;
 +      z = gl_GlobalInvocationID.z;
- 
+
 -   if (x >= registers.bw || y >= registers.bh)
 -      return;
 +      if (x >= registers.bw || y >= registers.bh)
 +         return;
 +   }
- 
+
     bool wide = !(XC_MODE == U(XC_BC1_RGB) || XC_MODE == U(XC_BC1_RGBA) ||
                   XC_MODE == U(XC_BC4_U) || XC_MODE == U(XC_BC4_S));
- 
+
 -   uvec2 sa = addr_mad(addr_mad(registers.src, z, registers.src_slice_B), y,
 -                       registers.src_row_B);
 +   uvec2 sa = addr_mad(addr_mad(src, z, src_slice_B), y, src_row_B);
@@ -140,7 +137,7 @@ index 22c4b21a..248bcfc2 100644
     if (wide)
        w = In4(sa).data[x];
 @@ -1941,9 +1999,8 @@ main()
- 
+
     /* Upload into a raw-store image (csf-v11/203): keep the BC blocks here
      * instead of a separate copy pass over the source. */
 -   if ((registers.raw.x | registers.raw.y) != 0u) {
@@ -164,10 +161,10 @@ index 22c4b21a..248bcfc2 100644
 -                       by >> 2, registers.dst_row_B);
 +   uvec2 da = addr_mad(addr_mad(dst, z, dst_slice_B), by >> 2, dst_row_B);
     da = addr_mad(da, (bx >> 2) * 16u + in_tile, wide ? 16u : 8u);
- 
+
     transcode_block(XC_MODE, w.x, w.y, w.z, w.w, XC_OPTS);
 diff --git a/src/panfrost/vulkan/bc/panvk_bc_etc2_spv.h b/src/panfrost/vulkan/bc/panvk_bc_etc2_spv.h
-index 1ed7f433..90119b8a 100644
+index 1ed7f43387537fd4658eac899cd32bf0ae05d9e3..90119b8a00c7c6d3c60b0acc5cb2a00af1d4bece 100644
 --- a/src/panfrost/vulkan/bc/panvk_bc_etc2_spv.h
 +++ b/src/panfrost/vulkan/bc/panvk_bc_etc2_spv.h
 @@ -1,1821 +1,1944 @@
@@ -3925,10 +3922,39 @@ index 1ed7f433..90119b8a 100644
  	0x0004003d,0x00000006,0x000001b3,0x0000000a,0x00050081,0x00000006,0x000001b5,0x000001b3,
  	0x000001b4,0x0006000c,0x00000006,0x000001b6,0x00000001,0x00000008,0x000001b5,0x0004006e,
 diff --git a/src/panfrost/vulkan/panvk_vX_cmd_meta.c b/src/panfrost/vulkan/panvk_vX_cmd_meta.c
-index f0120473..c0871506 100644
+index c76092f3e93f558bf36daeddfc3817eac9add367..4b2fc4f59717065ac602ba599dbb98077eafe084 100644
 --- a/src/panfrost/vulkan/panvk_vX_cmd_meta.c
 +++ b/src/panfrost/vulkan/panvk_vX_cmd_meta.c
-@@ -1059,7 +1059,7 @@ bc_xcode_shader(const struct panvk_image *img)
+@@ -4,6 +4,8 @@
+  * SPDX-License-Identifier: MIT
+  */
+
++#include <errno.h>
++
+ #include "panvk_buffer.h"
+ #include "panvk_cmd_meta.h"
+ #include "panvk_entrypoints.h"
+@@ -1026,16 +1028,16 @@ bc_xcode_wg(uint32_t wg[2])
+       unsigned x = 8, y = 8;
+
+       if (s && (sscanf(s, "%ux%u", &x, &y) != 2 || !x || !y ||
+-                x * y > 256)) {
++                x > 256 / y)) {
+          mesa_logw("panvk: bad PANVK_BC_LM_WG=%s, using 8x8", s);
+          x = 8;
+          y = 8;
+       }
+-      cached[1] = y;
++      p_atomic_set(&cached[1], y);
+       p_atomic_set(&cached[0], x);
+    }
+    wg[0] = p_atomic_read(&cached[0]);
+-   wg[1] = cached[1];
++   wg[1] = p_atomic_read(&cached[1]);
+ }
+
+ /* Shader of a transcoded (panvk_bc_xcoded()) image. */
+@@ -1059,7 +1061,7 @@ bc_xcode_shader(const struct panvk_image *img)
   * only. */
  static VkResult
  get_bc_xcode_pipeline(struct panvk_device *dev, enum bc_xcode_shader shader,
@@ -3937,7 +3963,7 @@ index f0120473..c0871506 100644
                        VkPipeline *pipeline_out)
  {
     const bool etc2 = shader == BC_XCODE_ETC2;
-@@ -1082,11 +1082,13 @@ get_bc_xcode_pipeline(struct panvk_device *dev, enum bc_xcode_shader shader,
+@@ -1082,11 +1084,13 @@ get_bc_xcode_pipeline(struct panvk_device *dev, enum bc_xcode_shader shader,
        uint32_t mode;
        uint32_t opts;
        uint32_t shader; /* enum bc_xcode_shader */
@@ -3951,10 +3977,10 @@ index f0120473..c0871506 100644
     };
     bc_xcode_wg(key.wg);
     VkPipeline cached = vk_meta_lookup_pipeline(&dev->meta, &key, sizeof(key));
-@@ -1095,14 +1097,15 @@ get_bc_xcode_pipeline(struct panvk_device *dev, enum bc_xcode_shader shader,
+@@ -1095,14 +1099,15 @@ get_bc_xcode_pipeline(struct panvk_device *dev, enum bc_xcode_shader shader,
        return VK_SUCCESS;
     }
- 
+
 -   const VkSpecializationMapEntry spec_map[4] = {
 +   const VkSpecializationMapEntry spec_map[5] = {
        {.constantID = 0, .offset = offsetof(__typeof__(key), wg[0]), .size = 4},
@@ -3969,7 +3995,7 @@ index f0120473..c0871506 100644
        .pMapEntries = spec_map,
        .dataSize = sizeof(key),
        .pData = &key,
-@@ -1164,7 +1167,7 @@ bc_xcode_region_raw(struct panvk_cmd_buffer *cmdbuf, struct panvk_image *img,
+@@ -1164,7 +1169,7 @@ bc_xcode_region_raw(struct panvk_cmd_buffer *cmdbuf, struct panvk_image *img,
     VkPipelineLayout layout;
     VkPipeline pipeline;
     VkResult result = get_bc_xcode_pipeline(
@@ -3978,10 +4004,10 @@ index f0120473..c0871506 100644
        &pipeline);
     if (result != VK_SUCCESS) {
        vk_command_buffer_set_error(&cmdbuf->vk, result);
-@@ -1230,6 +1233,144 @@ bc_xcode_fuses_raw(const struct panvk_image *img)
+@@ -1230,6 +1235,172 @@ bc_xcode_fuses_raw(const struct panvk_image *img)
            img->vk.image_type != VK_IMAGE_TYPE_3D;
  }
- 
+
 +/* csf-v11/218: PANVK_BC_LM_BATCH=<blocks> (default 4096, 0: off). The
 + * whole-level, single-layer regions of an ETC2/EAC upload with at most
 + * this many blocks go through one dispatch (XC_BATCH) instead of one per
@@ -3995,7 +4021,20 @@ index f0120473..c0871506 100644
 +
 +   if (p_atomic_read(&max) < 0) {
 +      const char *s = os_get_option("PANVK_BC_LM_BATCH");
-+      p_atomic_set(&max, s ? (int64_t)strtoul(s, NULL, 0) : 4096);
++      uint32_t value = 4096;
++
++      if (s) {
++         char *end = NULL;
++         errno = 0;
++         const unsigned long parsed = strtoul(s, &end, 0);
++         if (s[0] < '0' || s[0] > '9' || *end || errno == ERANGE ||
++             parsed > UINT32_MAX) {
++            mesa_logw("panvk: bad PANVK_BC_LM_BATCH=%s, using 4096", s);
++         } else {
++            value = parsed;
++         }
++      }
++      p_atomic_set(&max, value);
 +   }
 +   return (uint32_t)p_atomic_read(&max);
 +}
@@ -4037,15 +4076,32 @@ index f0120473..c0871506 100644
 +               const struct bc_decode_src *srcs, bool keep_raw)
 +{
 +   struct panvk_device *dev = to_panvk_device(cmdbuf->vk.base.device);
++   struct panvk_physical_device *phys_dev =
++      to_panvk_physical_device(cmdbuf->vk.base.device->physical);
 +   const struct vk_device_dispatch_table *disp = &dev->vk.dispatch_table;
 +   VkCommandBuffer cmd = panvk_cmd_buffer_to_handle(cmdbuf);
 +   const uint32_t max_blocks = bc_xcode_batch_max();
 +   const uint32_t n_regions = MIN2(info->regionCount, 64);
 +   uint32_t idx[BC_XCODE_BATCH_LEVELS], n = 0;
++   uint32_t wg[2];
++   bc_xcode_wg(wg);
++   const uint32_t threads = wg[0] * wg[1];
++   const uint64_t max_invocations =
++      (uint64_t)MIN2(phys_dev->vk.properties.maxComputeWorkGroupCount[0],
++                     UINT32_MAX / threads) * threads;
++   uint64_t batch_blocks = 0;
 +
 +   for (uint32_t i = 0; i < n_regions && n < BC_XCODE_BATCH_LEVELS; i++) {
-+      if (bc_xcode_batchable(img, &info->pRegions[i], max_blocks))
-+         idx[n++] = i;
++      if (!bc_xcode_batchable(img, &info->pRegions[i], max_blocks))
++         continue;
++
++      const VkExtent3D mip = vk_image_mip_level_extent(
++         &img->vk, info->pRegions[i].imageSubresource.mipLevel);
++      batch_blocks +=
++         (uint64_t)DIV_ROUND_UP(mip.width, 4) * DIV_ROUND_UP(mip.height, 4);
++      if (batch_blocks > max_invocations)
++         return 0;
++      idx[n++] = i;
 +   }
 +   /* One small level gains nothing from the table lookup. */
 +   if (n < 2)
@@ -4111,22 +4167,20 @@ index f0120473..c0871506 100644
 +      .bw = total,
 +      .bh = n,
 +   };
-+   uint32_t wg[2];
-+   bc_xcode_wg(wg);
 +   disp->CmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
 +   disp->CmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0,
 +                          sizeof(push), &push);
-+   disp->CmdDispatch(cmd, DIV_ROUND_UP(total, wg[0] * wg[1]), 1, 1);
++   disp->CmdDispatch(cmd, DIV_ROUND_UP((uint64_t)total, threads), 1, 1);
 +   return done;
 +}
 +
  /* All-zero BC blocks for the decode of a bc_no_raw image leaving
   * ZERO_INITIALIZED: one block row of the base level, read with zero row
   * and layer pitches. */
-@@ -1624,6 +1765,23 @@ panvk_per_arch(cmd_bc_decode_zero_initialized)(
+@@ -1624,6 +1795,23 @@ panvk_per_arch(cmd_bc_decode_zero_initialized)(
                          VK_ACCESS_2_MEMORY_READ_BIT);
  }
- 
+
 +/* Source blocks of one region of a memory -> BC image copy. */
 +static struct bc_decode_src
 +bc_copy_region_src(const VkDeviceMemoryImageCopyKHR *r, uint32_t blk_B)
@@ -4147,7 +4201,7 @@ index f0120473..c0871506 100644
  VKAPI_ATTR void VKAPI_CALL
  panvk_per_arch(CmdCopyMemoryToImageKHR)(
     VkCommandBuffer commandBuffer,
-@@ -1667,18 +1825,23 @@ panvk_per_arch(CmdCopyMemoryToImageKHR)(
+@@ -1667,18 +1855,23 @@ panvk_per_arch(CmdCopyMemoryToImageKHR)(
           meta_compute_start(cmdbuf, &csave);
        else
           meta_gfx_start(cmdbuf, &save);
@@ -4178,9 +4232,6 @@ index f0120473..c0871506 100644
 +         if (i < 64 && (batched & BITFIELD64_BIT(i)))
 +            continue;
 +         const struct bc_decode_src src = bc_copy_region_src(r, blk_B);
- 
+
           const struct bc_decode_src raw =
              keep_raw ? bc_raw_plane_src(bc_img, &r->imageSubresource,
--- 
-2.55.0
-

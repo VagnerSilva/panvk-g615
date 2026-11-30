@@ -7,9 +7,11 @@ Purpose: Signal cross-subqueue sync objects with SYSTEM scope on kbase so CS SYN
 Source/Reference: local, work/mesa-p5 dx-p5 2d0a0c23af8
 Tested GPU: Mali-G615 MC6 (0xb8a31030, PAN_ARCH 11)
 Tested Kbase UAPI: 1.21
-Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040 + csf-v11/076
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Dependencies: csf-v11/076
-Validation test: Historical CTS on prior Mesa base: dEQP-VK.synchronization{,2}.{signal_order,basic}.* 1357 Pass 0 Fail 0 timeout (was 11-16 timeouts); renderpasses.dynamic_rendering attachment list 3x 0 DeviceLost (was 2 per run). Rebase: strict application, unchanged added/removed lines, a focused host scope test and six AArch64/glibc object compilations; runtime/device validation not executed.
+Validation test: CTS dEQP-VK.synchronization{,2}.{signal_order,basic}.* 1357 Pass 0 Fail 0 timeout (was 11-16 timeouts); renderpasses.dynamic_rendering attachment list 3x 0 DeviceLost (was 2 per run)
+
+Rebase notes: historical validation predates this pin; runtime not revalidated.
 
 diff --git a/src/panfrost/vulkan/csf/panvk_instr.h b/src/panfrost/vulkan/csf/panvk_instr.h
 index 07df7628918b11e4f6b5d0e24376eddf6c3d33ec..f5c31b0ea00888fede50ec5215dd0e9a0b4507f9 100644
@@ -17,16 +19,16 @@ index 07df7628918b11e4f6b5d0e24376eddf6c3d33ec..f5c31b0ea00888fede50ec5215dd0e9a
 +++ b/src/panfrost/vulkan/csf/panvk_instr.h
 @@ -4,6 +4,7 @@
   */
- 
+
  #include "panvk_cmd_buffer.h"
 +#include "panvk_physical_device.h"
  #include "panvk_queue.h"
- 
+
  enum panvk_instr_work_type {
 @@ -90,6 +91,16 @@ void panvk_per_arch(panvk_instr_end_work_async)(
     const struct panvk_instr_end_args *const args,
     struct cs_async_op ts_async_op);
- 
+
 +static inline enum mali_cs_sync_scope
 +panvk_cs_signal_scope(const struct panvk_cmd_buffer *cmdbuf)
 +{
@@ -50,7 +52,7 @@ index 07df7628918b11e4f6b5d0e24376eddf6c3d33ec..f5c31b0ea00888fede50ec5215dd0e9a
        struct panvk_instr_end_args instr_info = {                               \
           .sync = {.addr_regs = addr, .val_regs = val},                         \
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-index dc0544177c26ef96d310ecc66c99fdeaf907fbdf..383e314b64aa5f91dff1b8d35c24032f7d6eaafb 100644
+index 628662c2c88591be334d2869e7bdc17e8feec5ad..c6ce14d4a01ad3c4b710e450032a3ea8331f8587 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
 @@ -4148,7 +4148,7 @@ gpu_prerast_release_arena(struct panvk_cmd_buffer *cmdbuf, uint64_t arena)
@@ -60,7 +62,7 @@ index dc0544177c26ef96d310ecc66c99fdeaf907fbdf..383e314b64aa5f91dff1b8d35c24032f
 -   cs_sync32_add(b, true, MALI_CS_SYNC_SCOPE_CSG, one, addr, cs_now());
 +   cs_sync32_add(b, true, panvk_cs_signal_scope(cmdbuf), one, addr, cs_now());
  }
- 
+
  static void
 @@ -4858,7 +4858,7 @@ gpu_prerast_sync32_give(struct panvk_cmd_buffer *cmdbuf,
     cs_wait_slots(b, dev->csf.sb.all_iters_mask);
@@ -69,24 +71,23 @@ index dc0544177c26ef96d310ecc66c99fdeaf907fbdf..383e314b64aa5f91dff1b8d35c24032f
 -   cs_sync32_add(b, true, MALI_CS_SYNC_SCOPE_CSG, value, addr, cs_now());
 +   cs_sync32_add(b, true, panvk_cs_signal_scope(cmdbuf), value, addr, cs_now());
  }
- 
+
  /* Loads a 32-bit flag into scratch register 0 for a loop exit test. */
-@@ -6738,7 +6738,7 @@ issue_fragment_jobs(struct panvk_cmd_buffer *cmdbuf)
+@@ -6732,6 +6732,6 @@ issue_fragment_jobs(struct panvk_cmd_buffer *cmdbuf)
  #endif
- 
+
        if (free_render_descs) {
 -         cs_sync32_add(b, true, MALI_CS_SYNC_SCOPE_CSG, release_sz,
 +         cs_sync32_add(b, true, panvk_cs_signal_scope(cmdbuf), release_sz,
                         ringbuf_sync_addr, async);
        }
- 
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_event.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_event.c
 index 4efaefea840dee169786ba2c6de3a35550f80171..53206ba9cc28dfe8038fc40e45628762008532f2 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_event.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_event.c
 @@ -158,9 +158,9 @@ panvk_per_arch(CmdSetEvent2)(VkCommandBuffer commandBuffer, VkEvent _event,
              }
- 
+
              cs_move32_to(b, seqno, 1);
 -            cs_sync32_set(b, false, MALI_CS_SYNC_SCOPE_CSG, seqno, sync_addr,
 -                          cs_defer(sb_mask | SB_MASK(DEFERRED_FLUSH),

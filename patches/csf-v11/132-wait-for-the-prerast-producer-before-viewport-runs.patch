@@ -36,16 +36,19 @@ G925: gs_viewport_depth 10/10, PanProbe Run all 36/36.
  src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c | 8 ++++++++
  1 file changed, 8 insertions(+)
 
+Rebase notes: historical validation predates this pin; runtime not revalidated.
+
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
+index 1a1f4e2aa1b9b411b63103496bc4b2fd4942a141..70f786e7dc9f4a01a0dd3791878bdabfcae2f2d8 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-@@ -5023,8 +5023,16 @@
+@@ -5016,8 +5016,16 @@ gpu_prerast_draw_generated(struct panvk_cmd_buffer *cmdbuf,
            * A launch here is recorded after that loop, past TESS_FREE.
            */
           if (!vp_launch) {
 +            struct panvk_device *dev = to_panvk_device(cmdbuf->vk.base.device);
              struct panvk_precomp_ctx ctx = panvk_per_arch(precomp_cs)(cmdbuf);
- 
+
 +            /* The run builder reads the VS/GS kernel's records and counts.
 +             * Its sync barrier only orders the VT queue, not this compute
 +             * queue: without the wait it can run beside the producer and
@@ -56,5 +59,3 @@ diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/c
              panlib_vp_runs_launch_struct(&ctx, panlib_1d(1),
                                           PANLIB_BARRIER_CSF_SYNC, *use);
              gpu_prerast_wait_compute(cmdbuf);
---
-2.47.0

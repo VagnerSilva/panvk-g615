@@ -11,14 +11,16 @@ driverInfo.
 Purpose: show the PanVK-kbase release in DXVK HUD / PanProbe
 Tested GPU: not run (target: Mali-G615 MC6 / Poco X6 Pro)
 Tested Kbase UAPI: not run (target: CSF 1.21 / MediaTek)
-Mesa base range: 5a07217f034b (26.3.0-devel), patched through csf-v11/098
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Validation test: patch -p1 --dry-run against the current patched Mesa source
 
 Generated-by: LLM
 ---
 
+Rebase notes: historical validation predates this pin; runtime not revalidated.
+
 diff --git a/src/panfrost/vulkan/panvk_vX_physical_device.c b/src/panfrost/vulkan/panvk_vX_physical_device.c
-index 90ed3daa229..9eb316fa1b6 100644
+index 74044d980eb71f5a782537becd4b1eb45270a576..b417e5d5d15ddb5432b3ed1d0ad76fac62cf1adb 100644
 --- a/src/panfrost/vulkan/panvk_vX_physical_device.c
 +++ b/src/panfrost/vulkan/panvk_vX_physical_device.c
 @@ -28,6 +28,10 @@
@@ -32,7 +34,7 @@ index 90ed3daa229..9eb316fa1b6 100644
  /* We reserve one ubo for push constant, one for sysvals and one per-set for the
   * descriptor metadata  */
  #define RESERVED_UBO_COUNT                   6
-@@ -1482,7 +1486,8 @@ panvk_per_arch(get_physical_device_properties)(
+@@ -1483,7 +1487,8 @@ panvk_per_arch(get_physical_device_properties)(
  
     snprintf(properties->driverName, VK_MAX_DRIVER_NAME_SIZE, "panvk");
     snprintf(properties->driverInfo, VK_MAX_DRIVER_INFO_SIZE,
@@ -42,5 +44,3 @@ index 90ed3daa229..9eb316fa1b6 100644
  
     if (PAN_ARCH != 11 && instance->drirc.misc.enable_gs_xfb) {
        properties->maxGeometryShaderInvocations = 32;
---
-2.51.0

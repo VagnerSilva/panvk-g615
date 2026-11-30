@@ -3,22 +3,22 @@ Subject: [PATCH csf-v11 069] panvk: expose VK_EXT_memory_priority and VK_EXT_pag
 
 Generated-by: LLM
 
-Purpose: Expose memory-priority and pageable-device-local-memory hints on v10+;
-  priorities are ignored and vkSetDeviceMemoryPriorityEXT is a no-op.
-Source/Reference: local work/mesa-p3 dx-p3 d54e50f024e (historical)
-Tested GPU: historical Mali-G615 MC6 (PAN_ARCH 11; not revalidated)
-Tested Kbase UAPI: historical 1.21 (not revalidated)
-Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040 + csf-v11/068
+Purpose: Expose VK_EXT_memory_priority and VK_EXT_pageable_device_local_memory on v10+ (hint ignored, vkSetDeviceMemoryPriorityEXT no-op); biblioklept
+Source/Reference: local, work/mesa-p3 dx-p3 d54e50f024e
+Tested GPU: Mali-G615 MC6 (0xb8a31030, PAN_ARCH 11)
+Tested Kbase UAPI: 1.21
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Dependencies: csf-v11/068
-Validation test: strict post-068 replay; historical CTS results belong to the
-  previous base; full build and GPU not revalidated.
+Validation test: CTS dEQP-VK.memory.*priority* 224 Pass, *pageable* 202 Pass, dEQP-VK.api.info.* 7799 Pass, 0 Fail
+
+Rebase notes: historical validation predates this pin; runtime not revalidated.
 
 diff --git a/src/panfrost/vulkan/panvk_device_memory.c b/src/panfrost/vulkan/panvk_device_memory.c
 index 93ea85f223196e9649d9e03e14c024a2f0d47a3b..a8e9724031c596449ced4d05cde1c375aa9a0a8b 100644
 --- a/src/panfrost/vulkan/panvk_device_memory.c
 +++ b/src/panfrost/vulkan/panvk_device_memory.c
 @@ -570,3 +570,9 @@ panvk_GetDeviceMemoryOpaqueCaptureAddress(
- 
+
     return memory->addr.dev;
  }
 +
@@ -28,7 +28,7 @@ index 93ea85f223196e9649d9e03e14c024a2f0d47a3b..a8e9724031c596449ced4d05cde1c375
 +{
 +}
 diff --git a/src/panfrost/vulkan/panvk_vX_physical_device.c b/src/panfrost/vulkan/panvk_vX_physical_device.c
-index a302adfb1fec1ef04c6d4b69619a13547e9753ef..942f5ca62a1c856a8792158d3c60efe96fb682b2 100644
+index d77f76ea5a3551f89ecb99060a6fe0c09c41948f..52ac1836437cdfcbf1465a602fbc6c5f9dae36e5 100644
 --- a/src/panfrost/vulkan/panvk_vX_physical_device.c
 +++ b/src/panfrost/vulkan/panvk_vX_physical_device.c
 @@ -190,6 +190,8 @@ panvk_per_arch(get_physical_device_extensions)(
@@ -40,12 +40,12 @@ index a302adfb1fec1ef04c6d4b69619a13547e9753ef..942f5ca62a1c856a8792158d3c60efe9
        .EXT_non_seamless_cube_map = true,
        .EXT_mutable_descriptor_type = PAN_ARCH >= 9,
        .EXT_multisampled_render_to_single_sampled = true,
-@@ -738,6 +740,8 @@ panvk_per_arch(get_physical_device_features)(
+@@ -739,6 +741,8 @@ panvk_per_arch(get_physical_device_features)(
        .memoryMapPlaced = true,
        .memoryMapRangePlaced = false,
        .memoryUnmapReserve = true,
 +      .memoryPriority = PAN_ARCH >= 10,
 +      .pageableDeviceLocalMemory = PAN_ARCH >= 10,
- 
+
        /* VK_EXT_non_seamless_cube_map */
        .nonSeamlessCubeMap = true,

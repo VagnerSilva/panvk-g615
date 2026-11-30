@@ -21,19 +21,21 @@ header.
 Purpose: bound Vulkan driver memory for DXVK games on kbase
 Tested GPU: Mali-G615 MC6 (Poco X6 Pro)
 Tested Kbase UAPI: CSF 1.21 (MediaTek)
-Mesa base range: 5a07217f034b (26.3.0-devel)
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Validation test: Need for Speed Most Wanted (i686 DXVK D3D9) 10 min gameplay, i686 dxcube, MiSide
 
 Generated-by: LLM
 ---
 
+Rebase notes: historical validation predates this pin; runtime not revalidated.
+
 diff --git a/src/panfrost/lib/kmod/kbase_kmod.c b/src/panfrost/lib/kmod/kbase_kmod.c
-index 66edcdb8f9f..76c64fbd02a 100644
+index 245eeff20804912f6db55d7a9353f5032bfcab6f..147bad13c5016f4d498fbdc2efc767de777bcbb3 100644
 --- a/src/panfrost/lib/kmod/kbase_kmod.c
 +++ b/src/panfrost/lib/kmod/kbase_kmod.c
 @@ -1723,10 +1723,14 @@ kbase_kmod_bo_alloc(struct pan_kmod_dev *dev,
     uint64_t alloc_gpu_va;
- 
+
     if (kmod_flags & PAN_KMOD_BO_FLAG_ALLOC_ON_FAULT) {
 -      /* Growable region: nothing committed up-front, grown in 2 MB
 -       * increments on GPU page fault (matches panfork's heap setup). */
@@ -47,16 +49,16 @@ index 66edcdb8f9f..76c64fbd02a 100644
 +                        ? 0
 +                        : MIN2(extension, va_pages);
     }
- 
+
     if (kbase_dev->is_csf &&
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c
-index 3c55d0280c1..85174dd9e53 100644
+index 834cc7151f61dae1cb117556a88018efe3ad11de..62566b334496c0f217990f663873548530938d6a 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c
-@@ -81,6 +81,48 @@ panvk_per_arch(kbase_mark_progress)(
+@@ -81,6 +81,49 @@ panvk_per_arch(kbase_mark_progress)(
     cs_flush_stores(b);
  }
- 
+
 +/* Mali indexes TLS by (core, thread slot), so concurrent jobs from any
 + * command buffer can share one region sized for the largest per-thread
 + * stack, exactly like the subqueues of one command buffer already do.
@@ -81,7 +83,8 @@ index 3c55d0280c1..85174dd9e53 100644
 +      if (panvk_priv_bo_create(
 +             dev, size,
 +             panvk_device_adjust_bo_flags(dev, PAN_KMOD_BO_FLAG_NO_MMAP),
-+             VK_SYSTEM_ALLOCATION_SCOPE_DEVICE, &bo) == VK_SUCCESS) {
++             VK_SYSTEM_ALLOCATION_SCOPE_DEVICE, "Shared TLS", &bo) ==
++          VK_SUCCESS) {
 +         util_dynarray_append(&dev->tls.bos, bo);
 +         cur = bo;
 +      } else {
@@ -102,23 +105,23 @@ index 3c55d0280c1..85174dd9e53 100644
  static void
  emit_tls(struct panvk_cmd_buffer *cmdbuf)
  {
-@@ -95,8 +137,7 @@ emit_tls(struct panvk_cmd_buffer *cmdbuf)
+@@ -95,8 +138,7 @@ emit_tls(struct panvk_cmd_buffer *cmdbuf)
        unsigned size = pan_get_total_stack_size(cmdbuf->state.tls.info.tls.size,
                                                 thread_tls_alloc, core_id_range);
- 
+
 -      cmdbuf->state.tls.info.tls.ptr =
 -         panvk_cmd_alloc_dev_mem(cmdbuf, tls, size, 4096).gpu;
 +      cmdbuf->state.tls.info.tls.ptr = get_device_tls(cmdbuf, size);
     }
- 
+
     assert(!cmdbuf->state.tls.info.wls.size);
 diff --git a/src/panfrost/vulkan/panvk_device.h b/src/panfrost/vulkan/panvk_device.h
-index 67aab839d81..e90787bead0 100644
+index d46f04d541274e5945356f73a69e4628c1083587..fb2c5914df644a0269d6f869330e605c6413b2cd 100644
 --- a/src/panfrost/vulkan/panvk_device.h
 +++ b/src/panfrost/vulkan/panvk_device.h
 @@ -27,6 +27,7 @@
  #include "util/perf/u_trace.h"
- 
+
  #include "util/simple_mtx.h"
 +#include "util/u_dynarray.h"
  #include "util/u_call_once.h"
@@ -127,7 +130,7 @@ index 67aab839d81..e90787bead0 100644
 @@ -120,6 +121,14 @@ struct panvk_device {
     /* struct panvk_gpu_prerast_syncs */
     struct panvk_priv_bo *gpu_prerast_syncs;
- 
+
 +   /* Device-wide thread local storage shared by all command buffers. The
 +    * last BO is the current one; outgrown ones stay alive for command
 +    * buffers that still point at them. */
@@ -140,13 +143,13 @@ index 67aab839d81..e90787bead0 100644
        bool initialized;
        /* Only used on CSF, to synchronize initialization between multiple
 diff --git a/src/panfrost/vulkan/panvk_vX_device.c b/src/panfrost/vulkan/panvk_vX_device.c
-index 2a4c78d5d4f..6fd68e513f4 100644
+index bc71f1586b1567611e44a3cc92f16a93c23ccd3d..1d46dcf92d717b91b44f50490e9ebbef57621206 100644
 --- a/src/panfrost/vulkan/panvk_vX_device.c
 +++ b/src/panfrost/vulkan/panvk_vX_device.c
 @@ -122,6 +122,37 @@ panvk_device_cleanup_mempools(struct panvk_device *dev)
     panvk_pool_cleanup(&dev->mempools.exec);
  }
- 
+
 +static void
 +panvk_device_cleanup_tls(struct panvk_device *dev)
 +{
@@ -183,11 +186,11 @@ index 2a4c78d5d4f..6fd68e513f4 100644
   * in a command buffer to avoid wasting memory on the heap buffer on
 @@ -678,6 +709,8 @@ panvk_per_arch(create_device)(struct panvk_physical_device *physical_device,
     simple_mtx_init(&device->as.lock, mtx_plain);
- 
+
     panvk_device_init_mempools(device);
 +   simple_mtx_init(&device->tls.lock, mtx_plain);
 +   util_dynarray_init(&device->tls.bos, NULL);
- 
+
  #if PAN_ARCH >= 10
     if (PANVK_DEBUG(GPU_PRERAST) || device->vk.enabled_features.fillModeNonSolid ||
 @@ -685,12 +718,8 @@ panvk_per_arch(create_device)(struct panvk_physical_device *physical_device,
@@ -236,5 +239,3 @@ index 2a4c78d5d4f..6fd68e513f4 100644
     panvk_priv_bo_unref(device->gpu_prerast_syncs);
     panvk_pool_free_mem(&device->gpu_prerast_tess_arena);
     panvk_pool_free_mem(&device->gpu_prerast_arena);
---
-2.51.0

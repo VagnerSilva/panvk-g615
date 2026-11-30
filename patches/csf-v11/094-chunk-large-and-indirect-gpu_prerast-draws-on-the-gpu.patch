@@ -25,14 +25,16 @@ Generated-by: LLM
  src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c | 339 +++++++++++++++++---
  3 files changed, 554 insertions(+), 45 deletions(-)
 
+Rebase notes: historical validation predates this pin; runtime not revalidated.
+
 diff --git a/src/panfrost/libpan/draw_helper.cl b/src/panfrost/libpan/draw_helper.cl
-index a0510b628f6..dec39872678 100644
+index b2b41c754516e97564495d84c9d91918de61b454..6ff222a1bbab5248e29ecb5246cb69bf4acaa3d1 100644
 --- a/src/panfrost/libpan/draw_helper.cl
 +++ b/src/panfrost/libpan/draw_helper.cl
 @@ -321,6 +321,179 @@ panlib_tess_draw(global struct panlib_tess_draw *t, global uint32_t *c_invs,
        atomic_fetch_add((global atomic_uint *)prims_generated, count / vpp);
  }
- 
+
 +/* Chunked non-tessellated gpu_prerast draws, see struct panlib_chunk_draw.
 + * src_draw is the Vk[Indexed]DrawIndirectCommand of the API draw.
 + */
@@ -207,20 +209,19 @@ index a0510b628f6..dec39872678 100644
 +}
 +
  #define XFB_WG 256
- 
+
  static uint32_t
 diff --git a/src/panfrost/libpan/tess_draw.h b/src/panfrost/libpan/tess_draw.h
-index 7e269e27fac..72a15e55143 100644
+index 7e269e27fac6cf57a06154cb00ce7b7955231bb1..72a15e55143f81386b2a88c2d6f55d9d68964027 100644
 --- a/src/panfrost/libpan/tess_draw.h
 +++ b/src/panfrost/libpan/tess_draw.h
-@@ -6,6 +6,7 @@
+@@ -6,5 +6,6 @@
  #pragma once
- 
+
  #include "compiler/libcl/libcl.h"
 +#include "compiler/shader_enums.h"
  #include "poly/geometry.h"
  #include "poly/tessellator.h"
- 
 @@ -53,3 +54,89 @@ struct panlib_tess_draw {
     uint64_t total_patches;
     uint64_t next_patch;
@@ -312,10 +313,10 @@ index 7e269e27fac..72a15e55143 100644
 +   uint32_t more_vt;
 +} PACKED;
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-index 7b99e028de3..7f765a2c507 100644
+index ba665c3bc2cec87d7002335fa63e93868cdfc38d..616ddc893d196cb28be89cdec7511007c3fc629a 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-@@ -4140,6 +4140,10 @@ static bool gpu_prerast_vp_prepare(struct panvk_cmd_buffer *cmdbuf,
+@@ -4138,6 +4138,10 @@ static bool gpu_prerast_vp_prepare(struct panvk_cmd_buffer *cmdbuf,
                                     uint64_t arena,
                                     const struct panvk_draw_info *source,
                                     struct panlib_vp_runs_launch_args *args);
@@ -323,10 +324,10 @@ index 7b99e028de3..7f765a2c507 100644
 +                                     const struct panvk_draw_info *draw);
 +static void gpu_prerast_chunk_loop(struct panvk_cmd_buffer *cmdbuf,
 +                                   const struct panvk_draw_info *draw);
- 
+
  static void
  gpu_prerast_wait_compute(struct panvk_cmd_buffer *cmdbuf)
-@@ -4737,10 +4741,21 @@ gpu_prerast_draw(struct panvk_cmd_buffer *cmdbuf,
+@@ -4735,10 +4739,21 @@ gpu_prerast_draw(struct panvk_cmd_buffer *cmdbuf,
  {
     struct panvk_device *dev = to_panvk_device(cmdbuf->vk.base.device);
     const struct panvk_shader *shader = cmdbuf->state.gfx.vs.shader;
@@ -340,7 +341,7 @@ index 7b99e028de3..7f765a2c507 100644
 +   if (!panvk_per_arch(gpu_prerast_can_lower)(cmdbuf, &probe,
                                                 &shader->gpu_prerast))
        return false;
- 
+
 +   if (chunked) {
 +      gpu_prerast_chunk_loop(cmdbuf, source);
 +      return true;
@@ -349,10 +350,10 @@ index 7b99e028de3..7f765a2c507 100644
     uint64_t arena = panvk_priv_mem_dev_addr(dev->gpu_prerast_arena);
     uint64_t records = arena + PANVK_GPU_PRERAST_RECORD_OFFSET;
     uint64_t indices = arena + PANVK_GPU_PRERAST_INDEX_OFFSET;
-@@ -5755,13 +5770,277 @@ gpu_prerast_wanted(const struct panvk_cmd_buffer *cmdbuf,
+@@ -5752,14 +5767,283 @@ gpu_prerast_wanted(const struct panvk_cmd_buffer *cmdbuf,
             cmdbuf->state.gfx.vs.shader->gpu_prerast.has_side_effects);
  }
- 
+
 +/* Vertices of one draw the arena holds. */
 +static uint32_t
 +gpu_prerast_max_verts(const struct panvk_cmd_buffer *cmdbuf)
@@ -362,6 +363,8 @@ index 7b99e028de3..7f765a2c507 100644
 +   uint32_t max_verts =
 +      panvk_gpu_prerast_record_capacity(vs->gpu_prerast.io.record_stride);
 +
++   if (gs && !gs->gpu_prerast.gs.invocations)
++      return 0;
 +   if (gs)
 +      max_verts = MIN2(max_verts,
 +                       panvk_gpu_prerast_gs_cap_slots(&gs->gpu_prerast.gs) /
@@ -372,7 +375,9 @@ index 7b99e028de3..7f765a2c507 100644
 +/* Topologies panlib_chunk_step can cut by vertex range. Fans and the rest
 + * need a first-vertex input in the kernels first.
 + */
-+static bool
+ static bool
+-gpu_prerast_split(struct panvk_cmd_buffer *cmdbuf,
+-                  const struct panvk_draw_info *draw)
 +gpu_prerast_chunkable(enum mesa_prim prim)
 +{
 +   switch (prim) {
@@ -400,6 +405,10 @@ index 7b99e028de3..7f765a2c507 100644
 +                         const struct panvk_draw_info *draw)
 +{
 +   uint32_t align, overlap, div;
++
++   if (PAN_ARCH != 11 && cmdbuf->state.gfx.gs.shader)
++      return false;
++
 +   const uint32_t max_verts = gpu_prerast_max_verts(cmdbuf);
 +
 +   if (!gpu_prerast_chunkable(draw->prim))
@@ -432,10 +441,10 @@ index 7b99e028de3..7f765a2c507 100644
 +static void
 +gpu_prerast_chunk_loop(struct panvk_cmd_buffer *cmdbuf,
 +                       const struct panvk_draw_info *draw)
-+{
+ {
 +   struct panvk_device *dev = to_panvk_device(cmdbuf->vk.base.device);
-+   const struct panvk_shader *vs = cmdbuf->state.gfx.vs.shader;
-+   const struct panvk_shader *gs = cmdbuf->state.gfx.gs.shader;
+    const struct panvk_shader *vs = cmdbuf->state.gfx.vs.shader;
+    const struct panvk_shader *gs = cmdbuf->state.gfx.gs.shader;
 +   const bool indirect = draw->indirect.buffer_dev_addr != 0;
 +   const bool indexed = draw->index.index_size != 0;
 +   const uint64_t arena = panvk_priv_mem_dev_addr(dev->gpu_prerast_arena);
@@ -616,23 +625,21 @@ index 7b99e028de3..7f765a2c507 100644
 +      vk_command_buffer_set_error(&cmdbuf->vk, VK_ERROR_OUT_OF_DEVICE_MEMORY);
 +}
 +
- static bool
- gpu_prerast_split(struct panvk_cmd_buffer *cmdbuf,
-                   const struct panvk_draw_info *draw)
- {
--   const struct panvk_shader *vs = cmdbuf->state.gfx.vs.shader;
--   const struct panvk_shader *gs = cmdbuf->state.gfx.gs.shader;
++/* Returns true if the draw was split into draws that fit the arena. */
++static bool
++gpu_prerast_split(struct panvk_cmd_buffer *cmdbuf,
++                  const struct panvk_draw_info *draw)
++{
     struct panvk_draw_info chunk = *draw;
- 
-+   /* A single indirect draw is chunked on the GPU, see
-+    * gpu_prerast_chunk_loop().
-+    */
+
++   /* A single indirect draw is chunked on the GPU. */
     if (draw->indirect.buffer_dev_addr) {
        if (draw->indirect.draw_count <= 1)
-@@ -5776,12 +6055,7 @@ gpu_prerast_split(struct panvk_cmd_buffer *cmdbuf,
+          return false;
+@@ -5773,12 +6057,7 @@ gpu_prerast_split(struct panvk_cmd_buffer *cmdbuf,
        return true;
     }
- 
+
 -   uint32_t max_verts =
 -      panvk_gpu_prerast_record_capacity(vs->gpu_prerast.io.record_stride);
 -   if (gs)
@@ -640,13 +647,13 @@ index 7b99e028de3..7f765a2c507 100644
 -                       panvk_gpu_prerast_gs_cap_slots(&gs->gpu_prerast.gs) /
 -                          gs->gpu_prerast.gs.invocations);
 +   const uint32_t max_verts = gpu_prerast_max_verts(cmdbuf);
- 
+
     /* Tessellation chunks on the GPU, see gpu_prerast_tess(). */
     if (draw->prim == MESA_PRIM_PATCHES)
-@@ -5801,30 +6075,9 @@ gpu_prerast_split(struct panvk_cmd_buffer *cmdbuf,
+@@ -5798,47 +6077,28 @@ gpu_prerast_split(struct panvk_cmd_buffer *cmdbuf,
        return true;
     }
- 
+
 -   switch (draw->prim) {
 -   case MESA_PRIM_POINTS:
 -      break;
@@ -673,15 +680,12 @@ index 7b99e028de3..7f765a2c507 100644
 -      break;
 -   default:
 +   if (!gpu_prerast_chunkable(draw->prim)) {
-+      /* ponytail: fans are not split by vertex range, the kernels need a
-+       * first-vertex input for that.
-+       */
        if (!gpu_prerast_needed(cmdbuf, draw))
           return false;
-@@ -5832,16 +6085,23 @@ gpu_prerast_split(struct panvk_cmd_buffer *cmdbuf,
+       gpu_prerast_unhandled("vertex count over the arena capacity");
        return true;
     }
- 
+
 +   panlib_chunk_topology(draw->prim, &align, &overlap, &prim_div);
 +
     const uint32_t step =
@@ -694,16 +698,11 @@ index 7b99e028de3..7f765a2c507 100644
        gpu_prerast_unhandled("vertex count over the arena capacity");
        return true;
     }
- 
-+   /* Restart indices cut the strips where the index buffer says, the chunk
-+    * loop finds them on the GPU.
-+    */
+
++   /* Restart strips are split on the GPU using the index buffer. */
 +   if (overlap && draw->index.index_size && draw->index.restart_enable)
 +      return false;
 +
     chunk.instance.count = 1;
     for (uint32_t inst = 0; inst < draw->instance.count; inst++) {
        chunk.instance.base = draw->instance.base + inst;
--- 
-2.55.0
-

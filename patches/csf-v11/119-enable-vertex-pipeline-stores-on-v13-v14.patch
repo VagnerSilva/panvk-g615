@@ -20,8 +20,10 @@ Purpose: DXVK FL11_1 on v10-v14
 Tested GPU: none (v13/v14 not hardware-tested; v10-v12 path unchanged)
 Dependencies: csf-v11/078
 ---
+Rebase notes: historical validation predates this pin; runtime not revalidated.
+
 diff --git a/src/panfrost/vulkan/panvk_drirc_gen.py b/src/panfrost/vulkan/panvk_drirc_gen.py
-index 3f91aa5..abd061d 100644
+index f2a3d41fe1ea77af96e656c941664c6d5f7fd867..06e9ab7ebd6365338d80c79df695bc606534456c 100644
 --- a/src/panfrost/vulkan/panvk_drirc_gen.py
 +++ b/src/panfrost/vulkan/panvk_drirc_gen.py
 @@ -28,9 +28,10 @@ def declare_options():
@@ -39,17 +41,17 @@ index 3f91aa5..abd061d 100644
          B("pan_force_enable_shader_atomics", False,
            "Enable fragmentStoresAndAtomics and vertexPipelineStoresAndAtomics on any "
 diff --git a/src/panfrost/vulkan/panvk_vX_physical_device.c b/src/panfrost/vulkan/panvk_vX_physical_device.c
-index d4f2b7f..83d4f67 100644
+index 5880143c371ed5567ced7776dc3392031363df6d..c57be79549b552059eac0d96041f62693f3cb071 100644
 --- a/src/panfrost/vulkan/panvk_vX_physical_device.c
 +++ b/src/panfrost/vulkan/panvk_vX_physical_device.c
-@@ -349,11 +349,12 @@ panvk_per_arch(get_physical_device_features)(
+@@ -348,12 +348,11 @@ panvk_per_arch(get_physical_device_features)(
+                               panvk_bc_emul_enabled(device),
+       .occlusionQueryPrecise = true,
        .pipelineStatisticsQuery = PAN_ARCH >= 10,
-       /* On v13+, the hardware isn't speculatively referencing to invalid
+-      /* On v13+, the hardware isn't speculatively referencing to invalid
++      /* On v13+, the hardware isn't speculatively referencing invalid
           indices anymore. On v10-v12, pre-rasterization stages that write
--         memory run through gpu_prerast compute instead of IDVS. */
-+         memory run through gpu_prerast compute instead of IDVS. On by default
-+         on v10+ (DXVK FL11_1); pan_enable_vertex_pipeline_stores_atomics=false
-+         turns it off. */
+          memory run through gpu_prerast compute instead of IDVS. */
        .vertexPipelineStoresAndAtomics =
 -         (PAN_ARCH >= 10 && PAN_ARCH < 13) ||
 -         (PAN_ARCH >= 13 && instance->drirc.misc.enable_vertex_pipeline_stores_atomics) ||
@@ -57,6 +59,3 @@ index d4f2b7f..83d4f67 100644
           instance->drirc.misc.force_enable_shader_atomics,
        .fragmentStoresAndAtomics = true,
        .shaderTessellationAndGeometryPointSize =
-         PAN_ARCH == 11 || instance->drirc.misc.enable_gs_xfb,
--- 
-2.45.0

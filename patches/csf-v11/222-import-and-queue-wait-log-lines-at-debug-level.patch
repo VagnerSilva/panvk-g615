@@ -24,12 +24,14 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c | 2 +-
  2 files changed, 3 insertions(+), 3 deletions(-)
 
+Rebase notes: historical validation predates this pin; runtime not revalidated.
+
 diff --git a/src/panfrost/lib/kmod/kbase_kmod.c b/src/panfrost/lib/kmod/kbase_kmod.c
-index 8c38eafa..0c507432 100644
+index 38868478bfcef299a521031f129ea9ef5b6f4354..3bd80a6a1e148e07d956f8f79e59e5808345222b 100644
 --- a/src/panfrost/lib/kmod/kbase_kmod.c
 +++ b/src/panfrost/lib/kmod/kbase_kmod.c
 @@ -1784,8 +1784,8 @@ kbase_kmod_import_dmabuf(struct pan_kmod_dev *dev,
- 
+
     pan_kmod_bo_init(&kbase_bo->base, dev, exclusive_vm, bo_size, flags,
                      handle);
 -   mesa_logi("kbase_kmod_bo_alloc_dmabuf: succeeded for %d, bo_size=%lu, handle=%u", kbase_bo->dmabuf_fd, bo_size, handle);
@@ -40,18 +42,14 @@ index 8c38eafa..0c507432 100644
               (unsigned long long)req.out.gpu_va,
               (unsigned long long)req.out.va_pages,
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
-index 44af595e..a4b74719 100644
+index 8fa03116a07f8b34cbc428cf288a35d9a24cc19a..2bf6dcd7d385fec3f3611dea7bb5208c8defa38a 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
-@@ -1036,7 +1036,7 @@ kbase_queue_wait_current(struct panvk_gpu_queue *queue,
+@@ -1036,6 +1036,6 @@ kbase_queue_wait_current(struct panvk_gpu_queue *queue,
        }
     }
- 
+
 -   mesa_logi("%s: wait completed successfully", __func__);
 +   mesa_logd("%s: wait completed successfully", __func__);
     return VK_SUCCESS;
  }
- 
--- 
-2.55.0
-

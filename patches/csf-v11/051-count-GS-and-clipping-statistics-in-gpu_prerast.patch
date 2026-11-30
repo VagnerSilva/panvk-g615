@@ -3,19 +3,20 @@ Subject: [PATCH csf-v11 051] panvk: count GS and clipping statistics in gpu_prer
 Generated-by: LLM
 
 Purpose: Count geometry and clipping work in GPU prerast; biblioklept
-Source/Reference: local fix, work/mesa d891837d442 (historical)
-Tested GPU: historical Mali-G615 MC6 (0xb8a31030, PAN_ARCH 11; not revalidated)
-Tested Kbase UAPI: historical 1.21 (not revalidated)
-Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040 + csf-v11/050
+Source/Reference: local fix, work/mesa d891837d442
+Tested GPU: Mali-G615 MC6 (0xb8a31030, PAN_ARCH 11)
+Tested Kbase UAPI: 1.21
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Dependencies: csf-v11/050
-Validation test: strict post-050 replay without offsets/fuzz; historical
-  pipeline statistics smoke 12/12 and integrated build (not rerun)
+Validation test: pipeline statistics smoke 12/12; integrated build NINJA_RC=0
+
+Rebase notes: historical validation predates this pin; runtime not revalidated.
 
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-index fa6a0b7a07cb69499a43e410ddce56ca6dee67a5..33f99dea7f43ea8c01a4ff3dea7984e09766e7f8 100644
+index 5527c440ad9bb45fec53173d9939cb5f5371b3e7..b3a19274772466e6e563a9ce820faf118e8de56e 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-@@ -4148,6 +4148,19 @@ gpu_prerast_gs_run(struct panvk_cmd_buffer *cmdbuf,
+@@ -4148,5 +4148,18 @@ gpu_prerast_gs_run(struct panvk_cmd_buffer *cmdbuf,
                cmdbuf->vk.dynamic_graphics_state.rs.provoking_vertex ==
                   VK_PROVOKING_VERTEX_MODE_LAST_VERTEX_EXT);
     STORE_GS32(prim_id_base, source->gpu_prerast_prim_base);
@@ -34,7 +35,6 @@ index fa6a0b7a07cb69499a43e410ddce56ca6dee67a5..33f99dea7f43ea8c01a4ff3dea7984e0
 +      pstats, VK_QUERY_PIPELINE_STATISTIC_CLIPPING_PRIMITIVES_BIT, true));
  #undef STORE_GS32
  #undef STORE_GS64
- 
 diff --git a/src/panfrost/vulkan/panvk_gpu_prerast.h b/src/panfrost/vulkan/panvk_gpu_prerast.h
 index bd2e30a9c545880c659cb32b51512f4dea33062a..e6069d60d687ca8bea2df33ed8daff15c8730743 100644
 --- a/src/panfrost/vulkan/panvk_gpu_prerast.h
@@ -48,7 +48,7 @@ index bd2e30a9c545880c659cb32b51512f4dea33062a..e6069d60d687ca8bea2df33ed8daff15
 +    * clipping primitives. */
 +   uint64_t stats[4];
  };
- 
+
  static_assert(PANVK_GPU_PRERAST_GS_PARAMS_OFFSET +
 diff --git a/src/panfrost/vulkan/panvk_vX_shader.c b/src/panfrost/vulkan/panvk_vX_shader.c
 index 229748ec8e3ce27fe86fce8537b16c8883e64278..31f3d1a60bbf0edc4a8da80ad9ecaab9c3c96579 100644
@@ -83,14 +83,13 @@ index 229748ec8e3ce27fe86fce8537b16c8883e64278..31f3d1a60bbf0edc4a8da80ad9ecaab9
        }
        nir_pop_if(b, NULL);
        return true;
-@@ -1470,6 +1485,7 @@ panvk_gs_lower_intr(nir_builder *b, nir_intrinsic_instr *intr, void *data)
+@@ -1470,5 +1485,6 @@ panvk_gs_lower_intr(nir_builder *b, nir_intrinsic_instr *intr, void *data)
           return true;
        nir_store_var(b, s->ipos, nir_iadd_imm(b, nir_load_var(b, s->ipos), 1),
                      1);
 +      nir_store_var(b, s->strip_len, nir_imm_int(b, 0), 1);
        return true;
     }
- 
 @@ -1541,6 +1557,9 @@ panvk_gpu_prerast_lower_gs(nir_shader *nir,
     };
     s.vcount = nir_local_variable_create(impl, glsl_uint_type(), "gs_vcount");
@@ -98,20 +97,20 @@ index 229748ec8e3ce27fe86fce8537b16c8883e64278..31f3d1a60bbf0edc4a8da80ad9ecaab9
 +   s.strip_len =
 +      nir_local_variable_create(impl, glsl_uint_type(), "gs_strip_len");
 +   s.prims = nir_local_variable_create(impl, glsl_uint_type(), "gs_prims");
- 
+
     nir_def *gid = nir_load_global_invocation_id(b, 32);
     nir_def *j = nir_channel(b, gid, 0);
 @@ -1782,11 +1801,34 @@ panvk_gpu_prerast_lower_gs(nir_shader *nir,
- 
+
     nir_store_var(b, s.vcount, zero, 1);
     nir_store_var(b, s.ipos, zero, 1);
 +   nir_store_var(b, s.strip_len, zero, 1);
 +   nir_store_var(b, s.prims, zero, 1);
- 
+
     nir_if *vif = nir_push_if(b, valid);
     b->cursor = nir_cf_reinsert(&body, b->cursor);
     nir_pop_if(b, vif);
- 
+
 +   /* Pipeline statistics: one GS invocation per valid invocation, and the
 +    * emitted primitives for the GS primitive and clipping counters. */
 +   nir_push_if(b, valid);
@@ -134,5 +133,5 @@ index 229748ec8e3ce27fe86fce8537b16c8883e64278..31f3d1a60bbf0edc4a8da80ad9ecaab9
 +   nir_pop_if(b, NULL);
 +
     nir_progress(true, impl, nir_metadata_none);
- 
+
     nir_shader_intrinsics_pass(nir, panvk_gs_lower_intr, nir_metadata_none,

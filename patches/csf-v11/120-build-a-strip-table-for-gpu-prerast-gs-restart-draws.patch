@@ -27,14 +27,16 @@ Tested Kbase UAPI: CSF 1.21 / MediaTek
 Dependencies: csf-v11/094, csf-v11/096, csf-v11/112
 Generated-by: LLM
 ---
+Rebase notes: historical validation predates this pin; runtime not revalidated.
+
 diff --git a/src/panfrost/libpan/draw_helper.cl b/src/panfrost/libpan/draw_helper.cl
-index 9c7bb5a..72907b5 100644
+index 45613693d48e437d93e94b0262337efc7a763985..5dbc27c408c75dfa66226ddd458a662fff696b49 100644
 --- a/src/panfrost/libpan/draw_helper.cl
 +++ b/src/panfrost/libpan/draw_helper.cl
 @@ -552,6 +552,87 @@ panlib_chunk_step(global struct panlib_chunk_draw *c)
     }
  }
- 
+
 +/* Strip table of a GS draw with primitive restart, for the first
 + * min(*count, cap) generated indices: out[j] is the first vertex of the
 + * strip of j, out[cap + j] the primitives of the strips before it and
@@ -120,21 +122,20 @@ index 9c7bb5a..72907b5 100644
   * count - 1 elements from first. Without an index buffer (index_size 0) the
   * element numbers are the indices. Elements past the buffer read as 0.
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-index a921271..77d3465 100644
+index ab718a8b431e6fb3cc97e15cb2b9bb4a19cd91a7..f84881bf7df6fa9030066a674def1d97b5011720 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-@@ -4385,6 +4385,7 @@ gpu_prerast_gs_run(struct panvk_cmd_buffer *cmdbuf,
+@@ -4378,5 +4378,6 @@ gpu_prerast_gs_run(struct panvk_cmd_buffer *cmdbuf,
     STORE_GS64(stats[3], panvk_pstats_counter_addr(
        pstats, VK_QUERY_PIPELINE_STATISTIC_CLIPPING_PRIMITIVES_BIT, true));
     STORE_GS64(prims_generated, cmdbuf->state.gfx.prims_generated_query.ptr);
 +   STORE_GS64(strips, arena + PANVK_GPU_PRERAST_GS_STRIP_OFFSET);
  #undef STORE_GS32
  #undef STORE_GS64
- 
-@@ -4402,6 +4403,19 @@ gpu_prerast_gs_run(struct panvk_cmd_buffer *cmdbuf,
+@@ -4395,6 +4396,19 @@ gpu_prerast_gs_run(struct panvk_cmd_buffer *cmdbuf,
     }
     cs_flush_stores(compute);
- 
+
 +   /* Strip starts and primitive ID bases for the GS invocations, see
 +    * panlib_gs_strip_table(). */
 +   if (source->index.restart_enable) {
@@ -152,7 +153,7 @@ index a921271..77d3465 100644
        .direct.wg_count = {source->vertex.count, source->instance.count,
                            gsi->invocations},
 diff --git a/src/panfrost/vulkan/panvk_gpu_prerast.h b/src/panfrost/vulkan/panvk_gpu_prerast.h
-index 67fe0ca..d7ac2f2 100644
+index 67fe0caab72cd505511991fc87f9b030639bb6bd..d7ac2f278f6f0f0af61ca596943ec8f6df518798 100644
 --- a/src/panfrost/vulkan/panvk_gpu_prerast.h
 +++ b/src/panfrost/vulkan/panvk_gpu_prerast.h
 @@ -219,8 +219,20 @@ struct panvk_gpu_prerast_gs_params {
@@ -162,7 +163,7 @@ index 67fe0ca..d7ac2f2 100644
 +   /* panlib_gs_strip_table() output when primitive restart is on. */
 +   uint64_t strips;
  };
- 
+
 +/* The GS strip table lives in the polygon-mode index region: a GS draw has
 + * no polygon mode pass. Three words per generated index.
 + */
@@ -177,7 +178,7 @@ index 67fe0ca..d7ac2f2 100644
                      sizeof(struct panvk_gpu_prerast_gs_params) <=
                   PANVK_GPU_PRERAST_INDEX_OFFSET,
 diff --git a/src/panfrost/vulkan/panvk_vX_shader.c b/src/panfrost/vulkan/panvk_vX_shader.c
-index 36bf2f5..a752847 100644
+index 52dfd2fd00e4af8627393803caf4884f608eb9df..ae0beb4c5ff307d850a533cffd1ee72d83efb361 100644
 --- a/src/panfrost/vulkan/panvk_vX_shader.c
 +++ b/src/panfrost/vulkan/panvk_vX_shader.c
 @@ -2077,31 +2077,32 @@ panvk_gpu_prerast_lower_gs(nir_shader *nir,
@@ -275,5 +276,3 @@ index 36bf2f5..a752847 100644
              GS_PARAM(b, p, 32, prim_id_base));
           nir_store_var(b, prim_var, ord, 1);
        }
--- 
-2.51.0

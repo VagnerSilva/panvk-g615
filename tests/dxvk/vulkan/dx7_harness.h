@@ -38,8 +38,13 @@
    X(CreateFence) X(QueueSubmit) X(WaitForFences) X(ResetFences)               \
    X(DestroyPipeline) X(DestroyShaderModule) X(CmdExecuteCommands)
 
+#ifndef DX7_EXTRA_FUNCS
+#define DX7_EXTRA_FUNCS(X)
+#endif
+
 #define DX7_DECL(n) static PFN_vk##n vk##n;
 DX7_FUNCS(DX7_DECL)
+DX7_EXTRA_FUNCS(DX7_DECL)
 
 struct dx7 {
    VkInstance inst;
@@ -114,6 +119,7 @@ dx7_init(struct dx7 *t, const char *icd, const VkPhysicalDeviceFeatures *want)
       exit(1);                                                                 \
    }
    DX7_FUNCS(DX7_LOAD)
+   DX7_EXTRA_FUNCS(DX7_LOAD)
 
    uint32_t n = 8;
    VkPhysicalDevice devs[8];

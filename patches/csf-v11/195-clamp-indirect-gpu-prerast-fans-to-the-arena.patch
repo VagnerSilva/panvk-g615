@@ -39,9 +39,11 @@ Generated-by: LLM
  3 files changed, 63 insertions(+)
  create mode 100644 src/panfrost/libpan/fan_chunks.cl
 
+Rebase notes: historical validation predates this pin; runtime not revalidated.
+
 diff --git a/src/panfrost/libpan/fan_chunks.cl b/src/panfrost/libpan/fan_chunks.cl
 new file mode 100644
-index 0000000..cb6a714
+index 0000000000000000000000000000000000000000..cb6a71438fcde74efa506764c0e43673077bbc69
 --- /dev/null
 +++ b/src/panfrost/libpan/fan_chunks.cl
 @@ -0,0 +1,43 @@
@@ -89,22 +91,25 @@ index 0000000..cb6a714
 +
 +#endif
 diff --git a/src/panfrost/libpan/meson.build b/src/panfrost/libpan/meson.build
-index f035f4a..e266a47 100644
+index 045eb4e331c06fcc4cf7904850deaafa3f196c91..fd2ce26d52a0dc7d8931b4e6e99f953df5de6d39 100644
 --- a/src/panfrost/libpan/meson.build
 +++ b/src/panfrost/libpan/meson.build
-@@ -8,2 +8,3 @@ libpan_shader_files = files(
+@@ -6,6 +6,7 @@ libpan_shader_files = files(
+   'libpan_copy.cl',
+   'query_pool.cl',
    'draw_helper.cl',
 +  'fan_chunks.cl',
    'indirect_dispatch.cl',
- 
+   'geometry.cl',
+ )
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-index f4c1b7e..1b63788 100644
+index a5dd409daedc3a6f4004113ccdf0d01180a828af..d418c4f9572db579a78225f5760d3c51a8bb1749 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-@@ -4768,6 +4768,25 @@ gpu_prerast_vs(struct panvk_cmd_buffer *cmdbuf,
+@@ -4761,6 +4761,25 @@ gpu_prerast_vs(struct panvk_cmd_buffer *cmdbuf,
        cs_flush_stores(compute);
     }
- 
+
 +   /* An indirect fan lowered in one pass draws what fits the arena. The
 +    * rest has no records or generated indices: drop it.
 +    */

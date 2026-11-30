@@ -27,11 +27,13 @@ Generated-by: LLM
  src/panfrost/vulkan/panvk_vX_shader.c         | 142 ++++++++++++++++++
  8 files changed, 204 insertions(+), 6 deletions(-)
 
+Rebase notes: historical validation predates this pin; runtime not revalidated.
+
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-index 5f908d89b80..5fe4d4d355e 100644
+index e9d0ea63ce19095c1c706ba2064b94e89a7ac2c9..db237796afa7553c6ec29d1e771fde684d3d1ec6 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-@@ -2893,6 +2893,12 @@ build_dcd_flags(struct panvk_cmd_buffer *cmdbuf,
+@@ -2891,6 +2891,12 @@ build_dcd_flags(struct panvk_cmd_buffer *cmdbuf,
     bool shader_modifies_coverage = false;
     uint8_t rt_mask = cmdbuf->state.gfx.render.bound_attachments &
                       MESA_VK_RP_ATTACHMENT_ANY_COLOR_BITS;
@@ -41,20 +43,20 @@ index 5f908d89b80..5fe4d4d355e 100644
 +                         dyns->ds.depth.bounds_test.enable &&
 +                         (cmdbuf->state.gfx.render.bound_attachments &
 +                          MESA_VK_RP_ATTACHMENT_DEPTH_BIT)));
- 
+
     if (fs) {
        out->rt_written = color_attachment_written_mask(fs, &dyns->cal);
-@@ -2920,8 +2926,7 @@ build_dcd_flags(struct panvk_cmd_buffer *cmdbuf,
+@@ -2918,8 +2924,7 @@ build_dcd_flags(struct panvk_cmd_buffer *cmdbuf,
           enum pan_earlyzs_zs_tilebuf_read zs_read =
              PAN_EARLYZS_ZS_TILEBUF_NOT_READ;
- 
+
 -         if (z_attachment_read(fs, &dyns->ial) ||
 -             s_attachment_read(fs, &dyns->ial)) {
 +         if (z_read || s_attachment_read(fs, &dyns->ial)) {
              if (writes_z || writes_s || PAN_ARCH != 10)
                 zs_read = PAN_EARLYZS_ZS_TILEBUF_READ_NO_OPT;
              else
-@@ -3023,7 +3028,7 @@ build_dcd_flags(struct panvk_cmd_buffer *cmdbuf,
+@@ -3021,7 +3026,7 @@ build_dcd_flags(struct panvk_cmd_buffer *cmdbuf,
        cfg.write_mask = out->rt_written;
  #if PAN_ARCH >= 11
        if (fs) {
@@ -63,7 +65,7 @@ index 5f908d89b80..5fe4d4d355e 100644
           cfg.no_shader_stencil_read = !s_attachment_read(fs, &dyns->ial);
        }
  #endif
-@@ -3093,7 +3098,9 @@ prepare_dcd(struct panvk_cmd_buffer *cmdbuf,
+@@ -3091,7 +3096,9 @@ prepare_dcd(struct panvk_cmd_buffer *cmdbuf,
        panvk_get_cs_builder(cmdbuf, PANVK_SUBQUEUE_VERTEX_TILER);
     bool dcd2_dirty = fs_user_dirty(cmdbuf) ||
                       dyn_gfx_state_dirty(cmdbuf, INPUT_ATTACHMENT_MAP) ||
@@ -75,13 +77,13 @@ index 5f908d89b80..5fe4d4d355e 100644
     dcd2_dirty |= dyn_gfx_state_dirty(cmdbuf, MS_ALPHA_TO_COVERAGE_ENABLE) ||
                   dyn_gfx_state_dirty(cmdbuf, DS_DEPTH_TEST_ENABLE) ||
 diff --git a/src/panfrost/vulkan/panvk_cmd_draw.h b/src/panfrost/vulkan/panvk_cmd_draw.h
-index c7cd98d6760..8fc677e1e59 100644
+index 8c46566ccbb6764c3351af01b3c567be7193a20c..3e519ead6a4240a5c52eb0af93b900d95f155d65 100644
 --- a/src/panfrost/vulkan/panvk_cmd_draw.h
 +++ b/src/panfrost/vulkan/panvk_cmd_draw.h
 @@ -476,6 +476,11 @@ fs_required(const struct panvk_cmd_graphics_state *state,
     if (rs->rasterizer_discard_enable || !fs_info)
        return false;
- 
+
 +   if (fs->fs.depth_bounds_only)
 +      return dyn_state->ds.depth.bounds_test.enable &&
 +             (state->render.bound_attachments &
@@ -98,17 +100,17 @@ index c7cd98d6760..8fc677e1e59 100644
 +    dyn_gfx_state_dirty(cmdbuf, MS_ALPHA_TO_COVERAGE_ENABLE) ||               \
 +    dyn_gfx_state_dirty(cmdbuf, DS_DEPTH_BOUNDS_TEST_ENABLE) ||               \
 +    gfx_state_dirty(cmdbuf, RENDER_STATE))
- 
+
  /* After a draw, all dirty flags are cleared except the FS dirty flag which
   * needs to be set again if the draw didn't use the fragment shader. */
 diff --git a/src/panfrost/vulkan/panvk_device.h b/src/panfrost/vulkan/panvk_device.h
-index f029ee81c73..67aab839d81 100644
+index 0b16cb81fe4d27cb02fc24aec74457b1a4326069..d46f04d541274e5945356f73a69e4628c1083587 100644
 --- a/src/panfrost/vulkan/panvk_device.h
 +++ b/src/panfrost/vulkan/panvk_device.h
 @@ -81,6 +81,9 @@ struct panvk_device {
- 
+
     struct vk_meta_device meta;
- 
+
 +   /* Bound in place of a missing FS so the depth bounds test still runs. */
 +   struct panvk_shader *depth_bounds_fs;
 +
@@ -116,22 +118,22 @@ index f029ee81c73..67aab839d81 100644
        struct panvk_pool rw;
        struct panvk_pool rw_nc;
 diff --git a/src/panfrost/vulkan/panvk_shader.h b/src/panfrost/vulkan/panvk_shader.h
-index cba020751aa..10ca9f5df65 100644
+index 9abbecbc90aacad5569ba874a81fe33c6e435b70..d9db54680175f6107f4199ad57c03467edf2b561 100644
 --- a/src/panfrost/vulkan/panvk_shader.h
 +++ b/src/panfrost/vulkan/panvk_shader.h
-@@ -32,6 +32,9 @@
- 
+@@ -32,5 +32,8 @@
+
  extern const struct vk_device_shader_ops panvk_per_arch(device_shader_ops);
- 
+
 +struct panvk_device;
 +VkResult panvk_per_arch(create_depth_bounds_fs)(struct panvk_device *dev);
 +
  #define MAX_RTS 8
  #define MAX_VS_ATTRIBS 16
- 
-@@ -157,4 +160,11 @@ struct panvk_graphics_sysvals {
+@@ -156,6 +159,13 @@ struct panvk_graphics_sysvals {
+       } scale, offset;
     } viewport;
- 
+
 +   /* Depth bounds test, read by the FS lowering in panvk_vX_shader.c. */
 +   struct {
 +      float bounds[2];
@@ -141,7 +143,8 @@ index cba020751aa..10ca9f5df65 100644
 +
     struct {
        /* Address of input assembly buffer if geom/tess is used, else 0 */
-@@ -436,6 +446,9 @@ struct panvk_shader_variant {
+       uint64_t vertex_params;
+@@ -436,5 +446,8 @@ struct panvk_shader_variant {
           uint32_t tile_image_color_read;
           bool tile_image_z_read;
           bool tile_image_s_read;
@@ -150,13 +153,12 @@ index cba020751aa..10ca9f5df65 100644
 +         bool depth_bounds_only;
        } fs;
     };
- 
 diff --git a/src/panfrost/vulkan/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/panvk_vX_cmd_draw.c
-index 3876d95e063..85c55639b4e 100644
+index 1701c9d355fadb0134424f9a676defa80ee39334..d890a4cdc62202b11e55208fab02ea3263754ae3 100644
 --- a/src/panfrost/vulkan/panvk_vX_cmd_draw.c
 +++ b/src/panfrost/vulkan/panvk_vX_cmd_draw.c
 @@ -1009,6 +1009,24 @@ panvk_per_arch(cmd_prepare_draw_sysvals)(struct panvk_cmd_buffer *cmdbuf,
- 
+
  #if PAN_ARCH >= 10
     panvk_upload_prerast_viewports(cmdbuf, dirty_sysvals);
 +
@@ -178,16 +180,16 @@ index 3876d95e063..85c55639b4e 100644
 +         MAX2(cmdbuf->vk.dynamic_graphics_state.ms.rasterization_samples, 1));
 +   }
  #endif
- 
+
     if (dyn_gfx_state_dirty(cmdbuf, INPUT_ATTACHMENT_MAP))
 diff --git a/src/panfrost/vulkan/panvk_vX_device.c b/src/panfrost/vulkan/panvk_vX_device.c
-index 28b29f76836..2a4c78d5d4f 100644
+index f1c29d3eb435ca6d8dad2ee1589e4f6b93e6d9ab..bc71f1586b1567611e44a3cc92f16a93c23ccd3d 100644
 --- a/src/panfrost/vulkan/panvk_vX_device.c
 +++ b/src/panfrost/vulkan/panvk_vX_device.c
 @@ -817,6 +817,10 @@ panvk_per_arch(create_device)(struct panvk_physical_device *physical_device,
     if (result != VK_SUCCESS)
        goto err_free_draw_ctx;
- 
+
 +   result = panvk_per_arch(create_depth_bounds_fs)(device);
 +   if (result != VK_SUCCESS)
 +      goto err_finish_queues;
@@ -198,11 +200,11 @@ index 28b29f76836..2a4c78d5d4f 100644
 @@ -850,6 +854,8 @@ err_finish_queues:
     vk_foreach_queue_safe(queue, &device->vk)
        panvk_queue_destroy(queue);
- 
+
 +   if (device->depth_bounds_fs)
 +      vk_shader_destroy(&device->vk, &device->depth_bounds_fs->vk, NULL);
     panvk_meta_cleanup(device);
- 
+
  err_free_draw_ctx:
 @@ -911,6 +917,8 @@ panvk_per_arch(destroy_device)(struct panvk_device *device,
  #if PAN_ARCH >= 10 && PAN_ARCH < 14
@@ -214,10 +216,10 @@ index 28b29f76836..2a4c78d5d4f 100644
     vk_pipeline_cache_destroy(device->vk.mem_cache, NULL);
     pan_kmod_bo_put(device->sparse_mem.blackhole);
 diff --git a/src/panfrost/vulkan/panvk_vX_physical_device.c b/src/panfrost/vulkan/panvk_vX_physical_device.c
-index c84d77f62f5..90ed3daa229 100644
+index 7475d347cb0d99771ac7fbe26c83f7538a56eda1..d15fd972b1d209fc6317612158e082adf143c030 100644
 --- a/src/panfrost/vulkan/panvk_vX_physical_device.c
 +++ b/src/panfrost/vulkan/panvk_vX_physical_device.c
-@@ -331,7 +331,7 @@ panvk_per_arch(get_physical_device_features)(
+@@ -332,7 +332,7 @@ panvk_per_arch(get_physical_device_features)(
        .depthClamp = true,
        .depthBiasClamp = true,
        .fillModeNonSolid = PAN_ARCH >= 10,
@@ -227,13 +229,13 @@ index c84d77f62f5..90ed3daa229 100644
        .largePoints = true,
        .alphaToOne = PAN_ARCH >= 10,
 diff --git a/src/panfrost/vulkan/panvk_vX_shader.c b/src/panfrost/vulkan/panvk_vX_shader.c
-index e148369a18c..f3e2a370fca 100644
+index 82e17513181b475aaa77bb9fb82efe891f66bfbe..7040ab1ce58f43338718447bd9e6e0fce4314f3c 100644
 --- a/src/panfrost/vulkan/panvk_vX_shader.c
 +++ b/src/panfrost/vulkan/panvk_vX_shader.c
 @@ -2397,6 +2397,101 @@ panvk_gpu_prerast_gs_passthrough_nir(const nir_shader_compiler_options *options,
  #undef GS_PARAM
  #endif
- 
+
 +#if PAN_ARCH >= 10
 +/* The FS tests the depth bounds against the tile-resident depth. Lowered
 + * whenever the test may be on: statically enabled, or dynamic.
@@ -334,17 +336,17 @@ index e148369a18c..f3e2a370fca 100644
                   const struct vk_graphics_pipeline_state *state,
 @@ -2432,6 +2527,8 @@ panvk_hash_state(struct vk_physical_device *device,
           _mesa_blake3_update(&blake3_ctx, state->ial, sizeof(*state->ial));
- 
+
  #if PAN_ARCH >= 10
 +      bool depth_bounds = panvk_depth_bounds_lowered(enabled_features, state);
 +      _mesa_blake3_update(&blake3_ctx, &depth_bounds, sizeof(depth_bounds));
        bool non_solid = (stages & VK_SHADER_STAGE_VERTEX_BIT) && state->rs &&
                         state->rs->polygon_mode != VK_POLYGON_MODE_FILL;
        _mesa_blake3_update(&blake3_ctx, &non_solid, sizeof(non_solid));
-@@ -3954,6 +4051,13 @@ panvk_compile_shader(struct panvk_device *dev,
+@@ -3944,6 +4041,13 @@ panvk_compile_shader(struct panvk_device *dev,
                 &variant->fs.tile_image_z_read,
                 &variant->fs.tile_image_s_read);
- 
+
 +#if PAN_ARCH >= 10
 +      if (panvk_depth_bounds_lowered(&dev->vk.enabled_features, state)) {
 +         panvk_lower_depth_bounds(nir);
@@ -355,28 +357,28 @@ index e148369a18c..f3e2a370fca 100644
        /* Lower input intrinsics for fragment shaders early to get the max
         * number of varying loads, as this number is required during descriptor
         * lowering for v9+.
-@@ -4310,6 +4414,8 @@ panvk_deserialize_shader_variant(struct vk_device *vk_dev,
+@@ -4300,6 +4404,8 @@ panvk_deserialize_shader_variant(struct vk_device *vk_dev,
                        sizeof(shader->fs.tile_image_z_read));
        blob_copy_bytes(blob, &shader->fs.tile_image_s_read,
                        sizeof(shader->fs.tile_image_s_read));
 +      blob_copy_bytes(blob, &shader->fs.depth_bounds,
 +                      sizeof(shader->fs.depth_bounds));
        break;
- 
+
     default:
-@@ -4483,6 +4589,8 @@ panvk_shader_serialize_variant(struct vk_device *vk_dev,
+@@ -4473,6 +4579,8 @@ panvk_shader_serialize_variant(struct vk_device *vk_dev,
                         sizeof(shader->fs.tile_image_z_read));
        blob_write_bytes(blob, &shader->fs.tile_image_s_read,
                         sizeof(shader->fs.tile_image_s_read));
 +      blob_write_bytes(blob, &shader->fs.depth_bounds,
 +                       sizeof(shader->fs.depth_bounds));
        break;
- 
+
     default:
-@@ -4936,6 +5044,38 @@ static const struct vk_shader_ops panvk_shader_ops = {
+@@ -4926,6 +5034,38 @@ static const struct vk_shader_ops panvk_shader_ops = {
        panvk_shader_get_executable_internal_representations,
  };
- 
+
 +VkResult
 +panvk_per_arch(create_depth_bounds_fs)(struct panvk_device *dev)
 +{
@@ -412,7 +414,7 @@ index e148369a18c..f3e2a370fca 100644
  static void
  panvk_cmd_bind_shader(struct panvk_cmd_buffer *cmd, const mesa_shader_stage stage,
                        struct panvk_shader *shader)
-@@ -4987,6 +5127,8 @@ panvk_cmd_bind_shader(struct panvk_cmd_buffer *cmd, const mesa_shader_stage stag
+@@ -4977,6 +5117,8 @@ panvk_cmd_bind_shader(struct panvk_cmd_buffer *cmd, const mesa_shader_stage stag
        }
        break;
     case MESA_SHADER_FRAGMENT:
@@ -421,6 +423,3 @@ index e148369a18c..f3e2a370fca 100644
        if (cmd->state.gfx.fs.shader != shader) {
           cmd->state.gfx.fs.shader = shader;
           gfx_state_set_dirty(cmd, FS);
--- 
-2.55.0
-
