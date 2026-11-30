@@ -78,7 +78,11 @@ class PackagePrebuiltTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
             so = root / "driver.so"
-            so.write_bytes(b"\x00Mesa 27.0.0-devel (git-13baeb70c0)\x00test driver")
+            lock = json.loads((ROOT / "sources.lock").read_text())
+            so.write_bytes(
+                f"\x00Mesa {lock['mesaVersion']} (git-{lock['mesaCommit'][:10]})"
+                "\x00test driver".encode()
+            )
             icd = root / "icd.json"
             icd.write_text('{"ICD":{"library_path":"libvulkan_panfrost.so"}}\n')
             out = root / "out"

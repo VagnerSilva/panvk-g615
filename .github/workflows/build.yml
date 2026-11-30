@@ -19,7 +19,7 @@ jobs:
       - name: Install host test dependency
         run: |
           sudo apt-get update
-          sudo apt-get install -y python3-yaml
+          sudo apt-get install -y python3-yaml libvulkan-dev
       - name: Fetch exact Mesa
         run: ./scripts/fetch-mesa.sh
       - name: Verify patch applicability (g615-v11-csf)

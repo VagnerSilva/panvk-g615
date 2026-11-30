@@ -9,7 +9,9 @@ import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/package-launcher-zips.sh"
-SO = b"\x00Mesa 27.0.0-devel (git-13baeb70c0)\x00test driver"
+LOCK = json.loads((ROOT / "sources.lock").read_text())
+MESA_IDENTITY = f"Mesa {LOCK['mesaVersion']} (git-{LOCK['mesaCommit'][:10]})"
+SO = f"\x00{MESA_IDENTITY}\x00test driver".encode()
 
 
 class PackageLauncherZipsTest(unittest.TestCase):
@@ -18,10 +20,9 @@ class PackageLauncherZipsTest(unittest.TestCase):
             root = pathlib.Path(directory)
             stages = {}
             records = {}
-            driver_info = "PanVK-kbase recorded-driver (Mesa 27.0.0-devel (git-13baeb70c0))"
+            driver_info = f"PanVK-kbase recorded-driver ({MESA_IDENTITY})"
             payloads = {abi: b"\0" + driver_info.encode() + b"\0" + abi.encode()
                         for abi in ("android", "glibc")}
-            lock = json.loads((ROOT / "sources.lock").read_text())
             for abi, payload in payloads.items():
                 stage = root / abi
                 stage.mkdir()
@@ -30,7 +31,7 @@ class PackageLauncherZipsTest(unittest.TestCase):
                     "profile": "g615-v11-csf", "projectCommit": "a" * 40,
                     "abi": "android-aarch64-bionic" if abi == "android" else "linux-aarch64-glibc",
                     "releaseTier": "dev", "androidApi": 35 if abi == "android" else None,
-                    "mesaCommit": lock["mesaCommit"], "patchSeriesId": lock["patchSeriesId"],
+                    "mesaCommit": LOCK["mesaCommit"], "patchSeriesId": LOCK["patchSeriesId"],
                     "binarySha256": hashlib.sha256(payload).hexdigest(),
                     "seriesManifestSha256": hashlib.sha256(series).hexdigest(),
                     "gates": {"build": "PASS", "elf": "PASS", "runtime": "NOT EXECUTED"},
@@ -166,7 +167,7 @@ class PackageLauncherZipsTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
             so = root / "driver.so"
-            info = "PanVK-kbase dev (Mesa 27.0.0-devel (git-13baeb70c0))"
+            info = f"PanVK-kbase dev ({MESA_IDENTITY})"
             so.write_bytes(b"\x00" + info.encode() + b"\x00")
             out = root / "output"
             subprocess.run(
