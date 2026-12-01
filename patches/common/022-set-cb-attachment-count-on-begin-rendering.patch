@@ -1,0 +1,43 @@
+From: PanVK Engineering <panvk@localhost>
+Subject: [PATCH] panvk: set cb.attachment_count in cmd_init_render_state and cmd_inherit_render_state
+
+Purpose: Restore dyn->cb.attachment_count when starting or inheriting a render
+ pass so fs_required() does not stay stuck at 0 after a depth-only pipeline
+ when COLOR_BLEND_ENABLE, COLOR_BLEND_EQUATION, and COLOR_WRITE_MASK are all
+ dynamic (VK_EXT_extended_dynamic_state3).
+Source/Reference: https://gitlab.freedesktop.org/mesa/mesa.git
+ commit 651a12d357cefc7ee30f53f6bed0422d51202040
+Tested GPU: Moto G86 Mali-G615 MC2 (PAN_ARCH 11), Android/Bionic (v11 test build).
+Tested Kbase UAPI: Kbase CSF v11 (no UAPI changes).
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
+Dependencies: common/021.
+Validation test: git apply --check --whitespace=error -v; full g615-v11-csf
+ patch series replay; Nyushu (010097000BC10000) frozen scene transition
+ verified on device (v11).
+
+diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
+index 93ddd06e3fc9176a332fca990c64b78239cb1289..8530ce8833e584a09f4994a3beed7cb89a55da8d 100644
+--- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
+@@ -4285,6 +4285,8 @@ panvk_per_arch(cmd_inherit_render_state)(
+    render->fb.nr_samples = sample_count;
+ 
+    assert(inheritance_info->colorAttachmentCount <= PAN_MAX_RTS);
++   vk_cmd_set_cb_attachment_count(&cmdbuf->vk,
++                                  inheritance_info->colorAttachmentCount);
+ 
+    for (uint32_t i = 0; i < inheritance_info->colorAttachmentCount; i++) {
+       render->bound_attachments |= MESA_VK_RP_ATTACHMENT_COLOR_BIT(i);
+diff --git a/src/panfrost/vulkan/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/panvk_vX_cmd_draw.c
+index 265a1c88b413b3f9b3fd3b3de4009a8d0daaa51a..3d5ab752add47e2a8598d3feffa4b7ba645745e2 100644
+--- a/src/panfrost/vulkan/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/panvk_vX_cmd_draw.c
+@@ -604,6 +604,8 @@ panvk_per_arch(cmd_init_render_state)(struct panvk_cmd_buffer *cmdbuf,
+    render->flags = pRenderingInfo->flags;
+ 
+    BITSET_SET(cmdbuf->state.gfx.dirty, PANVK_CMD_GRAPHICS_DIRTY_RENDER_STATE);
++   vk_cmd_set_cb_attachment_count(&cmdbuf->vk,
++                                  pRenderingInfo->colorAttachmentCount);
+ 
+    render->first_provoking_vertex = U_TRISTATE_UNSET;
+ #if PAN_ARCH >= 10
