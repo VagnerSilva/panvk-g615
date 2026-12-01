@@ -47,6 +47,10 @@ PANVK_BC_BC7_DECODE=granite keeps the csf-v11/150 decoder and the
 separate raw copy (bc5).
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 ---
  src/panfrost/vulkan/bc/gen_spv.sh             |    4 +
  src/panfrost/vulkan/bc/panvk_bc_bc7.comp      |  349 ++++
@@ -56,7 +60,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  create mode 100644 src/panfrost/vulkan/bc/panvk_bc_bc7_fs_fast_spv.h
 
 diff --git a/src/panfrost/vulkan/bc/gen_spv.sh b/src/panfrost/vulkan/bc/gen_spv.sh
-index 57d09d9d..c19d58ff 100644
+index 57d09d9d79a6bcf764667b86ace746ef67c07a88..c19d58ffd3b52b0fa1557befbaaf1eedd3262255 100644
 --- a/src/panfrost/vulkan/bc/gen_spv.sh
 +++ b/src/panfrost/vulkan/bc/gen_spv.sh
 @@ -19,6 +19,10 @@ sed -i 's/^const uint32_t/static const uint32_t/' panvk_bc_*_spv.h
@@ -71,13 +75,13 @@ index 57d09d9d..c19d58ff 100644
  glslangValidator -V --target-env vulkan1.1 --vn panvk_bc_scopy_spv \
     -o panvk_bc_scopy_spv.h panvk_bc_scopy.comp
 diff --git a/src/panfrost/vulkan/bc/panvk_bc_bc7.comp b/src/panfrost/vulkan/bc/panvk_bc_bc7.comp
-index dd86dbad..c93d8336 100644
+index dd86dbad5dc785b3e8df250790ebd47c82f51bf3..c93d8336aeecb659d27115d79da42c8fdcbf3c42 100644
 --- a/src/panfrost/vulkan/bc/panvk_bc_bc7.comp
 +++ b/src/panfrost/vulkan/bc/panvk_bc_bc7.comp
 @@ -17,6 +17,16 @@ layout(buffer_reference, std430, buffer_reference_align = 4) writeonly buffer Ou
      uint data[];
  };
- 
+
 +#ifdef PANVK_BC_FAST
 +layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer InBuf4 {
 +    uvec4 data[];
@@ -94,7 +98,7 @@ index dd86dbad..c93d8336 100644
 @@ -622,6 +632,273 @@ uvec4 interpolate_endpoint(DecodedInterpolation interp)
      return rgba;
  }
- 
+
 +#ifdef PANVK_BC_FAST
 +/* interpolate_endpoint() in fp32 (exact: every term is an integer below
 + * 2^24), as the colour: on Valhall the integer form keeps the CVT unit busy
@@ -368,7 +372,7 @@ index dd86dbad..c93d8336 100644
 @@ -640,6 +917,73 @@ void main()
          return;
  #endif
- 
+
 +#ifdef PANVK_BC_FAST
 +    /* x, y, z are never negative: unsigned arithmetic, one 128-bit load
 +     * (BC7 sources are 16-byte aligned). */
@@ -441,7 +445,7 @@ index dd86dbad..c93d8336 100644
      InBuf ibuf = InBuf(registers.src);
 @@ -694,7 +1038,12 @@ void main()
      }
- 
+
      uvec4 rgba_result = interpolate_endpoint(interp);
 +#endif
 +#ifdef PANVK_BC_FAST
@@ -449,12 +453,12 @@ index dd86dbad..c93d8336 100644
 +#else
      vec4 decompressed_color = rgba_result / 255.0;
 +#endif
- 
+
  #ifdef PANVK_BC_FS
      o_color = decompressed_color;
 diff --git a/src/panfrost/vulkan/bc/panvk_bc_bc7_fs_fast_spv.h b/src/panfrost/vulkan/bc/panvk_bc_bc7_fs_fast_spv.h
 new file mode 100644
-index 00000000..e2a26dca
+index 0000000000000000000000000000000000000000..e2a26dca9c5723d57cc20a3379ebdf934ec281c7
 --- /dev/null
 +++ b/src/panfrost/vulkan/bc/panvk_bc_bc7_fs_fast_spv.h
 @@ -0,0 +1,1547 @@
@@ -2006,20 +2010,20 @@ index 00000000..e2a26dca
 +	0x000000dd,0x000200fe,0x000006b5,0x00010038
 +};
 diff --git a/src/panfrost/vulkan/panvk_vX_cmd_meta.c b/src/panfrost/vulkan/panvk_vX_cmd_meta.c
-index abc57076..f0120473 100644
+index 7338564dc9c58aed99a5a38f3d0fcd06deb15cee..c76092f3e93f558bf36daeddfc3817eac9add367 100644
 --- a/src/panfrost/vulkan/panvk_vX_cmd_meta.c
 +++ b/src/panfrost/vulkan/panvk_vX_cmd_meta.c
-@@ -600,6 +600,9 @@ get_bc_decode_pipeline(struct panvk_device *dev, uint32_t shader,
+@@ -619,6 +619,9 @@ get_bc_decode_pipeline(struct panvk_device *dev, uint32_t shader,
                                            sizeof(key), pipeline_out);
  }
- 
+
 +static bool bc_bc7_fast(void);
 +static const uint32_t *bc_bc7_fast_spv(size_t *size);
 +
  static VkResult
  get_bc_decode_gfx_pipeline(struct panvk_device *dev, uint32_t shader,
                             VkFormat format, VkPipelineLayout *layout_out,
-@@ -613,7 +616,11 @@ get_bc_decode_gfx_pipeline(struct panvk_device *dev, uint32_t shader,
+@@ -632,7 +635,11 @@ get_bc_decode_gfx_pipeline(struct panvk_device *dev, uint32_t shader,
        {panvk_bc_rgtc_fs_spv, sizeof(panvk_bc_rgtc_fs_spv)},
        {panvk_bc_bc6_fs_spv, sizeof(panvk_bc_bc6_fs_spv)},
        {panvk_bc_bc7_fs_spv, sizeof(panvk_bc_bc7_fs_spv)},
@@ -2031,10 +2035,10 @@ index abc57076..f0120473 100644
     const enum panvk_meta_object_key_type layout_key =
        PANVK_META_OBJECT_KEY_BC_DECODE_GFX_LAYOUT;
     const VkPushConstantRange push_range = {
-@@ -638,10 +645,13 @@ get_bc_decode_gfx_pipeline(struct panvk_device *dev, uint32_t shader,
+@@ -657,10 +664,13 @@ get_bc_decode_gfx_pipeline(struct panvk_device *dev, uint32_t shader,
        return VK_SUCCESS;
     }
- 
+
 +   size_t code_size = spv[shader].size;
 +   const uint32_t *code =
 +      shader == 4 ? bc_bc7_fast_spv(&code_size) : spv[shader].code;
@@ -2047,7 +2051,7 @@ index abc57076..f0120473 100644
     };
     const VkPipelineShaderStageCreateInfo stage = {
        .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-@@ -673,11 +683,16 @@ get_bc_decode_gfx_pipeline(struct panvk_device *dev, uint32_t shader,
+@@ -692,11 +702,16 @@ get_bc_decode_gfx_pipeline(struct panvk_device *dev, uint32_t shader,
  /* Fragment decode of one region into bc_shadow: a layered draw over the
   * region, so the tile writeback produces whatever layout (AFBC,
   * U-interleaved) and format the shadow image got. Must run between
@@ -2068,7 +2072,7 @@ index abc57076..f0120473 100644
  {
     struct panvk_device *dev = to_panvk_device(cmdbuf->vk.base.device);
     const struct vk_device_dispatch_table *disp = &dev->vk.dispatch_table;
-@@ -750,6 +765,10 @@ bc_decode_region_gfx(struct panvk_cmd_buffer *cmdbuf, struct panvk_image *img,
+@@ -769,6 +784,10 @@ bc_decode_region_gfx(struct panvk_cmd_buffer *cmdbuf, struct panvk_image *img,
        .src = {(uint32_t)src->addr, (uint32_t)(src->addr >> 32)},
        .src_row_B = src->row_B,
        .src_slice_B = src->slice_B,
@@ -2079,10 +2083,10 @@ index abc57076..f0120473 100644
        .width = w,
        .height = h,
        .depth = layers,
-@@ -772,6 +791,25 @@ bc_decode_region_gfx(struct panvk_cmd_buffer *cmdbuf, struct panvk_image *img,
+@@ -791,6 +810,25 @@ bc_decode_region_gfx(struct panvk_cmd_buffer *cmdbuf, struct panvk_image *img,
     disp->CmdEndRendering(cmd);
  }
- 
+
 +static void
 +bc_decode_region_gfx(struct panvk_cmd_buffer *cmdbuf, struct panvk_image *img,
 +                     const VkImageSubresourceLayers *subres, VkOffset3D offset,
@@ -2105,7 +2109,7 @@ index abc57076..f0120473 100644
  /* Source of a decode that reads the raw plane of img itself. */
  static struct bc_decode_src
  bc_raw_plane_src(const struct panvk_image *img,
-@@ -868,6 +906,16 @@ bc_decode_region(struct panvk_cmd_buffer *cmdbuf, struct panvk_image *img,
+@@ -887,6 +925,16 @@ bc_decode_region(struct panvk_cmd_buffer *cmdbuf, struct panvk_image *img,
  #include "bc/panvk_bc_astc_spv.h"
  #include "bc/panvk_bc_scopy_spv.h"
  #include "bc/panvk_bc_bc6_blk_spv.h"
@@ -2122,10 +2126,10 @@ index abc57076..f0120473 100644
  #define PANVK_BC_EAC_NO_DATA 1
  #include "bc/panvk_bc_eac_lut.h"
  #include "panvk_priv_bo.h"
-@@ -876,6 +924,24 @@ bc_decode_region(struct panvk_cmd_buffer *cmdbuf, struct panvk_image *img,
+@@ -895,6 +943,24 @@ bc_decode_region(struct panvk_cmd_buffer *cmdbuf, struct panvk_image *img,
  #include "vk_enum_to_str.h"
  #include <stdio.h>
- 
+
 +/* csf-v11/211: PANVK_BC_BC7_DECODE=fast (default) decodes BC7 with every
 + * bit field at a constant offset (bit-identical, about 2.4x fewer ALU
 + * cycles per texel); granite keeps the csf-v11/150 decoder (bc5). */
@@ -2147,9 +2151,9 @@ index abc57076..f0120473 100644
  struct panvk_bc_xcode_push {
     uint32_t src[2];
     uint32_t dst[2];
-@@ -1562,8 +1628,10 @@ panvk_per_arch(CmdCopyMemoryToImageKHR)(
+@@ -1581,8 +1647,10 @@ panvk_per_arch(CmdCopyMemoryToImageKHR)(
                                      pCopyMemoryInfo->pRegions[i].imageExtent);
- 
+
        /* bc_no_raw images keep no raw blocks: only the shadow is written.
 -       * The ETC2/EAC transcoder writes the raw blocks itself. */
 -      const bool fuse = xcode && bc_xcode_fuses_raw(bc_img);
@@ -2160,10 +2164,10 @@ index abc57076..f0120473 100644
        bool keep_raw = false;
        if (!bc_img->bc_no_raw &&
            bc_raw_use(cmdbuf, bc_img, true, bc_blocks_full(bc_img, blocks))) {
-@@ -1593,18 +1661,19 @@ panvk_per_arch(CmdCopyMemoryToImageKHR)(
+@@ -1612,18 +1680,19 @@ panvk_per_arch(CmdCopyMemoryToImageKHR)(
              .slice_B = DIV_ROUND_UP(col_px, 4) * row_B,
           };
- 
+
 +         const struct bc_decode_src raw =
 +            keep_raw ? bc_raw_plane_src(bc_img, &r->imageSubresource,
 +                                        (VkOffset3D){r->imageOffset.x & ~3,

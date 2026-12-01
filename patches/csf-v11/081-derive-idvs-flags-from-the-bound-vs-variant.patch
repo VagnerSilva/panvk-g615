@@ -7,19 +7,22 @@ Purpose: Set the tiler IDVS flags of generated gpu_prerast draws from the passth
 Source/Reference: local, work/mesa-vpsa2-final dx-vpsa2-final da4ab91961a
 Tested GPU: Mali-G615 MC6 (0xb8a31030, PAN_ARCH 11)
 Tested Kbase UAPI: 1.21
-Mesa base range: 5a07217f034b3e50d8c7c7794f97a2df1742613b
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Dependencies: csf-v11/080
 Validation test: CTS dEQP-VK.glsl.atomic_operations.*_vertex* in one process 66 Pass 0 Fail (was 1 Pass 65 Fail)
 
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-index 04fe0b7241f..909b2584fec 100644
+index a7b36b9e98b506fea7a61d1c4932aeb5782d9d46..f3bb350a3598d11a8b77d32e5458b4ce9a4d0a08 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-@@ -2896,7 +2896,8 @@ static void
+@@ -3178,7 +3178,8 @@ static void
  set_tiler_idvs_flags(struct cs_builder *b, struct panvk_cmd_buffer *cmdbuf,
                       const struct panvk_draw_info *draw)
  {
--   const struct panvk_shader_variant *vs = raster_vs_variant(cmdbuf, false);
+-   const struct panvk_shader_variant *vs = get_hw_vs(cmdbuf);
 +   const struct panvk_shader_variant *vs =
 +      raster_vs_variant(cmdbuf, draw->gpu_prerast_generated);
     const struct panvk_shader_variant *fs =

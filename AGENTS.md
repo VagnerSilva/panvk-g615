@@ -8,6 +8,10 @@ The central architectural objective is to integrate Kraid as a global compiler b
 
 The active Mesa 27 product scope is Mali-G615 with Kbase CSF v11, represented by the sole `g615-v11-csf` profile, on Android/Bionic and Linux/glibc. Historical devices and universal releases are evidence only. Preserve upstream compiler and model infrastructure; wider driver support requires a separately approved change.
 
+The Mesa base is upstream commit `651a12d357cefc7ee30f53f6bed0422d51202040`,
+recorded as `mesaCommit` in `sources.lock`. Keep these pins consistent; changing
+the base requires explicit user authorization.
+
 Use the Mesa revision pinned in `sources.lock`. Read the [architecture guide](docs/ARCHITECTURE.md) and the relevant technical documentation before changing project behavior.
 
 Use Meson and Ninja for Mesa builds, including Android AArch64/Bionic and Linux/glibc targets. Use Gradle and CMake for the application components where applicable.

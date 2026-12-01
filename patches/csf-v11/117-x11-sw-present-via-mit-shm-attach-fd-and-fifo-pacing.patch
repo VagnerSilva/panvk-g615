@@ -25,15 +25,19 @@ the server completes at once and has no real vblank.
 Purpose: cheaper sw X11 present, real FIFO cadence; biblioklept
 Tested GPU: none for this patch (G615 unavailable); host Xwayland check of the same request path, see worklogs/driver-remaining/117-x11-shm-present.md
 Tested Kbase UAPI: n/a
-Mesa base range: 5a07217f034b (26.3.0-devel)
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Dependencies: csf-v11/083, csf-v11/084, csf-v11/106
 Validation test: tests/x11-shm/x11_shm_present_test.c under headless Xwayland: ShmPutImage(attach_fd) 2253-2532 fps vs PutImage 936-998 fps at 1280x720, 445-475 vs 281-301 at 1920x1080 (GetGeometry round trip per frame), readback ok; -extension MIT-SHM falls back to PutImage, readback ok
 
 Generated-by: LLM
+
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 ---
 
 diff --git a/src/vulkan/wsi/wsi_common_x11.c b/src/vulkan/wsi/wsi_common_x11.c
-index 0edfffb..eb1801f 100644
+index 17c3de78b60ec51475c5049ba2bf7846f742fd7a..4461dd9b8ccd5996de8b733b1fad327db31d0f13 100644
 --- a/src/vulkan/wsi/wsi_common_x11.c
 +++ b/src/vulkan/wsi/wsi_common_x11.c
 @@ -44,10 +44,11 @@
@@ -51,7 +55,7 @@ index 0edfffb..eb1801f 100644
 @@ -70,6 +71,8 @@
  #include "wsi_common_queue.h"
  #include "loader/loader_dri_helper_screen.h"
- 
+
 +#include <sys/mman.h>
 +
  #ifdef HAVE_SYS_SHM_H
@@ -76,13 +80,13 @@ index 0edfffb..eb1801f 100644
 +   /* sw present: FIFO cadence (0 = unpaced) and next present deadline */
 +   uint64_t                                     sw_fifo_interval_ns;
 +   uint64_t                                     sw_next_present_ns;
- 
+
     xcb_connection_t *                           conn;
     /* Connection Present events are selected and read on: our own connection
      * when we could open one, so the event thread never reads from the
 @@ -1922,8 +1933,12 @@ x11_present_to_x11_sw(struct x11_swapchain *chain, uint32_t image_index)
     struct x11_image *image = &chain->images[image_index];
- 
+
     /* Begin querying this before submitting the frame for improved async performance.
 -    * In this _sw() mode we're expecting network round-trip delay, not just UNIX socket delay. */
 -   xcb_get_geometry_cookie_t geom_cookie = xcb_get_geometry(chain->conn, chain->window);
@@ -92,13 +96,13 @@ index 0edfffb..eb1801f 100644
 +   xcb_get_geometry_cookie_t geom_cookie = { 0 };
 +   if (!chain->sw_shm)
 +      geom_cookie = xcb_get_geometry(chain->conn, chain->window);
- 
+
     xcb_void_cookie_t cookie;
     void *myptr = image->base.cpu_map;
 @@ -1932,7 +1947,39 @@ x11_present_to_x11_sw(struct x11_swapchain *chain, uint32_t image_index)
     size_t size = (hdr_len + stride_b * chain->extent.height) >> 2;
     uint64_t max_req_len = xcb_get_maximum_request_length(chain->conn);
- 
+
 -   if (image->rectangle_count > 0) {
 +   if (chain->sw_shm) {
 +      /* One CPU copy into the memfd segment; the server reads it directly. */
@@ -139,7 +143,7 @@ index 0edfffb..eb1801f 100644
 @@ -2560,6 +2607,22 @@ x11_manage_present_queue(void *state)
           }
        }
- 
+
 +      /* sw present has no vblank feedback (the X server completes at once),
 +       * so pace FIFO by the display refresh interval. A late frame goes out
 +       * immediately; a full missed interval restarts the cadence. */
@@ -157,12 +161,12 @@ index 0edfffb..eb1801f 100644
 +      }
 +
        mtx_lock(&chain->thread_state_lock);
- 
+
        /* In IMMEDIATE and MAILBOX modes, there is a risk that we have exhausted the presentation queue,
 @@ -2634,6 +2697,67 @@ alloc_shm(struct wsi_image *imagew, unsigned size)
  #endif
  }
- 
+
 +/* sw present: MIT-SHM 1.2 (AttachFd) works without SysV shm, which Android
 + * lacks. Disabled by MESA_VK_WSI_DEBUG=noshm. */
 +static bool
@@ -229,7 +233,7 @@ index 0edfffb..eb1801f 100644
                 const VkSwapchainCreateInfoKHR *pCreateInfo,
 @@ -2648,8 +2772,12 @@ x11_image_init(VkDevice device_h, struct x11_swapchain *chain,
        return result;
- 
+
     image->update_region = None;
 -   if (chain->base.wsi->sw && !chain->has_mit_shm)
 +   if (chain->base.wsi->sw && !chain->has_mit_shm) {
@@ -238,13 +242,13 @@ index 0edfffb..eb1801f 100644
 +         chain->sw_shm = false;
        return VK_SUCCESS;
 +   }
- 
+
  #ifdef HAVE_X11_DRM
     xcb_void_cookie_t cookie;
 @@ -2824,6 +2952,12 @@ x11_image_finish(struct x11_swapchain *chain,
  #endif
     }
- 
+
 +   if (image->sw_shm_map) {
 +      cookie = xcb_shm_detach(chain->conn, image->shmseg);
 +      xcb_discard_reply(chain->conn, cookie.sequence);
@@ -257,7 +261,7 @@ index 0edfffb..eb1801f 100644
 @@ -3445,6 +3579,16 @@ x11_surface_create_swapchain(VkIcdSurfaceBase *icd_surface,
     chain->has_async_may_tear = present_caps & XCB_PRESENT_CAPABILITY_ASYNC_MAY_TEAR;
     chain->has_reliable_msc = !wsi_conn->is_xwayland;
- 
+
 +   if (wsi_device->sw && !chain->has_mit_shm) {
 +      chain->sw_shm = x11_sw_shm_supported(conn);
 +      /* The X server's Present (if any) gives no real vblank here; the
@@ -272,7 +276,7 @@ index 0edfffb..eb1801f 100644
      * happen by flip, only by copy. So this is a suboptimal copy, because if the client would change
      * the chain extents X may be able to flip
 diff --git a/src/vulkan/wsi/wsi_x11_dlopen.c b/src/vulkan/wsi/wsi_x11_dlopen.c
-index 1e0a840..7ad4f64 100644
+index 1e0a840d549d4e4b75bce2a0caf449184d929ebe..7ad4f64c5fe0e7a13ab2772ff347f15a92c5cada 100644
 --- a/src/vulkan/wsi/wsi_x11_dlopen.c
 +++ b/src/vulkan/wsi/wsi_x11_dlopen.c
 @@ -86,9 +86,13 @@ static const char *const wsi_x11_libs[] = {

@@ -29,6 +29,10 @@ PANVK_TESS_FUSE=0 restores the three passes. Both knobs are read at
 VkDevice creation.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 ---
  src/panfrost/libpan/meson.build             |   1 +
  src/panfrost/libpan/tess_fast.cl            | 164 ++++++++++++++++++++
@@ -39,20 +43,21 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  create mode 100644 src/panfrost/libpan/tess_fast.cl
 
 diff --git a/src/panfrost/libpan/meson.build b/src/panfrost/libpan/meson.build
-index e266a478..ff65775a 100644
+index fd2ce26d52a0dc7d8931b4e6e99f953df5de6d39..b21ca2571889a613758d9fb35c06bc0edd142075 100644
 --- a/src/panfrost/libpan/meson.build
 +++ b/src/panfrost/libpan/meson.build
-@@ -8,6 +8,7 @@ libpan_shader_files = files(
+@@ -8,7 +8,8 @@ libpan_shader_files = files(
    'draw_helper.cl',
    'fan_chunks.cl',
    'indirect_dispatch.cl',
 +  'tess_fast.cl',
+   'geometry.cl',
  )
- 
+
  idep_libpan_per_arch = {}
 diff --git a/src/panfrost/libpan/tess_fast.cl b/src/panfrost/libpan/tess_fast.cl
 new file mode 100644
-index 00000000..349f3ef7
+index 0000000000000000000000000000000000000000..349f3ef7cfd756fc2f2cc7a6926c551c28b08497
 --- /dev/null
 +++ b/src/panfrost/libpan/tess_fast.cl
 @@ -0,0 +1,164 @@
@@ -221,10 +226,10 @@ index 00000000..349f3ef7
 +
 +#endif
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-index f3aad27a..02db20db 100644
+index e22bf7c0d69e86a3a8754c7026817552d281e408..febc1e40945bfe07904e5280a2dec8f0d7542c18 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-@@ -5136,6 +5136,17 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
+@@ -5590,6 +5590,17 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
     };
     const struct panlib_precomp_grid tess_grid =
        panlib_1d(DIV_ROUND_UP(max_patches, 64));
@@ -242,10 +247,10 @@ index f3aad27a..02db20db 100644
     const uint64_t prims_generated =
        gs ? 0 : cmdbuf->state.gfx.prims_generated_query.ptr;
     const uint32_t view_count =
-@@ -5263,15 +5274,27 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
+@@ -5717,15 +5728,27 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
                                   push.gpu, tsd, &tcs_dispatch);
        cs_wait_slots(b, dev->csf.sb.all_iters_mask);
- 
+
 -      panlib_tessellate(&ctx, tess_grid, PANLIB_BARRIER_NONE, TD(p), domain,
 -                        POLY_TESS_MODE_COUNT);
 -      cs_wait_slots(b, dev->csf.sb.all_iters_mask);
@@ -276,11 +281,11 @@ index f3aad27a..02db20db 100644
 +                           domain, POLY_TESS_MODE_WITH_COUNTS);
 +         cs_wait_slots(b, dev->csf.sb.all_iters_mask);
 +      }
- 
+
        if (nested) {
           /* TES as the gpu_prerast VS over this iteration's index range. */
 diff --git a/src/panfrost/vulkan/panvk_device.h b/src/panfrost/vulkan/panvk_device.h
-index dd01c0e9..5d2df03b 100644
+index 2391af408f24cd4d64a188750183c95555016a0d..19faa2680885b8a512be87cda88752578c527659 100644
 --- a/src/panfrost/vulkan/panvk_device.h
 +++ b/src/panfrost/vulkan/panvk_device.h
 @@ -154,6 +154,15 @@ struct panvk_device {
@@ -296,11 +301,11 @@ index dd01c0e9..5d2df03b 100644
 +       * fused workgroup also tessellates. */
 +      uint32_t fuse_gen_max;
 +   } tess_opt;
- 
+
     /* Device-wide thread local storage shared by all command buffers. The
      * last BO is the current one; outgrown ones stay alive for command
 diff --git a/src/panfrost/vulkan/panvk_vX_device.c b/src/panfrost/vulkan/panvk_vX_device.c
-index 51e669c2..1e9fa338 100644
+index b28703c4be050e87e72ffa5bfb6d3cdc94bb8f90..ae83bc34a357925dacd8f3dfb1604ad415415730 100644
 --- a/src/panfrost/vulkan/panvk_vX_device.c
 +++ b/src/panfrost/vulkan/panvk_vX_device.c
 @@ -769,6 +769,9 @@ panvk_per_arch(create_device)(struct panvk_physical_device *physical_device,
@@ -310,7 +315,7 @@ index 51e669c2..1e9fa338 100644
 +   device->tess_opt.fuse = debug_get_num_option("PANVK_TESS_FUSE", 1) != 0;
 +   device->tess_opt.fuse_gen_max =
 +      debug_get_num_option("PANVK_TESS_FUSE_GEN_MAX", 64);
- 
+
     /* v9, or PANVK_GPU_PRERAST_ARENA=eager: commit both arenas here, as
      * before csf-v11/205 (64 + 96 MiB per VkDevice with the features). */
 -- 

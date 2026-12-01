@@ -30,6 +30,10 @@ counters are a few atomics per BO create/destroy). Arch: counters in shared
 code (all), report from the CSF queue (v10+).
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 ---
  src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c |   5 +-
  src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c  |  61 ++++-
@@ -43,30 +47,31 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  9 files changed, 391 insertions(+), 23 deletions(-)
 
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c
-index 7ec296c2..157a1ed2 100644
+index 40228c49b453cb81b028f08744e1c214b210b970..c2aafcc2c7bcf942161d3628ee5a2740fec79ff2 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c
-@@ -102,10 +102,11 @@ get_device_tls(struct panvk_cmd_buffer *cmdbuf, uint64_t size)
- 
+@@ -102,11 +102,11 @@ get_device_tls(struct panvk_cmd_buffer *cmdbuf, uint64_t size)
+
     if (!cur || pan_kmod_bo_size(cur->bo) < size) {
        struct panvk_priv_bo *bo;
 -      if (panvk_priv_bo_create(
 +      if (panvk_priv_bo_create_kind(
               dev, size,
               panvk_device_adjust_bo_flags(dev, PAN_KMOD_BO_FLAG_NO_MMAP),
--             VK_SYSTEM_ALLOCATION_SCOPE_DEVICE, &bo) == VK_SUCCESS) {
+-             VK_SYSTEM_ALLOCATION_SCOPE_DEVICE, "Shared TLS", &bo) ==
+-          VK_SUCCESS) {
 +             VK_SYSTEM_ALLOCATION_SCOPE_DEVICE, "Device TLS", &bo,
 +             PANVK_MEM_DEV_TLS) == VK_SUCCESS) {
           util_dynarray_append(&dev->tls.bos, bo);
           cur = bo;
        } else {
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
-index a4b74719..a5ee0bf6 100644
+index 2bf6dcd7d385fec3f3611dea7bb5208c8defa38a..6434a772e2ddf4bbf245094d07661ac68b9ee9ff 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
-@@ -2083,6 +2083,36 @@ destroy_group(struct panvk_gpu_queue *queue)
+@@ -2085,6 +2085,36 @@ destroy_group(struct panvk_gpu_queue *queue)
  }
- 
+
  #ifdef HAVE_PAN_KMOD_KBASE
 +/* csf-v11 223: kbase tiler heap contexts, counted for PANVK_DEBUG=mem. The
 + * bytes are what HEAP_INIT commits (initial chunks); growth by the kernel
@@ -101,25 +106,25 @@ index a4b74719..a5ee0bf6 100644
  static void
  kbase_spare_heap_job(void *job, void *gdata, int thread_index)
  {
-@@ -2092,7 +2122,7 @@ kbase_spare_heap_job(void *job, void *gdata, int thread_index)
+@@ -2094,7 +2124,7 @@ kbase_spare_heap_job(void *job, void *gdata, int thread_index)
        to_panvk_physical_device(dev->vk.physical);
- 
+
     /* On failure ctx stays 0 and the renewal creates the heap itself. */
 -   if (kbase_kmod_csf_tiler_heap_create(
 +   if (kbase_heap_create_counted(
            dev->kmod.dev, queue->tiler_heap.chunk_size,
            phys_dev->csf.tiler.initial_chunks,
            MAX2(phys_dev->csf.tiler.max_chunks, 200), 65535, 0,
-@@ -2153,7 +2183,7 @@ kbase_heap_term_job(void *job, void *gdata, int thread_index)
+@@ -2155,6 +2185,6 @@ kbase_heap_term_job(void *job, void *gdata, int thread_index)
        mtx_unlock(&queue->kbase_heap_term.lock);
- 
+
        for (uint32_t i = 0; i < count; i++)
 -         kbase_kmod_csf_tiler_heap_destroy(dev->kmod.dev, ctxs[i]);
 +         kbase_heap_destroy_counted(dev->kmod.dev, ctxs[i]);
     }
  }
- 
-@@ -2174,6 +2204,10 @@ kbase_heap_term_push(struct panvk_gpu_queue *queue, const uint64_t *ctxs,
+
+@@ -2176,6 +2206,10 @@ kbase_heap_term_push(struct panvk_gpu_queue *queue, const uint64_t *ctxs,
               queue->kbase_heap_term.count < PANVK_KBASE_HEAP_TERM_MAX)
           queue->kbase_heap_term.ctxs[queue->kbase_heap_term.count++] =
              ctxs[pushed++];
@@ -130,9 +135,9 @@ index a4b74719..a5ee0bf6 100644
        if (pushed && !queue->kbase_heap_term.queued) {
           queue->kbase_heap_term.queued = true;
           add_job = true;
-@@ -2191,8 +2225,10 @@ kbase_heap_term_push(struct panvk_gpu_queue *queue, const uint64_t *ctxs,
+@@ -2193,8 +2227,10 @@ kbase_heap_term_push(struct panvk_gpu_queue *queue, const uint64_t *ctxs,
     }
- 
+
     /* Disabled, or the thread is PANVK_KBASE_HEAP_TERM_MAX contexts behind. */
 -   for (uint32_t i = pushed; i < count; i++)
 -      kbase_kmod_csf_tiler_heap_destroy(dev->kmod.dev, ctxs[i]);
@@ -141,15 +146,15 @@ index a4b74719..a5ee0bf6 100644
 +      p_atomic_inc(&panvk_mem_stats.heap_term_sync);
 +   }
  }
- 
+
  static void
-@@ -2233,11 +2269,11 @@ kbase_spare_heap_finish(struct panvk_gpu_queue *queue)
+@@ -2235,11 +2271,11 @@ kbase_spare_heap_finish(struct panvk_gpu_queue *queue)
     queue->kbase_spare_heap.enabled = false;
     util_queue_fence_destroy(&queue->kbase_spare_heap.fence);
     if (ctx)
 -      kbase_kmod_csf_tiler_heap_destroy(dev->kmod.dev, ctx);
 +      kbase_heap_destroy_counted(dev->kmod.dev, ctx);
- 
+
     if (queue->kbase_heap_term.enabled) {
        for (uint32_t i = 0; i < queue->kbase_heap_term.count; i++)
 -         kbase_kmod_csf_tiler_heap_destroy(dev->kmod.dev,
@@ -157,16 +162,16 @@ index a4b74719..a5ee0bf6 100644
                                             queue->kbase_heap_term.ctxs[i]);
        queue->kbase_heap_term.count = 0;
        mtx_destroy(&queue->kbase_heap_term.lock);
-@@ -2301,7 +2337,7 @@ init_tiler(struct panvk_gpu_queue *queue)
+@@ -2312,7 +2348,7 @@ init_tiler(struct panvk_gpu_queue *queue)
        const uint32_t tiler_heap_max_chunks =
           MAX2(phys_dev->csf.tiler.max_chunks, 200);
- 
+
 -      if (kbase_kmod_csf_tiler_heap_create(
 +      if (kbase_heap_create_counted(
               dev->kmod.dev, tiler_heap->chunk_size,
               phys_dev->csf.tiler.initial_chunks, tiler_heap_max_chunks,
               65535, tiler_heap_mem_group, &heap_ctx_va, &first_chunk_va)) {
-@@ -2381,10 +2417,10 @@ cleanup_tiler(struct panvk_gpu_queue *queue)
+@@ -2393,10 +2429,10 @@ cleanup_tiler(struct panvk_gpu_queue *queue)
         * current one. */
        kbase_spare_heap_finish(queue);
        for (uint32_t i = 0; i < queue->kbase_retired_heap_count; i++)
@@ -179,8 +184,8 @@ index a4b74719..a5ee0bf6 100644
                                          tiler_heap->context.dev_addr);
     } else
  #endif
-@@ -2472,7 +2508,7 @@ kbase_renew_tiler_heap(struct panvk_gpu_queue *queue)
- 
+@@ -2485,7 +2521,7 @@ kbase_renew_tiler_heap(struct panvk_gpu_queue *queue)
+
     new_ctx = kbase_spare_heap_take(queue, &first_chunk);
     if (!new_ctx &&
 -       kbase_kmod_csf_tiler_heap_create(
@@ -188,7 +193,7 @@ index a4b74719..a5ee0bf6 100644
            dev->kmod.dev, tiler_heap->chunk_size,
            phys_dev->csf.tiler.initial_chunks, max_chunks, 65535, 0,
            &new_ctx, &first_chunk)) {
-@@ -2501,6 +2537,7 @@ kbase_renew_tiler_heap(struct panvk_gpu_queue *queue)
+@@ -2514,6 +2550,7 @@ kbase_renew_tiler_heap(struct panvk_gpu_queue *queue)
        queue->subqueues[PANVK_SUBQUEUE_VERTEX_TILER].kbase.emitted_jobs;
     queue->kbase_retired_heaps[r].frag_jobs =
        queue->subqueues[PANVK_SUBQUEUE_FRAGMENT].kbase.emitted_jobs;
@@ -196,44 +201,43 @@ index a4b74719..a5ee0bf6 100644
     return VK_SUCCESS;
  }
  #endif
-@@ -3381,6 +3418,8 @@ panvk_per_arch(gpu_queue_submit)(struct vk_queue *vk_queue, struct vk_queue_subm
- 
+@@ -3398,5 +3435,7 @@ panvk_per_arch(gpu_queue_submit)(struct vk_queue *vk_queue, struct vk_queue_subm
+
  out:
     panvk_queue_submit_cleanup_storage(&submit, &stack_storage);
 +   /* csf-v11 223: PANVK_DEBUG=mem, rate-limited. */
 +   panvk_mem_report(submit.dev, false);
     return result;
  }
- 
-@@ -3520,6 +3559,8 @@ panvk_per_arch(destroy_gpu_queue)(struct vk_queue *vk_queue)
+
+@@ -3537,6 +3576,8 @@ panvk_per_arch(destroy_gpu_queue)(struct vk_queue *vk_queue)
        kbase_queue_wait_current(queue, UINT64_MAX);
  #endif
- 
+
 +   /* csf-v11 223: last PANVK_DEBUG=mem line, before the heaps go. */
 +   panvk_mem_report(dev, true);
     cleanup_queue(queue);
  #ifdef HAVE_PAN_KMOD_KBASE
     if (gpu_queue_uses_kbase(dev)) {
-diff --git a/src/panfrost/vulkan/csf/panvk_vX_utrace.c b/src/panfrost/vulkan/csf/panvk_vX_utrace.c
-index cec767e4..0a17bf3a 100644
---- a/src/panfrost/vulkan/csf/panvk_vX_utrace.c
-+++ b/src/panfrost/vulkan/csf/panvk_vX_utrace.c
-@@ -187,10 +187,9 @@ panvk_per_arch(utrace_context_init)(struct panvk_device *dev)
-                         panvk_utrace_capture_data, panvk_utrace_get_data,
-                         panvk_utrace_delete_flush_data);
- 
--   VkResult result = panvk_priv_bo_create(dev, get_utrace_clone_mem_size(), 0,
--                                          VK_SYSTEM_ALLOCATION_SCOPE_OBJECT,
--                                          "utrace copy buffer",
--                                          &dev->utrace.copy_buf_heap_bo);
+diff --git a/src/panfrost/vulkan/panvk_utrace.c b/src/panfrost/vulkan/panvk_utrace.c
+index 85f889340cd70fb9029ba4b3ff6b137c5a0b0c0a..64ef0983912833b8b543d158e5db62c480af8891 100644
+--- a/src/panfrost/vulkan/panvk_utrace.c
++++ b/src/panfrost/vulkan/panvk_utrace.c
+@@ -35,9 +35,9 @@ panvk_utrace_ensure_copy_buffer(struct panvk_device *dev)
+    if (dev->utrace.copy_buf_heap_bo)
+       return VK_SUCCESS;
+
+-   VkResult result = panvk_priv_bo_create(
+-      dev, get_utrace_clone_mem_size(), 0, VK_SYSTEM_ALLOCATION_SCOPE_OBJECT,
+-      "utrace copy buffer", &dev->utrace.copy_buf_heap_bo);
 +   VkResult result = panvk_priv_bo_create_kind(
 +      dev, get_utrace_clone_mem_size(), 0, VK_SYSTEM_ALLOCATION_SCOPE_OBJECT,
 +      "utrace copy buffer", &dev->utrace.copy_buf_heap_bo, PANVK_MEM_UTRACE);
     if (result != VK_SUCCESS) {
-       u_trace_context_fini(&dev->utrace.utctx);
-       return result;
+       mesa_loge("Couldn't allocate utrace copy-buffer BO (size = 0x%" PRIx32
+                 ")."
 diff --git a/src/panfrost/vulkan/panvk_image.c b/src/panfrost/vulkan/panvk_image.c
-index 5abd6ba2..efa3faa6 100644
+index b66cd0f7bc20162ac695b10746dbb559da3d7f20..e817a1a78a39b931fdf0aad84758b0ead0853e89 100644
 --- a/src/panfrost/vulkan/panvk_image.c
 +++ b/src/panfrost/vulkan/panvk_image.c
 @@ -2073,6 +2073,7 @@ bc_raw_spill_job(void *data, void *gdata, int thread_index)
@@ -267,9 +271,9 @@ index 5abd6ba2..efa3faa6 100644
 -   VkResult result = panvk_priv_bo_create(
 +   VkResult result = panvk_priv_bo_create_kind(
        dev, raw->size, panvk_device_adjust_bo_flags(dev, PAN_KMOD_BO_FLAG_WB_MMAP),
--      VK_SYSTEM_ALLOCATION_SCOPE_DEVICE, &bo);
+-      VK_SYSTEM_ALLOCATION_SCOPE_DEVICE, "BC raw store", &bo);
 +      VK_SYSTEM_ALLOCATION_SCOPE_DEVICE, "BC raw store", &bo, PANVK_MEM_BC_RAW);
- 
+
     if (result != VK_SUCCESS)
        return result;
 @@ -2154,8 +2157,12 @@ bc_raw_materialize(struct panvk_bc_raw *raw, bool full)
@@ -296,7 +300,7 @@ index 5abd6ba2..efa3faa6 100644
           }
           dev->bc_raw.queue = q;
 diff --git a/src/panfrost/vulkan/panvk_mempool.c b/src/panfrost/vulkan/panvk_mempool.c
-index b5a18bf9..37117919 100644
+index 6f440f3fe4444a3ba26d21125194a685e756e39d..3711791952c67a83abaa00096470d11c87c810ae 100644
 --- a/src/panfrost/vulkan/panvk_mempool.c
 +++ b/src/panfrost/vulkan/panvk_mempool.c
 @@ -69,9 +69,8 @@ panvk_pool_alloc_backing(struct panvk_pool *pool, size_t sz)
@@ -308,17 +312,17 @@ index b5a18bf9..37117919 100644
 -                                 pool->props.label, &bo);
 +            panvk_priv_bo_create_pool(pool, bo_sz, pool->props.create_flags,
 +                                      VK_SYSTEM_ALLOCATION_SCOPE_DEVICE, &bo);
- 
+
           /* Pool allocations are indirect, meaning there's no VkResult returned
            * and no way for the caller to know why the device memory allocation
 diff --git a/src/panfrost/vulkan/panvk_priv_bo.c b/src/panfrost/vulkan/panvk_priv_bo.c
-index 9434efca..02e40ca5 100644
+index 3db1da611122e7334ee362730eb6d78a960db8e6..9248b3610a7cecada3970597af8a0f92f728af95 100644
 --- a/src/panfrost/vulkan/panvk_priv_bo.c
 +++ b/src/panfrost/vulkan/panvk_priv_bo.c
 @@ -16,10 +16,73 @@
- 
+
  #include "genxml/decode.h"
- 
+
 +#include <inttypes.h>
 +#include <stdio.h>
 +#include <string.h>
@@ -391,23 +395,23 @@ index 9434efca..02e40ca5 100644
     int ret;
 @@ -95,6 +158,8 @@ panvk_priv_bo_create(struct panvk_device *dev, uint64_t size, uint32_t flags,
     }
- 
+
     p_atomic_set(&priv_bo->refcnt, 1);
 +   priv_bo->mem_kind = kind;
 +   panvk_mem_account(kind, pan_kmod_bo_size(bo));
- 
+
     *out = priv_bo;
     return VK_SUCCESS;
 @@ -141,6 +206,7 @@ panvk_priv_bo_destroy(struct panvk_priv_bo *priv_bo)
  {
     struct panvk_device *dev = priv_bo->dev;
- 
+
 +   panvk_mem_account(priv_bo->mem_kind, -(int64_t)pan_kmod_bo_size(priv_bo->bo));
     panvk_address_binding_report(dev, NULL, priv_bo->addr.dev,
                                  pan_kmod_bo_size(priv_bo->bo),
                                  VK_DEVICE_ADDRESS_BINDING_TYPE_UNBIND_EXT);
 @@ -183,3 +249,190 @@ panvk_priv_bo_unref(struct panvk_priv_bo *priv_bo)
- 
+
     panvk_priv_bo_destroy(priv_bo);
  }
 +
@@ -532,7 +536,7 @@ index 9434efca..02e40ca5 100644
 +   const uint64_t prerast = panvk_priv_mem_size(dev->gpu_prerast_arena) +
 +                            panvk_priv_mem_size(dev->gpu_prerast_tess_arena) +
 +                            panvk_priv_mem_size(dev->gpu_prerast_tess_arena2);
-+   const uint64_t devmem = p_atomic_read_relaxed(&pdev->memory.heap_used);
++   const uint64_t devmem = vk_memory_budget_used(pdev->memory.budget, 0);
 +   const uint64_t heap_live = p_atomic_read_relaxed(&s->heap_ctx_live);
 +   const uint64_t heap_init = p_atomic_read_relaxed(&s->heap_init_B);
 +   uint64_t avail = 0, kb[4];
@@ -598,12 +602,12 @@ index 9434efca..02e40ca5 100644
 +   simple_mtx_unlock(&panvk_mem_report_lock);
 +}
 diff --git a/src/panfrost/vulkan/panvk_priv_bo.h b/src/panfrost/vulkan/panvk_priv_bo.h
-index 3f570a4d..e2860aa9 100644
+index a42f73f32a8c191bce64ba07819ffc969a543ed0..29723d2cc8c7c416e949b693a6a3f6ffee744efe 100644
 --- a/src/panfrost/vulkan/panvk_priv_bo.h
 +++ b/src/panfrost/vulkan/panvk_priv_bo.h
 @@ -12,6 +12,52 @@
  #include "util/u_atomic.h"
- 
+
  struct panvk_kmod_bo;
 +struct panvk_pool;
 +
@@ -651,7 +655,7 @@ index 3f570a4d..e2860aa9 100644
 +{
 +   p_atomic_add(v, d);
 +}
- 
+
  /* Used for internal object allocation. */
  struct panvk_priv_bo {
 @@ -23,12 +69,33 @@ struct panvk_priv_bo {
@@ -661,11 +665,11 @@ index 3f570a4d..e2860aa9 100644
 +   /* enum panvk_mem_kind (csf-v11 223). */
 +   uint8_t mem_kind;
  };
- 
+
  VkResult panvk_priv_bo_create(struct panvk_device *dev, uint64_t size,
                                uint32_t flags, VkSystemAllocationScope scope,
                                const char *label, struct panvk_priv_bo **out);
- 
+
 +/* csf-v11 223: same, counted under kind. */
 +VkResult panvk_priv_bo_create_kind(struct panvk_device *dev, uint64_t size,
 +                                   uint32_t flags,
@@ -689,10 +693,10 @@ index 3f570a4d..e2860aa9 100644
  panvk_priv_bo_ref(struct panvk_priv_bo *bo)
  {
 diff --git a/src/panfrost/vulkan/panvk_vX_cmd_meta.c b/src/panfrost/vulkan/panvk_vX_cmd_meta.c
-index c0871506..c88e1ea6 100644
+index 3e172897af79a200345ec2af89c4eb4cc6fdf37c..be0455ce7518723757993e8bf1cfd6a2778cbfaa 100644
 --- a/src/panfrost/vulkan/panvk_vX_cmd_meta.c
 +++ b/src/panfrost/vulkan/panvk_vX_cmd_meta.c
-@@ -1927,6 +1927,7 @@ copy_memory_to_image_raw(
+@@ -1946,6 +1946,7 @@ copy_memory_to_image_raw(
  static void
  bc_raw_lazy_hit(struct panvk_device *dev, const char *what)
  {
@@ -701,10 +705,10 @@ index c0871506..c88e1ea6 100644
        mesa_logw("panvk: %s of a BC image without raw blocks skipped; BC "
                  "images created from now on keep them (PANVK_BC_RAW=store "
 diff --git a/src/panfrost/vulkan/panvk_vX_descriptor_set.c b/src/panfrost/vulkan/panvk_vX_descriptor_set.c
-index 4df10030..254caef2 100644
+index 578e278e56a4d74490fd0fd67c0fe2da366a13b1..126f29b8f3c0aa569cbb4b7270e7727ec20c24d4 100644
 --- a/src/panfrost/vulkan/panvk_vX_descriptor_set.c
 +++ b/src/panfrost/vulkan/panvk_vX_descriptor_set.c
-@@ -338,9 +338,10 @@ panvk_init_pool_memory(struct panvk_device *device,
+@@ -439,8 +439,9 @@ panvk_init_pool_memory(struct panvk_device *device,
     if (!(pCreateInfo->flags & VK_DESCRIPTOR_POOL_CREATE_HOST_ONLY_BIT_EXT)) {
        uint32_t bo_flags =
           panvk_device_adjust_bo_flags(device, PAN_KMOD_BO_FLAG_WB_MMAP);
@@ -716,6 +720,6 @@ index 4df10030..254caef2 100644
 +                                             PANVK_MEM_DESC_POOL);
        if (result != VK_SUCCESS)
           return result;
- 
+
 -- 
 2.55.0

@@ -19,12 +19,16 @@ The Vulkan minimum is 1, D3D11/D3D12 only allow dual-source blending on
 render target 0 (the only users through DXVK/vkd3d-proton), and
 dualSrcBlend stays enabled. No behaviour change for render target 0.
 Build-only; no device test.
+
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 ---
 diff --git a/src/panfrost/vulkan/panvk_vX_physical_device.c b/src/panfrost/vulkan/panvk_vX_physical_device.c
-index 2bbe741..5091109 100644
+index 09d17ea641c5a702c2ecf7d06ba2f5dd95079e24..4cadb60cd10ac28acfa95cee2a7e40415b68c785 100644
 --- a/src/panfrost/vulkan/panvk_vX_physical_device.c
 +++ b/src/panfrost/vulkan/panvk_vX_physical_device.c
-@@ -987,7 +987,11 @@ panvk_per_arch(get_physical_device_properties)(
+@@ -994,7 +994,11 @@ panvk_per_arch(get_physical_device_properties)(
        .maxFragmentInputComponents = 128,
        /* 8 render targets. */
        .maxFragmentOutputAttachments = MAX_RTS,

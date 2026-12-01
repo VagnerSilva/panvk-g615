@@ -35,6 +35,10 @@ allocation fails, the device falls back to one arena for good.
 PANVK_TESS_ARENAS=1 keeps the single arena. Read at VkDevice creation.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 ---
  src/panfrost/vulkan/csf/panvk_cmd_buffer.h   | 10 ++++++
  src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c  | 35 +++++++++++++++++---
@@ -45,10 +49,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  6 files changed, 99 insertions(+), 5 deletions(-)
 
 diff --git a/src/panfrost/vulkan/csf/panvk_cmd_buffer.h b/src/panfrost/vulkan/csf/panvk_cmd_buffer.h
-index 741c4fc9..c1c24d60 100644
+index e3118bf2b5c035af85717c38466d7bb8bdc13cb5..c535d8e97f3a5d5d1a7a4f80ba71b29a5b0c2804 100644
 --- a/src/panfrost/vulkan/csf/panvk_cmd_buffer.h
 +++ b/src/panfrost/vulkan/csf/panvk_cmd_buffer.h
-@@ -65,6 +65,13 @@ struct panvk_cs_sync64 {
+@@ -65,5 +65,12 @@ struct panvk_cs_sync64 {
   */
  #define PANVK_QUEUE_TESS_READY_SYNC_OFFSET 64
  #define PANVK_QUEUE_TESS_FREE_SYNC_OFFSET  128
@@ -61,25 +65,25 @@ index 741c4fc9..c1c24d60 100644
 +   (PANVK_QUEUE_TESS_FREE_SYNC_OFFSET + PANVK_QUEUE_TESS2_SYNC_DELTA)
  #define PANVK_QUEUE_DESC_RINGBUF_SYNC_OFFSET 192
  #define PANVK_QUEUE_SYNCOBJS_SIZE          256
- 
-@@ -615,6 +622,9 @@ struct panvk_cmd_buffer {
+
+@@ -633,6 +640,9 @@ struct panvk_cmd_buffer {
         * so gl_InstanceIndex and attribute divisors see the API instance.
         */
        uint32_t gpu_prerast_inst_base;
 +      /* Tessellated draws recorded so far; with PANVK_TESS_ARENAS=2 the odd
 +       * ones use the second tessellation arena (csf-v11 tess-arenas). */
 +      uint32_t tess_draws;
- 
+
        struct panvk_cond_render_state cond_render;
     } state;
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-index d57a6e7c..a6fe3208 100644
+index dba5a8c9a7d64afcefd6c07241ce9c58cec62a42..a092ff1032ad345ff9757ef5572d808df824fae3 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-@@ -3713,6 +3713,11 @@ gpu_prerast_arena_sync(const struct panvk_device *dev, uint64_t arena)
+@@ -4201,6 +4201,11 @@ gpu_prerast_arena_sync(const struct panvk_device *dev, uint64_t arena)
     const bool tess =
        arena == panvk_priv_mem_dev_addr(dev->gpu_prerast_tess_arena);
- 
+
 +   if (panvk_priv_mem_check_alloc(dev->gpu_prerast_tess_arena2) &&
 +       arena == panvk_priv_mem_dev_addr(dev->gpu_prerast_tess_arena2))
 +      return dev->gpu_prerast_syncs->addr.dev +
@@ -88,10 +92,10 @@ index d57a6e7c..a6fe3208 100644
     assert(tess || arena == panvk_priv_mem_dev_addr(dev->gpu_prerast_arena));
     return dev->gpu_prerast_syncs->addr.dev +
            (tess ? offsetof(struct panvk_gpu_prerast_syncs, tess_arena)
-@@ -5001,7 +5006,27 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
+@@ -5455,7 +5460,27 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
        }
     }
- 
+
 -   const uint64_t arena = panvk_priv_mem_dev_addr(dev->gpu_prerast_tess_arena);
 +   /* csf-v11 tess-arenas: with one arena, the compute pre-pass of a tess
 +    * draw cannot start before the vertex/tiler side of the previous one has
@@ -117,34 +121,34 @@ index d57a6e7c..a6fe3208 100644
     const uint64_t prerast_arena =
        nested ? panvk_priv_mem_dev_addr(dev->gpu_prerast_arena) : 0;
     struct panvk_gpu_prerast_tess_layout l;
-@@ -5219,7 +5244,7 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
+@@ -5673,7 +5698,7 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
     bool ok = true;
     cs_while(b, MALI_CS_CONDITION_ALWAYS, cs_undef()) {
        gpu_prerast_sync32_take(cmdbuf, PANVK_SUBQUEUE_COMPUTE,
 -                              PANVK_QUEUE_TESS_FREE_SYNC_OFFSET);
 +                              free_sync);
- 
+
        /* First iteration only: setup has copied the API draw. Drop it when
         * the predicate says not to render. Later iterations already see
-@@ -5375,7 +5400,7 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
+@@ -5829,7 +5854,7 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
        }
- 
+
        gpu_prerast_sync32_give(cmdbuf, PANVK_SUBQUEUE_COMPUTE,
 -                              PANVK_QUEUE_TESS_READY_SYNC_OFFSET);
 +                              ready_sync);
        cs_loop_conditional_break(b, __loop, MALI_CS_CONDITION_EQUAL,
                                  gpu_prerast_load_flag(b, TD(more)));
     }
-@@ -5390,7 +5415,7 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
+@@ -5844,7 +5869,7 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
     struct panvk_draw_info raster = out;
     cs_while(vt, MALI_CS_CONDITION_ALWAYS, cs_undef()) {
        gpu_prerast_sync32_take(cmdbuf, PANVK_SUBQUEUE_VERTEX_TILER,
 -                              PANVK_QUEUE_TESS_READY_SYNC_OFFSET);
 +                              ready_sync);
- 
+
        cmdbuf->state.gfx.vs.shader = tes;
        gfx_state_set_dirty(cmdbuf, VS);
-@@ -5416,8 +5441,8 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
+@@ -5870,8 +5895,8 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
        struct cs_index more_keep = cs_scratch_reg32(vt, 4);
        cs_add_imm32(vt, more_keep, more, 0);
        gpu_prerast_sync32_give(cmdbuf, PANVK_SUBQUEUE_VERTEX_TILER,
@@ -155,10 +159,10 @@ index d57a6e7c..a6fe3208 100644
     }
  #undef TD
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
-index de520006..44af595e 100644
+index e9027b0318ef59eaa26dfdad70455c9ddf066f80..8fa03116a07f8b34cbc428cf288a35d9a24cc19a 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
-@@ -1946,6 +1946,23 @@ init_queue(struct panvk_gpu_queue *queue)
+@@ -1948,6 +1948,23 @@ init_queue(struct panvk_gpu_queue *queue)
                          struct panvk_cs_sync32, sync) {
        *sync = (struct panvk_cs_sync32){.seqno = 1};
     }
@@ -183,7 +187,7 @@ index de520006..44af595e 100644
      * counter; a reserve waits until it covers the request. */
     panvk_priv_mem_write(queue->syncobjs, PANVK_QUEUE_DESC_RINGBUF_SYNC_OFFSET,
 diff --git a/src/panfrost/vulkan/panvk_device.h b/src/panfrost/vulkan/panvk_device.h
-index 0ff74cb2..531b4194 100644
+index 996b1d0f63e82909fa51d914d8da8f4763e55076..25c25108d5bc915af9e1bddd4cbdc41abd4e407d 100644
 --- a/src/panfrost/vulkan/panvk_device.h
 +++ b/src/panfrost/vulkan/panvk_device.h
 @@ -149,6 +149,9 @@ struct panvk_device {
@@ -204,12 +208,12 @@ index 0ff74cb2..531b4194 100644
 +       * buffer alternates its tess draws over. */
 +      uint8_t arenas;
     } tess_opt;
- 
+
     /* Device-wide thread local storage shared by all command buffers. The
 @@ -408,6 +414,12 @@ void panvk_per_arch(device_bc_finish)(struct panvk_device *dev);
  struct panvk_priv_mem
  panvk_per_arch(device_gpu_prerast_arena)(struct panvk_device *dev, bool tess);
- 
+
 +/* The second tessellation arena (csf-v11 tess-arenas), allocated on first
 + * use like the first one. Zero when tessellation is off, PANVK_TESS_ARENAS
 + * is 1 or the allocation failed: the draw then uses the first arena. */
@@ -220,7 +224,7 @@ index 0ff74cb2..531b4194 100644
  panvk_common_check_status(struct panvk_device *dev)
  {
 diff --git a/src/panfrost/vulkan/panvk_gpu_prerast.h b/src/panfrost/vulkan/panvk_gpu_prerast.h
-index d7ac2f27..28943efb 100644
+index d7ac2f278f6f0f0af61ca596943ec8f6df518798..28943efbdbb69c4be68f96f2defcd5b93a974b93 100644
 --- a/src/panfrost/vulkan/panvk_gpu_prerast.h
 +++ b/src/panfrost/vulkan/panvk_gpu_prerast.h
 @@ -399,6 +399,8 @@ struct panvk_gpu_prerast_arena {
@@ -230,10 +234,10 @@ index d7ac2f27..28943efb 100644
 +   /* panvk_device::gpu_prerast_tess_arena2 (csf-v11 tess-arenas). */
 +   uint32_t tess_arena2[2];
  };
- 
+
  struct panvk_gpu_prerast_sync_contract {
 diff --git a/src/panfrost/vulkan/panvk_vX_device.c b/src/panfrost/vulkan/panvk_vX_device.c
-index 8cd0894f..0fc93ad3 100644
+index f68e611c726a8c7d209b20d57536365ad5293b14..d8e3cd1c51a1bc5eeff3c8788922303aeb4802d9 100644
 --- a/src/panfrost/vulkan/panvk_vX_device.c
 +++ b/src/panfrost/vulkan/panvk_vX_device.c
 @@ -198,6 +198,29 @@ panvk_per_arch(device_gpu_prerast_arena)(struct panvk_device *dev, bool tess)
@@ -264,7 +268,7 @@ index 8cd0894f..0fc93ad3 100644
 +   return ret;
 +}
  #endif
- 
+
  /* On JM, this is called during device initialization. On CSF, panthor doesn't
 @@ -774,6 +797,8 @@ panvk_per_arch(create_device)(struct panvk_physical_device *physical_device,
        debug_get_num_option("PANVK_TESS_FUSE_GEN_MAX", 64);
@@ -272,7 +276,7 @@ index 8cd0894f..0fc93ad3 100644
        debug_get_num_option("PANVK_TESS_SETUP_STEP", 1) != 0;
 +   device->tess_opt.arenas =
 +      debug_get_num_option("PANVK_TESS_ARENAS", 2) >= 2 ? 2 : 1;
- 
+
     /* v9, or PANVK_GPU_PRERAST_ARENA=eager: commit both arenas here, as
      * before csf-v11/205 (64 + 96 MiB per VkDevice with the features). */
 @@ -802,6 +827,7 @@ panvk_per_arch(create_device)(struct panvk_physical_device *physical_device,

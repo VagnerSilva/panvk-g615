@@ -12,14 +12,17 @@ Source/Reference: https://github.com/wonderkast02/panvk-g720-kbase-csf
  only the kbase conditional appended.
 Tested GPU: none yet (build plumbing only).
 Tested Kbase UAPI: n/a.
-Mesa base range: 27.0.0-devel (pinned 13baeb70c066a9f82d2bcfb29f06e4865212affa).
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Dependencies: 001-meson-kmds-option.patch (panfrost_kmds variable).
 Validation test: meson setup + ninja build of pankmod_lib with kbase.
+
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
 
 diff --git a/src/panfrost/lib/kmod/meson.build b/src/panfrost/lib/kmod/meson.build
 --- a/src/panfrost/lib/kmod/meson.build
 +++ b/src/panfrost/lib/kmod/meson.build
-@@ -13,1 +13,5 @@
+@@ -13,1 +13,4 @@
 +if panfrost_kmds.contains('kbase')
 +  libpankmod_lib_code += 'kbase_kmod.c'
 +endif

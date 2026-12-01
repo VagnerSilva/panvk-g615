@@ -11,20 +11,24 @@ driverInfo.
 Purpose: show the PanVK-kbase release in DXVK HUD / PanProbe
 Tested GPU: not run (target: Mali-G615 MC6 / Poco X6 Pro)
 Tested Kbase UAPI: not run (target: CSF 1.21 / MediaTek)
-Mesa base range: 5a07217f034b (26.3.0-devel), patched through csf-v11/098
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Validation test: patch -p1 --dry-run against the current patched Mesa source
 
 Generated-by: LLM
+
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 ---
 
 diff --git a/src/panfrost/vulkan/panvk_vX_physical_device.c b/src/panfrost/vulkan/panvk_vX_physical_device.c
-index 90ed3daa229..9eb316fa1b6 100644
+index 483fb634a91fffe78c6d13c3e6c07b905fb635b0..86806e32928c6ee6aec6fd689854869a4a35319d 100644
 --- a/src/panfrost/vulkan/panvk_vX_physical_device.c
 +++ b/src/panfrost/vulkan/panvk_vX_physical_device.c
 @@ -28,6 +28,10 @@
  #include "pan_format.h"
  #include "pan_props.h"
- 
+
 +#ifndef PANVK_KBASE_RELEASE
 +#define PANVK_KBASE_RELEASE "dev"
 +#endif
@@ -32,15 +36,15 @@ index 90ed3daa229..9eb316fa1b6 100644
  /* We reserve one ubo for push constant, one for sysvals and one per-set for the
   * descriptor metadata  */
  #define RESERVED_UBO_COUNT                   6
-@@ -1414,7 +1418,8 @@
- 
+@@ -1482,7 +1486,8 @@
+
     snprintf(properties->driverName, VK_MAX_DRIVER_NAME_SIZE, "panvk");
     snprintf(properties->driverInfo, VK_MAX_DRIVER_INFO_SIZE,
 -            "Mesa " PACKAGE_VERSION MESA_GIT_SHA1);
 +            "PanVK-kbase " PANVK_KBASE_RELEASE " (Mesa " PACKAGE_VERSION
 +            MESA_GIT_SHA1 ")");
- 
-    /* VK_EXT_physical_device_drm */
-    if (device->drm.primary_rdev) {
+
+    if (instance->drirc.misc.enable_gs_xfb) {
+       properties->maxGeometryShaderInvocations = 32;
 --
 2.51.0

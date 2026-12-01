@@ -22,13 +22,17 @@ Tested GPU: Mali-G615 MC6 (Poco X6 Pro)
 Tested Kbase UAPI: CSF 1.21 / MediaTek
 Dependencies: csf-v11/076
 Generated-by: LLM
+
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 ---
 diff --git a/src/panfrost/vulkan/panvk_cmd_draw.h b/src/panfrost/vulkan/panvk_cmd_draw.h
-index eca1746..dc50e8b 100644
+index b8bceecdfc0977ceb1623fb511092f36213cf1e2..c8dc33d5de7177c04721ddac11a0632a9369831e 100644
 --- a/src/panfrost/vulkan/panvk_cmd_draw.h
 +++ b/src/panfrost/vulkan/panvk_cmd_draw.h
-@@ -340,7 +340,12 @@ panvk_viewport_z_coeffs(const struct vk_viewport_state *vp,
- 
+@@ -366,7 +366,12 @@ panvk_viewport_z_coeffs(const struct vk_viewport_state *vp,
+
        if (dz < 0.0f)
           dz = -dz;
 -      if (dz < PANVK_MIN_DEPTH_CLIP_RANGE) {

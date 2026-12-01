@@ -12,10 +12,13 @@ Source/Reference: https://github.com/wonderkast02/panvk-g720-kbase-csf
  kbase includes, new debug bit, enumerate function and hook switch taken.
 Tested GPU: none yet (compile-level).
 Tested Kbase UAPI: n/a.
-Mesa base range: 27.0.0-devel (pinned 13baeb70c066).
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Dependencies: 004 (panvk_physical_device_init_kbase).
 Validation test: vkEnumeratePhysicalDevices lists Mali on /dev/mali0,
  DRM path unchanged.
+
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
 
 diff --git a/src/panfrost/vulkan/panvk_instance.h b/src/panfrost/vulkan/panvk_instance.h
 --- a/src/panfrost/vulkan/panvk_instance.h
@@ -31,7 +34,7 @@ diff --git a/src/panfrost/vulkan/panvk_instance.h b/src/panfrost/vulkan/panvk_in
 diff --git a/src/panfrost/vulkan/panvk_instance.c b/src/panfrost/vulkan/panvk_instance.c
 --- a/src/panfrost/vulkan/panvk_instance.c
 +++ b/src/panfrost/vulkan/panvk_instance.c
-@@ -16,6 +16,12 @@
+@@ -16,5 +16,11 @@
  #include "util/os_misc.h"
  #include "util/u_call_once.h"
 
@@ -44,7 +47,7 @@ diff --git a/src/panfrost/vulkan/panvk_instance.c b/src/panfrost/vulkan/panvk_in
  #include "vk_alloc.h"
  #include "vk_log.h"
 
-@@ -54,6 +60,7 @@
+@@ -54,5 +60,6 @@
     {"no_extended_va_range", PANVK_DEBUG_NO_EXTENDED_VA_RANGE},
     {"hsr_prepass", PANVK_DEBUG_HSR_PREPASS},
     {"no_crc", PANVK_DEBUG_NO_CRC},

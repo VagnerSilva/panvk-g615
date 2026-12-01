@@ -32,6 +32,10 @@ readback). Arch: v10+ (the BC lowmem paths); the new checks in shared meta
 code are false on v6/v7/v9, where bc_raw_lazy and bc_raw_stale stay unset.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 ---
  src/panfrost/vulkan/panvk_image.c       | 20 ++++++-
  src/panfrost/vulkan/panvk_image.h       |  6 ++
@@ -39,10 +43,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  3 files changed, 90 insertions(+), 10 deletions(-)
 
 diff --git a/src/panfrost/vulkan/panvk_image.c b/src/panfrost/vulkan/panvk_image.c
-index efa3faa6..7bf98c5c 100644
+index e817a1a78a39b931fdf0aad84758b0ead0853e89..d8214568e960719f0c5edeab44584e94e181450b 100644
 --- a/src/panfrost/vulkan/panvk_image.c
 +++ b/src/panfrost/vulkan/panvk_image.c
-@@ -959,6 +959,7 @@ panvk_image_init(struct panvk_image *image,
+@@ -958,6 +958,7 @@ panvk_image_init(struct panvk_image *image,
     image->bc_no_raw = false;
     image->bc_raw_store = false;
     image->bc_raw_lazy = false;
@@ -53,7 +57,7 @@ index efa3faa6..7bf98c5c 100644
 @@ -2130,6 +2131,23 @@ out:
     simple_mtx_unlock(&bc_raw_lock);
  }
- 
+
 +/* csf-v11 225: a store read back from the spill file this many times stays
 + * resident for good. DXVK touches streamed textures (uploads per mip,
 + * relocation copies) in several command lists, so the old limit of 2
@@ -84,10 +88,10 @@ index efa3faa6..7bf98c5c 100644
              p_atomic_inc(&panvk_mem_stats.bc_pins);
           }
 diff --git a/src/panfrost/vulkan/panvk_image.h b/src/panfrost/vulkan/panvk_image.h
-index 0432d7aa..00114e43 100644
+index 1e2e6e2a0b4dae59cb720a6964a53a5c2b0596fb..66f76ce21163c9144b2ba05558829e9ff66e8949 100644
 --- a/src/panfrost/vulkan/panvk_image.h
 +++ b/src/panfrost/vulkan/panvk_image.h
-@@ -97,6 +97,12 @@ struct panvk_image {
+@@ -92,9 +92,15 @@ struct panvk_image {
      * (copy to memory, to a non-BC or differently shadowed image) is
      * skipped, logged, and switches the device to raw stores. */
     bool bc_raw_lazy;
@@ -97,23 +101,26 @@ index 0432d7aa..00114e43 100644
 +    * or skip) instead of decoding those blocks, until a raw write covers
 +    * the whole image again. */
 +   bool bc_raw_stale;
+
+    /* Whether this image is part of a WSI swapchain. */
+    bool wsi_swapchain_image;
  };
- 
+
  VK_DEFINE_NONDISP_HANDLE_CASTS(panvk_image, vk.base, VkImage,
 diff --git a/src/panfrost/vulkan/panvk_vX_cmd_meta.c b/src/panfrost/vulkan/panvk_vX_cmd_meta.c
-index c88e1ea6..a11537d1 100644
+index be0455ce7518723757993e8bf1cfd6a2778cbfaa..4343f86527428ef74b82181e824a54a3965c7636 100644
 --- a/src/panfrost/vulkan/panvk_vX_cmd_meta.c
 +++ b/src/panfrost/vulkan/panvk_vX_cmd_meta.c
-@@ -1567,6 +1567,8 @@ panvk_per_arch(device_bc_finish)(struct panvk_device *dev)
+@@ -1586,6 +1586,8 @@ panvk_per_arch(device_bc_finish)(struct panvk_device *dev)
     vk_meta_device_finish(&dev->vk, &dev->meta);
  }
- 
+
 +static void bc_raw_written(struct panvk_image *img, bool full);
 +
  /* csf-v11/201: make the raw blocks of a raw-store image resident for this
   * command buffer before any raw access. full: the access overwrites every
   * block (no read-back of a spilled store). False if that failed (the
-@@ -1793,6 +1795,7 @@ panvk_per_arch(CmdCopyMemoryToImageKHR)(
+@@ -1812,6 +1814,7 @@ panvk_per_arch(CmdCopyMemoryToImageKHR)(
        bool keep_raw = false;
        if (!bc_img->bc_no_raw &&
            bc_raw_use(cmdbuf, bc_img, true, bc_blocks_full(bc_img, blocks))) {
@@ -121,7 +128,7 @@ index c88e1ea6..a11537d1 100644
           if (fuse)
              keep_raw = true;
           else
-@@ -1927,11 +1930,46 @@ copy_memory_to_image_raw(
+@@ -1946,11 +1949,46 @@ copy_memory_to_image_raw(
  static void
  bc_raw_lazy_hit(struct panvk_device *dev, const char *what)
  {
@@ -171,12 +178,12 @@ index c88e1ea6..a11537d1 100644
 +   if (full && p_atomic_read(&img->bc_raw_stale))
 +      p_atomic_set(&img->bc_raw_stale, false);
  }
- 
+
  VKAPI_ATTR void VKAPI_CALL
-@@ -1946,8 +1984,9 @@ panvk_per_arch(CmdCopyImageToMemoryKHR)(
+@@ -1965,8 +2003,9 @@ panvk_per_arch(CmdCopyImageToMemoryKHR)(
        panvk_meta_copy_get_image_properties(img, false, false);
     struct panvk_cmd_meta_compute_save_ctx save = {0};
- 
+
 -   /* csf-v11/207: no raw blocks to read (PANVK_BC_RAW=lazy). */
 -   if (img->bc_raw_lazy) {
 +   /* csf-v11/207: no raw blocks to read (PANVK_BC_RAW=lazy), or (225)
@@ -185,10 +192,10 @@ index c88e1ea6..a11537d1 100644
        bc_raw_lazy_hit(dev, "copy to memory");
        return;
     }
-@@ -2313,6 +2352,20 @@ bc_copy_image_shadow(struct panvk_cmd_buffer *cmdbuf,
+@@ -2332,6 +2371,20 @@ bc_copy_image_shadow(struct panvk_cmd_buffer *cmdbuf,
        return;
     }
- 
+
 +   /* csf-v11 225: the destination's raw blocks (raw store or in-image raw
 +    * plane) are not written, so they no longer match its shadow. A later
 +    * raw read of them (a second DXVK relocation of the texture) decoded
@@ -206,10 +213,10 @@ index c88e1ea6..a11537d1 100644
     /* The source shadow was written by a transcode or copy dispatch. */
     bc_decode_barrier(cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                       VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
-@@ -2390,8 +2443,9 @@ cmd_copy_image(VkCommandBuffer commandBuffer,
+@@ -2409,8 +2462,9 @@ cmd_copy_image(VkCommandBuffer commandBuffer,
     VK_FROM_HANDLE(panvk_image, bc_dst, pCopyImageInfo->dstImage);
     VK_FROM_HANDLE(panvk_cmd_buffer, cmdbuf, commandBuffer);
- 
+
 -   /* csf-v11/207: a source without raw blocks (PANVK_BC_RAW=lazy). */
 -   if (bc_src->bc_raw_lazy) {
 +   /* csf-v11/207: a source without raw blocks (PANVK_BC_RAW=lazy), or
@@ -218,13 +225,13 @@ index c88e1ea6..a11537d1 100644
        if (bc_copy_shadow_ok(bc_src, bc_dst)) {
           bc_copy_image_shadow(cmdbuf, pCopyImageInfo);
        } else {
-@@ -2415,6 +2469,8 @@ cmd_copy_image(VkCommandBuffer commandBuffer,
+@@ -2434,6 +2488,8 @@ cmd_copy_image(VkCommandBuffer commandBuffer,
         (!bc_dst->bc_no_raw &&
          !bc_raw_use(cmdbuf, bc_dst, true, bc_blocks_full(bc_dst, blocks))))
        return;
 +   if (!bc_dst->bc_no_raw)
 +      bc_raw_written(bc_dst, bc_blocks_full(bc_dst, blocks));
- 
+
     if (bc_dst->bc_emul && bc_dst->bc_no_raw) {
        bc_copy_image_no_raw(cmdbuf, pCopyImageInfo);
 -- 

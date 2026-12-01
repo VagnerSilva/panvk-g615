@@ -12,29 +12,34 @@ On AUTO_VA VMs, let kbase pick the VA (no guard page) and skip the heap free.
 Purpose: make PANVK_DEBUG=trace work on kbase
 Tested GPU: Mali-G615 MC6 (Poco X6 Pro)
 Tested Kbase UAPI: CSF 1.21 (MediaTek)
-Mesa base range: 5a07217f034b (26.3.0-devel)
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Validation test: PanProbe with Mesa debug env (PANVK_DEBUG=trace)
 
 Generated-by: LLM
+
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 ---
 
+diff --git a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
 --- a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
 @@ -1352,7 +1352,9 @@
           pan_kmod_vm_bind(dev->kmod.vm, PAN_KMOD_VM_OP_MODE_IMMEDIATE, &op, 1);
        assert(!ret);
- 
+
 -      panvk_as_free(dev, subq->tracebuf.addr.dev, subq->tracebuf.size + pgsize);
 +      if (!(dev->kmod.vm->flags & PAN_KMOD_VM_FLAG_AUTO_VA))
 +         panvk_as_free(dev, subq->tracebuf.addr.dev,
 +                       subq->tracebuf.size + pgsize);
     }
- 
+
     if (subq->tracebuf.addr.host) {
 @@ -1450,14 +1452,19 @@
                            "Failed to CPU map tracebuf");
     }
- 
+
 -   /* Add a guard page. */
 +   /* Add a guard page.  kbase (AUTO_VA) assigns the VA itself and cannot map
 +    * at a caller-chosen address, so there is no guard page there. */
@@ -55,7 +60,7 @@ Generated-by: LLM
 +         return panvk_errorf(dev, VK_ERROR_OUT_OF_DEVICE_MEMORY,
 +                             "Failed to allocate virtual address for tracebuf");
 +   }
- 
+
     struct pan_kmod_vm_op vm_op = {
        .type = PAN_KMOD_VM_OP_TYPE_MAP,
 @@ -1476,12 +1483,13 @@
@@ -68,10 +73,10 @@ Generated-by: LLM
        return panvk_errorf(dev, VK_ERROR_OUT_OF_DEVICE_MEMORY,
                            "Failed to GPU map ringbuf BO");
     }
- 
+
 -   subq->tracebuf.addr.dev = dev_addr;
 +   subq->tracebuf.addr.dev = auto_va ? vm_op.va.start : dev_addr;
- 
+
     panvk_address_binding_report(dev, NULL, subq->tracebuf.addr.dev,
                                  subq->tracebuf.size,
 -- 

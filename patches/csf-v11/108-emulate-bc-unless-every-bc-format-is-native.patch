@@ -22,19 +22,22 @@ Purpose: expose textureCompressionBC on v9 G57 and v10 G610 (DXVK adapter select
 
 Tested GPU: Mali-G57 MC2 (Lenovo TB336FU, 0x90930010, PAN_ARCH 9 JM)
 Tested Kbase UAPI: JM 11.0
-Mesa base range: 5a07217f034b (26.3.0-devel)
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Validation test: deqp-vk via shim on G57: info.device_features textureCompressionBC 0 -> 1; api.info.format_properties.bc* 16/16 pass; texture.compressed BC fails match native ETC2-RGBA/ASTC fails on v9 (pre-existing v9 sampling issue)
 
 Generated-by: LLM
 
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 diff --git a/src/panfrost/vulkan/panvk_physical_device.c b/src/panfrost/vulkan/panvk_physical_device.c
-index 7aa9d6abea21198cfe9557895e52fc2bcb36356a..a56fe757f247cdda93223102e77f54c4be92f5d0 100644
+index 4683ccad51dd94ead9546b29d328239824201bf7..166a1a9d66e471c2c7263e94a9d58b6f5bc56244 100644
 --- a/src/panfrost/vulkan/panvk_physical_device.c
 +++ b/src/panfrost/vulkan/panvk_physical_device.c
-@@ -1839,12 +1839,26 @@ panvk_bc_emul_enabled(const struct panvk_physical_device *physical_device)
+@@ -1785,12 +1785,26 @@ panvk_bc_emul_enabled(const struct panvk_physical_device *physical_device)
     if (PANVK_DEBUG(NO_BC_EMUL))
        return false;
- 
+
 -   const struct pan_format fmt =
 -      physical_device->formats.all[PIPE_FORMAT_DXT1_RGBA];
 +   /* Emulate unless every BC format is native. Some v9/v10 kbase GPUs
@@ -49,7 +52,7 @@ index 7aa9d6abea21198cfe9557895e52fc2bcb36356a..a56fe757f247cdda93223102e77f54c4
 +   };
     uint32_t supported_compr_fmts =
        pan_query_compressed_formats(&physical_device->kmod.dev->props);
- 
+
 -   return !(BITFIELD_BIT(fmt.texfeat_bit) & supported_compr_fmts);
 +   for (unsigned i = 0; i < ARRAY_SIZE(bc_fmts); i++) {
 +      const struct pan_format fmt = physical_device->formats.all[bc_fmts[i]];
@@ -59,12 +62,12 @@ index 7aa9d6abea21198cfe9557895e52fc2bcb36356a..a56fe757f247cdda93223102e77f54c4
 +
 +   return false;
  }
- 
+
  static VkFormatFeatureFlags2
-@@ -1856,10 +1870,8 @@ get_image_plane_format_features(struct panvk_physical_device *physical_device,
+@@ -1802,10 +1816,8 @@ get_image_plane_format_features(struct panvk_physical_device *physical_device,
     const struct pan_format fmt = physical_device->formats.all[pfmt];
     unsigned arch = pan_arch(physical_device->kmod.dev->props.gpu_id);
- 
+
 -   if (panvk_format_is_bc(format)) {
 -      if (!panvk_bc_emul_enabled(physical_device))
 -         return 0;

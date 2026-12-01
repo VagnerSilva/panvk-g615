@@ -27,13 +27,17 @@ and counted its primitives (only the raster launch was predicated).
 The chunk loop now zeroes the vertex/instance counts of the copied draw
 when the predicate fails: the loops run once to hand the arena over,
 nothing is lowered and primitives generated stays unchanged.
+
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 ---
  src/panfrost/libpan/draw_helper.cl          | 33 ++++++++
  src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c | 92 ++++++++++++++++++++-
  2 files changed, 121 insertions(+), 4 deletions(-)
 
 diff --git a/src/panfrost/libpan/draw_helper.cl b/src/panfrost/libpan/draw_helper.cl
-index c9dc7a9..9c7bb5a 100644
+index 86fc6cb50fa859f71534646f0bd9a847942c6baf..45613693d48e437d93e94b0262337efc7a763985 100644
 --- a/src/panfrost/libpan/draw_helper.cl
 +++ b/src/panfrost/libpan/draw_helper.cl
 @@ -210,6 +210,7 @@ panlib_tess_step(global struct panlib_tess_draw *t, global uint32_t *tcs_stat)
@@ -47,7 +51,7 @@ index c9dc7a9..9c7bb5a 100644
 @@ -551,6 +552,38 @@ panlib_chunk_step(global struct panlib_chunk_draw *c)
     }
  }
- 
+
 +/* One chunk of a triangle fan as 32-bit indices: the hub element, then the
 + * count - 1 elements from first. Without an index buffer (index_size 0) the
 + * element numbers are the indices. Elements past the buffer read as 0.
@@ -81,16 +85,16 @@ index c9dc7a9..9c7bb5a 100644
 +}
 +
  #define XFB_WG 256
- 
+
  static uint32_t
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-index d01faed..b0d1156 100644
+index 9b4cc309d329fcf69d51e6f34e2baf9d0b3b866f..ee8d27ff1473a0caa0f069be425122715f6d9455 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-@@ -5508,6 +5508,24 @@ gpu_prerast_chunk_loop(struct panvk_cmd_buffer *cmdbuf,
+@@ -5966,6 +5966,24 @@ gpu_prerast_chunk_loop(struct panvk_cmd_buffer *cmdbuf,
                        indirect ? draw->indirect.draw_index : 0);
     cs_wait_slots(b, dev->csf.sb.all_iters_mask);
- 
+
 +   /* A draw conditional rendering skips plans no vertex: no lowering, XFB or
 +    * primitives generated. Both loops still run once to hand the arena over.
 +    */
@@ -112,10 +116,10 @@ index d01faed..b0d1156 100644
     /* No C-level exit from a cs_while body, it would leave the block open.
      * Allocation failures are recorded on the command buffer instead. */
     bool ok = true;
-@@ -5593,6 +5611,59 @@ gpu_prerast_chunk_loop(struct panvk_cmd_buffer *cmdbuf,
+@@ -6051,6 +6069,59 @@ gpu_prerast_chunk_loop(struct panvk_cmd_buffer *cmdbuf,
        vk_command_buffer_set_error(&cmdbuf->vk, VK_ERROR_OUT_OF_DEVICE_MEMORY);
  }
- 
+
 +/* A triangle fan over the arena, as indexed fans of the hub and the next
 + * window of vertices. Windows share one vertex, so each API triangle is drawn
 + * once with its own vertices, winding and primitive ID. The 32-bit chunk
@@ -172,10 +176,10 @@ index d01faed..b0d1156 100644
  /* Returns true if the draw was split into draws that fit the arena. */
  static bool
  gpu_prerast_split(struct panvk_cmd_buffer *cmdbuf,
-@@ -5622,12 +5693,20 @@ gpu_prerast_split(struct panvk_cmd_buffer *cmdbuf,
+@@ -6078,12 +6149,20 @@ gpu_prerast_split(struct panvk_cmd_buffer *cmdbuf,
     if (draw->prim == MESA_PRIM_PATCHES)
        return false;
- 
+
 +   /* The chunk loop caps the instances of the other topologies. */
 +   const bool fan = draw->prim == MESA_PRIM_TRIANGLE_FAN;
 +   const bool fan_insts =
@@ -186,7 +190,7 @@ index d01faed..b0d1156 100644
 +   if ((uint64_t)draw->vertex.count * draw->instance.count <= max_verts &&
 +       !fan_insts)
        return false;
- 
+
     if (draw->vertex.count <= max_verts) {
 -      const uint32_t step = max_verts / draw->vertex.count;
 +      const uint32_t step =
@@ -195,23 +199,14 @@ index d01faed..b0d1156 100644
        for (uint32_t i = 0; i < draw->instance.count; i += step) {
           chunk.instance.base = draw->instance.base + i;
           chunk.instance.count = MIN2(step, draw->instance.count - i);
-@@ -5636,9 +5715,14 @@ gpu_prerast_split(struct panvk_cmd_buffer *cmdbuf,
+@@ -6092,6 +6171,10 @@ gpu_prerast_split(struct panvk_cmd_buffer *cmdbuf,
        return true;
     }
- 
+
 +   if (fan && !(draw->index.index_size && draw->index.restart_enable) &&
 +       max_verts >= 3)
 +      return gpu_prerast_split_fan(cmdbuf, draw, max_verts);
 +
     if (!gpu_prerast_chunkable(draw->prim)) {
--      /* ponytail: fans are not split by vertex range, the kernels need a
--       * first-vertex input for that.
-+      /* ponytail: a restart index starts a new fan hub, which this CPU
-+       * split cannot see. Indexed fans with restart over the arena are
-+       * not split.
-        */
        if (!gpu_prerast_needed(cmdbuf, draw))
           return false;
--- 
-2.56.0
-

@@ -6,33 +6,36 @@ Purpose: Yield the CPU while waiting for GPU query availability; biblioklept
 Source/Reference: local fix, work/mesa cf68902b6fb
 Tested GPU: Mali-G615 MC6 (0xb8a31030, PAN_ARCH 11)
 Tested Kbase UAPI: 1.21
-Mesa base range: 5a07217f034b3e50d8c7c7794f97a2df1742613b
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Dependencies: csf-v11/048
 Validation test: integrated build NINJA_RC=0; pipeline statistics smoke 12/12 (not isolated)
 
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 diff --git a/src/panfrost/vulkan/panvk_vX_query_pool.c b/src/panfrost/vulkan/panvk_vX_query_pool.c
-index 65db1d4ef1a..e85e3e83bf5 100644
+index 65db1d4ef1a111bd731b4b57180116b7beebbc31..e85e3e83bf5ec83f2392ab4e819dcd5c6bdc9a0b 100644
 --- a/src/panfrost/vulkan/panvk_vX_query_pool.c
 +++ b/src/panfrost/vulkan/panvk_vX_query_pool.c
 @@ -5,6 +5,7 @@
   */
- 
+
  #include "util/macros.h"
 +#include "util/os_time.h"
  #include "vk_log.h"
- 
+
  #include "pan_props.h"
 @@ -157,14 +158,31 @@ panvk_query_wait_for_available(struct panvk_device *dev,
                                 struct panvk_query_pool *pool, uint32_t query)
  {
     int64_t abs_timeout_ns = os_time_get_absolute_timeout(PANVK_QUERY_TIMEOUT);
 +   int64_t now;
- 
+
 -   while (os_time_get_nano() < abs_timeout_ns) {
 +   while ((now = os_time_get_nano()) < abs_timeout_ns) {
        if (panvk_query_is_available(pool, query))
           return VK_SUCCESS;
- 
+
        VkResult status = vk_device_check_status(&dev->vk);
        if (status != VK_SUCCESS)
           return status;
@@ -53,5 +56,5 @@ index 65db1d4ef1a..e85e3e83bf5 100644
 +#endif
 +      os_time_sleep(MAX2(step_ns / 1000, 1));
     }
- 
+
     return vk_device_set_lost(&dev->vk, "query timeout");

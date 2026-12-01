@@ -15,10 +15,13 @@ Source/Reference: plan sec.6.1 + G52 lesson; upstream files
  patches/app-loader/files/.
 Tested GPU: none yet (Gate A static check after rebuild).
 Tested Kbase UAPI: n/a.
-Mesa base range: 26.3.0-devel (pinned 5a07217f).
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Dependencies: none.
 Validation test: scripts/validate-binary.sh --abi android asserts all
  three ICD exports visible and HMI still present.
+
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
 
 diff --git a/src/vulkan/meson.build b/src/vulkan/meson.build
 --- a/src/vulkan/meson.build

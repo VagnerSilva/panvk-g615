@@ -18,19 +18,23 @@ upgrade path is KBASE_IOCTL_MEM_COMMIT on first gpu_prerast use.
 Purpose: restore the first gpu_prerast draw's output on kbase
 Tested GPU: Mali-G615 MC6 (Poco X6 Pro)
 Tested Kbase UAPI: CSF 1.21 (MediaTek)
-Mesa base range: 5a07217f034b (26.3.0-devel)
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Validation test: PanProbe autorun (gs_viewport_depth A/B/C, vs_viewport_index, depth_bounds), CTS geometry/clipping/viewport + memory/sync
 
 Generated-by: LLM
+
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 ---
 
 diff --git a/src/panfrost/vulkan/panvk_vX_device.c b/src/panfrost/vulkan/panvk_vX_device.c
-index 6fd68e513f4..17b398789e8 100644
+index 1d46dcf92d717b91b44f50490e9ebbef57621206..8b66c938b909e9b7c762f4db79bf105eb7e3e435 100644
 --- a/src/panfrost/vulkan/panvk_vX_device.c
 +++ b/src/panfrost/vulkan/panvk_vX_device.c
 @@ -132,17 +132,17 @@
  }
- 
+
  #if PAN_ARCH >= 10
 -/* Only GS, tessellation, XFB, polygon-mode and VS-store draws touch the
 - * gpu_prerast arenas, and many apps (DXVK D3D9 games) never issue one.  Let
@@ -51,7 +55,7 @@ index 6fd68e513f4..17b398789e8 100644
 -       PAN_KMOD_BO_FLAG_ALLOC_ON_FAULT);
 +      panvk_device_adjust_bo_flags(dev, PAN_KMOD_BO_FLAG_WB_MMAP);
     struct panvk_priv_bo *bo;
- 
+
     if (panvk_priv_bo_create(dev, size, flags, VK_SYSTEM_ALLOCATION_SCOPE_DEVICE,
 --
 2.51.0

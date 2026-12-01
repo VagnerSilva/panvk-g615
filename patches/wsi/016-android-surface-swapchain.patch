@@ -11,28 +11,35 @@ Purpose: Advertise VK_KHR_android_surface, implement
 Source/Reference: G615 beta.2 P6-P8.
 Tested GPU: Poco X6 Pro / G615.
 Tested Kbase UAPI: CSF 1.21.
-Mesa base range: 26.3.0-devel (pinned 5a07217f).
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Dependencies: kbase-common/006, android/015.
 Validation test: loader APK Gate H vkCreateAndroidSurfaceKHR + 300 present.
 
-diff --git a/src/panfrost/vulkan/panvk_instance.h b/src/panfrost/vulkan/panvk_instance.h
---- a/src/panfrost/vulkan/panvk_instance.h
-+++ b/src/panfrost/vulkan/panvk_instance.h
-@@ -43,7 +43,8 @@
- #if defined(VK_USE_PLATFORM_WAYLAND_KHR) || \
-     defined(VK_USE_PLATFORM_XCB_KHR) || \
-     defined(VK_USE_PLATFORM_XLIB_KHR) || \
--    defined(VK_USE_PLATFORM_DISPLAY_KHR)
-+    defined(VK_USE_PLATFORM_DISPLAY_KHR) || \
-+    defined(VK_USE_PLATFORM_ANDROID_KHR)
- #define PANVK_USE_WSI_PLATFORM
- #endif
- 
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
 
+diff --git a/src/android_stub/nativewindow_stub.cpp b/src/android_stub/nativewindow_stub.cpp
+index 277b5d54f77ac1bb612d349231cd34c3787345f8..75198bd55cbd0860ea7d6981af8602c6800eecb2 100644
+--- a/src/android_stub/nativewindow_stub.cpp
++++ b/src/android_stub/nativewindow_stub.cpp
+@@ -108,4 +108,12 @@ ANativeWindow_setSharedBufferMode(ANativeWindow *window,
+ {
+    return 0;
+ }
++
++int32_t ANativeWindow_getWidth(ANativeWindow *window) { return 0; }
++int32_t ANativeWindow_getHeight(ANativeWindow *window) { return 0; }
++int32_t ANativeWindow_setBuffersGeometry(ANativeWindow *window, int32_t width, int32_t height, int32_t format) { return 0; }
++int32_t ANativeWindow_lock(ANativeWindow *window, ANativeWindow_Buffer *outBuffer, ARect *inOutDirtyBounds) { return 0; }
++int32_t ANativeWindow_unlockAndPost(ANativeWindow *window) { return 0; }
++int32_t AHardwareBuffer_lock(AHardwareBuffer *buffer, uint64_t usage, int32_t fence, const ARect *rect, void **outVirtualAddress) { return 0; }
++int32_t AHardwareBuffer_unlock(AHardwareBuffer *buffer, int32_t *fence) { return 0; }
+ }
 diff --git a/src/panfrost/vulkan/panvk_instance.c b/src/panfrost/vulkan/panvk_instance.c
+index de0102af36964ebd87872e8d2e32d71dc73e1d67..5781fa60b990c17e7b48cc4c9c0348c45d3ecada 100644
 --- a/src/panfrost/vulkan/panvk_instance.c
 +++ b/src/panfrost/vulkan/panvk_instance.c
-@@ -129,6 +129,9 @@
+@@ -129,6 +129,9 @@ static const struct vk_instance_extension_table panvk_instance_extensions = {
  #ifdef VK_USE_PLATFORM_XLIB_KHR
     .KHR_xlib_surface = true,
  #endif
@@ -42,14 +49,27 @@ diff --git a/src/panfrost/vulkan/panvk_instance.c b/src/panfrost/vulkan/panvk_in
  #ifdef VK_USE_PLATFORM_XLIB_XRANDR_EXT
     .EXT_acquire_xlib_display = true,
  #endif
-
+diff --git a/src/panfrost/vulkan/panvk_instance.h b/src/panfrost/vulkan/panvk_instance.h
+index ecbbb27af78250cc2a9fd018933c4bd7e19b45fc..a1df774d12b916da07c357c6ba78f576009bf5cd 100644
+--- a/src/panfrost/vulkan/panvk_instance.h
++++ b/src/panfrost/vulkan/panvk_instance.h
+@@ -43,6 +43,7 @@ extern uint64_t panvk_debug;
+ #if defined(VK_USE_PLATFORM_WAYLAND_KHR) || \
+     defined(VK_USE_PLATFORM_XCB_KHR) || \
+     defined(VK_USE_PLATFORM_XLIB_KHR) || \
+-    defined(VK_USE_PLATFORM_DISPLAY_KHR)
++    defined(VK_USE_PLATFORM_DISPLAY_KHR) || \
++    defined(VK_USE_PLATFORM_ANDROID_KHR)
+ #define PANVK_USE_WSI_PLATFORM
+ #endif
 diff --git a/src/panfrost/vulkan/panvk_wsi.c b/src/panfrost/vulkan/panvk_wsi.c
+index 82fa0c1bc346790fc14aa165c0feeeb51ee96a5c..c048093a4a912cb616dc3b3d695b60553ce57752 100644
 --- a/src/panfrost/vulkan/panvk_wsi.c
 +++ b/src/panfrost/vulkan/panvk_wsi.c
-@@ -47,6 +47,451 @@
+@@ -47,6 +47,451 @@ panvk_can_present_on_device(VkPhysicalDevice pdevice, int fd)
     return match;
  }
- 
+
 +#ifdef VK_USE_PLATFORM_ANDROID_KHR
 +#include <android/native_window.h>
 +#include <android/hardware_buffer.h>
@@ -498,23 +518,22 @@ diff --git a/src/panfrost/vulkan/panvk_wsi.c b/src/panfrost/vulkan/panvk_wsi.c
  VkResult
  panvk_wsi_init(struct panvk_physical_device *physical_device)
  {
-@@ -106,6 +551,10 @@
- 
+@@ -106,5 +551,9 @@ panvk_wsi_init(struct panvk_physical_device *physical_device)
+
     physical_device->vk.wsi_device = &physical_device->wsi_device;
- 
+
 +#ifdef VK_USE_PLATFORM_ANDROID_KHR
 +   physical_device->wsi_device.wsi[VK_ICD_WSI_PLATFORM_ANDROID] = &panvk_android_wsi_interface;
 +#endif
 +
     return VK_SUCCESS;
  }
- 
-
 diff --git a/src/vulkan/wsi/wsi_common.c b/src/vulkan/wsi/wsi_common.c
+index 0a261f2a87d5372fd8f0bee09dac96e44238c78c..23cc7357f3b1fc23ca4a9db35af6d7a588bc99e1 100644
 --- a/src/vulkan/wsi/wsi_common.c
 +++ b/src/vulkan/wsi/wsi_common.c
-@@ -23,6 +23,9 @@
- 
+@@ -24,6 +24,9 @@
+ #include "c11/time.h"
  #include "wsi_common_private.h"
  #include "wsi_common_entrypoints.h"
 +#ifdef VK_USE_PLATFORM_ANDROID_KHR
@@ -523,7 +542,7 @@ diff --git a/src/vulkan/wsi/wsi_common.c b/src/vulkan/wsi/wsi_common.c
  #include "util/u_debug.h"
  #include "util/macros.h"
  #include "util/os_file.h"
-@@ -390,6 +393,13 @@
+@@ -391,6 +394,13 @@ wsi_DestroySurfaceKHR(VkInstance _instance,
        return;
     }
  #endif
@@ -534,23 +553,6 @@ diff --git a/src/vulkan/wsi/wsi_common.c b/src/vulkan/wsi/wsi_common.c
 +         ANativeWindow_release(android_surface->window);
 +   }
 +#endif
- 
-    vk_free2(&instance->alloc, pAllocator, surface);
- }
 
-diff --git a/src/android_stub/nativewindow_stub.cpp b/src/android_stub/nativewindow_stub.cpp
---- a/src/android_stub/nativewindow_stub.cpp
-+++ b/src/android_stub/nativewindow_stub.cpp
-@@ -108,4 +108,12 @@
- {
-    return 0;
- }
-+
-+int32_t ANativeWindow_getWidth(ANativeWindow *window) { return 0; }
-+int32_t ANativeWindow_getHeight(ANativeWindow *window) { return 0; }
-+int32_t ANativeWindow_setBuffersGeometry(ANativeWindow *window, int32_t width, int32_t height, int32_t format) { return 0; }
-+int32_t ANativeWindow_lock(ANativeWindow *window, ANativeWindow_Buffer *outBuffer, ARect *inOutDirtyBounds) { return 0; }
-+int32_t ANativeWindow_unlockAndPost(ANativeWindow *window) { return 0; }
-+int32_t AHardwareBuffer_lock(AHardwareBuffer *buffer, uint64_t usage, int32_t fence, const ARect *rect, void **outVirtualAddress) { return 0; }
-+int32_t AHardwareBuffer_unlock(AHardwareBuffer *buffer, int32_t *fence) { return 0; }
+    vk_free2(&instance->alloc, pAllocator, surface);
  }

@@ -6,15 +6,18 @@ Purpose: TBD; biblioklept
 Source/Reference: TBD, work/mesa b23f1549414
 Tested GPU: Mali-G615 MC6 (0xb8a31030, PAN_ARCH 11)
 Tested Kbase UAPI: 1.21
-Mesa base range: 5a07217f034b3e50d8c7c7794f97a2df1742613b
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Dependencies: csf-v11/059
 Validation test: TBD
 
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 diff --git a/src/panfrost/vulkan/panvk_vX_physical_device.c b/src/panfrost/vulkan/panvk_vX_physical_device.c
-index f51d215217d..3df5506c693 100644
+index 19b2c587333bda5f0bf3fbbeba2ced22521e89df..d738a48c6ab5cceaf440f153df33caedb9ee42e6 100644
 --- a/src/panfrost/vulkan/panvk_vX_physical_device.c
 +++ b/src/panfrost/vulkan/panvk_vX_physical_device.c
-@@ -1006,8 +1006,7 @@ panvk_per_arch(get_physical_device_properties)(
+@@ -1015,8 +1015,7 @@ panvk_per_arch(get_physical_device_properties)(
        .minTexelBufferOffsetAlignment = 16,
        /* Always aligned on a uniform slot (vec4). */
        .minUniformBufferOffsetAlignment = 16,
@@ -25,10 +28,10 @@ index f51d215217d..3df5506c693 100644
        .minTexelOffset = -8,
        .maxTexelOffset = 7,
 diff --git a/src/panfrost/vulkan/panvk_vX_shader.c b/src/panfrost/vulkan/panvk_vX_shader.c
-index ebfe1149b55..618228c33ec 100644
+index 31f3d1a60bbf0edc4a8da80ad9ecaab9c3c96579..dcff5baf48e8b27ebc88c65c3fc0ca73aa894caf 100644
 --- a/src/panfrost/vulkan/panvk_vX_shader.c
 +++ b/src/panfrost/vulkan/panvk_vX_shader.c
-@@ -398,7 +398,7 @@ panvk_get_spirv_options(UNUSED struct vk_physical_device *vk_pdev,
+@@ -491,7 +491,7 @@ panvk_get_spirv_options(UNUSED struct vk_physical_device *vk_pdev,
        .phys_ssbo_addr_format = nir_address_format_64bit_global,
        .shared_addr_format = nir_address_format_32bit_offset,
        .min_ubo_alignment = 16,

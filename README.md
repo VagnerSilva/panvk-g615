@@ -84,6 +84,9 @@ Use [`tests/README.md`](tests/README.md) for bounded device tests. Existing rele
 
 ## Building
 
+For behavior-preserving Mesa rebases, see the
+[migration guide and validated 2026-11-30 baseline](docs/MESA-MIGRATION.md).
+
 Run the following only in a disposable workspace: `fetch-mesa.sh` can reset its Mesa checkout.
 
 ```sh

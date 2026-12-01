@@ -19,12 +19,16 @@ FS still writes SampleMask then, so the DCD must describe that shader
 is kept for series stability.
 
 Generated-by: LLM
+
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 ---
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-index 0f04c60..a921271 100644
+index f4a5e4a6627bbb650695889c6fd8fe620969c3a4..c3c5bcd8aaa493db68a7d9655ee8fbae6ea7ace7 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-@@ -2628,11 +2628,11 @@ build_dcd_flags(struct panvk_cmd_buffer *cmdbuf,
+@@ -2908,11 +2908,11 @@ build_dcd_flags(struct panvk_cmd_buffer *cmdbuf,
     uint8_t rt_mask = cmdbuf->state.gfx.render.bound_attachments &
                       MESA_VK_RP_ATTACHMENT_ANY_COLOR_BITS;
     /* Must match the ds.enable sysval in cmd_prepare_draw_sysvals. */
@@ -38,13 +42,13 @@ index 0f04c60..a921271 100644
 +                (cmdbuf->state.gfx.render.bound_attachments &
 +                 MESA_VK_RP_ATTACHMENT_DEPTH_BIT);
 +   bool z_read = fs && (z_attachment_read(fs, &dyns->ial) || db_on);
- 
+
     if (fs) {
        out->rt_written = color_attachment_written_mask(fs, &dyns->cal);
-@@ -2694,6 +2694,18 @@ build_dcd_flags(struct panvk_cmd_buffer *cmdbuf,
+@@ -2974,5 +2974,17 @@ build_dcd_flags(struct panvk_cmd_buffer *cmdbuf,
              pan_earlyzs_get(fs->fs.earlyzs_lut, writes_zs || oq,
                              alpha_to_coverage, zs_always_passes, zs_read);
- 
+
 +         /* EarlyFragmentTests forces an early ZS update, which would let the
 +          * emulated test read the fragment's own depth and keep the ZS
 +          * writes of samples outside the bounds. Test early, update after
@@ -59,12 +63,12 @@ index 0f04c60..a921271 100644
 +
           cfg.pixel_kill_operation = (enum mali_pixel_kill)out->earlyzs.kill;
           cfg.zs_update_operation = (enum mali_pixel_kill)out->earlyzs.update;
- 
+
 diff --git a/src/panfrost/vulkan/panvk_shader.h b/src/panfrost/vulkan/panvk_shader.h
-index 10ca9f5..0a7e06e 100644
+index fed171d1701162905095ea57b9198a987887d4f3..14faea3fffaf4a63fa23362e1172289627bc9670 100644
 --- a/src/panfrost/vulkan/panvk_shader.h
 +++ b/src/panfrost/vulkan/panvk_shader.h
-@@ -419,6 +419,8 @@ struct panvk_shader_variant {
+@@ -447,6 +447,8 @@ struct panvk_shader_variant {
           bool tile_image_z_read;
           bool tile_image_s_read;
           bool depth_bounds;
@@ -74,10 +78,10 @@ index 10ca9f5..0a7e06e 100644
           bool depth_bounds_only;
        } fs;
 diff --git a/src/panfrost/vulkan/panvk_vX_shader.c b/src/panfrost/vulkan/panvk_vX_shader.c
-index eb2f0ea..c7aee28 100644
+index b75d9d2d8779940050b3cc2f23aad4345b62f200..722e0a96791c3f10bd90243cfa9a9480f5e13857 100644
 --- a/src/panfrost/vulkan/panvk_vX_shader.c
 +++ b/src/panfrost/vulkan/panvk_vX_shader.c
-@@ -2343,8 +2343,9 @@ panvk_depth_bounds_lowered(const struct vk_features *features,
+@@ -2436,8 +2436,9 @@ panvk_depth_bounds_lowered(const struct vk_features *features,
  /* Clears the SampleMask bit of every sample whose stored depth is
   * outside [min, max]. The draw makes the depth read and the late ZS update
   * effective only while the test is enabled (see build_dcd_flags).
@@ -88,16 +92,16 @@ index eb2f0ea..c7aee28 100644
  panvk_lower_depth_bounds(nir_shader *nir)
  {
     nir_function_impl *impl = nir_shader_get_entrypoint(nir);
-@@ -2414,6 +2415,7 @@ panvk_lower_depth_bounds(nir_shader *nir)
- 
+@@ -2507,5 +2508,6 @@ panvk_lower_depth_bounds(nir_shader *nir)
+
     nir->info.outputs_written |= BITFIELD64_BIT(FRAG_RESULT_SAMPLE_MASK);
     nir_progress(true, impl, nir_metadata_none);
 +   return app_mask != NULL;
  }
  #endif
- 
-@@ -3826,7 +3828,7 @@ panvk_compile_shader(struct panvk_device *dev,
- 
+
+@@ -4063,7 +4065,7 @@ panvk_compile_shader(struct panvk_device *dev,
+
  #if PAN_ARCH >= 10
        if (panvk_depth_bounds_lowered(&dev->vk.enabled_features, state)) {
 -         panvk_lower_depth_bounds(nir);
@@ -105,23 +109,23 @@ index eb2f0ea..c7aee28 100644
           variant->fs.depth_bounds = true;
        }
  #endif
-@@ -4205,6 +4207,8 @@ panvk_deserialize_shader_variant(struct vk_device *vk_dev,
+@@ -4426,6 +4428,8 @@ panvk_deserialize_shader_variant(struct vk_device *vk_dev,
                        sizeof(shader->fs.tile_image_s_read));
        blob_copy_bytes(blob, &shader->fs.depth_bounds,
                        sizeof(shader->fs.depth_bounds));
 +      blob_copy_bytes(blob, &shader->fs.depth_bounds_app_mask,
 +                      sizeof(shader->fs.depth_bounds_app_mask));
        break;
- 
+
     default:
-@@ -4374,6 +4378,8 @@ panvk_shader_serialize_variant(struct vk_device *vk_dev,
+@@ -4601,6 +4605,8 @@ panvk_shader_serialize_variant(struct vk_device *vk_dev,
                         sizeof(shader->fs.tile_image_s_read));
        blob_write_bytes(blob, &shader->fs.depth_bounds,
                         sizeof(shader->fs.depth_bounds));
 +      blob_write_bytes(blob, &shader->fs.depth_bounds_app_mask,
 +                       sizeof(shader->fs.depth_bounds_app_mask));
        break;
- 
+
     default:
 -- 
 2.45.0

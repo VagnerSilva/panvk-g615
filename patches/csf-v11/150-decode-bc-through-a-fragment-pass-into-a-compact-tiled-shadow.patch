@@ -48,10 +48,14 @@ Cache-friendly sampling (1:1, 4 taps) stays filter bound at ~0.49 ms.
 
 Tested GPU: Mali-G615 MC6 (0xb8a31030, PAN_ARCH 11)
 Tested Kbase UAPI: 1.21
-Mesa base range: 5a07217f034b3e50d8c7c7794f97a2df1742613b
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Dependencies: csf-v11/022, csf-v11/108
 Validation test: tests/dxvk/vulkan/bc/bc_decode.c + bc_verify.py
  (16/16, BC_BC6U_TOL=0.0157; default, bc_compute and bc_wide), device/bc-perf.c
+
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 ---
 diff --git a/src/panfrost/vulkan/bc/gen_spv.sh b/src/panfrost/vulkan/bc/gen_spv.sh
 new file mode 100644
@@ -77,14 +81,14 @@ index 1fb54c066369643783631e94d9535ddba7b1a359..8644ec21c94a39b355ce0a534a2e5aee
 @@ -2,7 +2,12 @@
  #extension GL_EXT_buffer_reference : require
  #extension GL_EXT_buffer_reference_uvec2 : require
- 
+
 +#ifdef PANVK_BC_FS
 +/* Fragment variant (-DPANVK_BC_FS -S frag): decode into a colour attachment. */
 +layout(location = 0) out vec4 o_color;
 +#else
  layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 +#endif
- 
+
  layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer InBuf {
      uint data[];
 @@ -24,6 +29,8 @@ layout(push_constant) uniform Registers
@@ -94,7 +98,7 @@ index 1fb54c066369643783631e94d9535ddba7b1a359..8644ec21c94a39b355ce0a534a2e5aee
 +    int x0;
 +    int y0;
  } registers;
- 
+
  /* Copyright (c) 2020-2024 Hans-Kristian Arntzen
 @@ -791,12 +798,20 @@ DecodedInterpolation decode_bc6_mode30(uvec4 payload, int linear_pixel, int part
  void main()
@@ -110,11 +114,11 @@ index 1fb54c066369643783631e94d9535ddba7b1a359..8644ec21c94a39b355ce0a534a2e5aee
      int x = int(gl_GlobalInvocationID.x);
      int y = int(gl_GlobalInvocationID.y);
      int z = int(gl_GlobalInvocationID.z);
- 
+
      if (x >= registers.width || y >= registers.height || z >= registers.depth)
          return;
 +#endif
- 
+
      ivec2 pixel_coord = ivec2(x, y) % 4;
      int linear_pixel = 4 * pixel_coord.y + pixel_coord.x;
 @@ -890,6 +905,10 @@ void main()
@@ -7717,14 +7721,14 @@ index 3ce588ee1c92bb3e977ed9eae8550bb7eb811733..dd86dbad5dc785b3e8df250790ebd47c
 @@ -2,7 +2,12 @@
  #extension GL_EXT_buffer_reference : require
  #extension GL_EXT_buffer_reference_uvec2 : require
- 
+
 +#ifdef PANVK_BC_FS
 +/* Fragment variant (-DPANVK_BC_FS -S frag): decode into a colour attachment. */
 +layout(location = 0) out vec4 o_color;
 +#else
  layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 +#endif
- 
+
  layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer InBuf {
      uint data[];
 @@ -24,6 +29,8 @@ layout(push_constant) uniform Registers
@@ -7734,7 +7738,7 @@ index 3ce588ee1c92bb3e977ed9eae8550bb7eb811733..dd86dbad5dc785b3e8df250790ebd47c
 +    int x0;
 +    int y0;
  } registers;
- 
+
  /* Copyright (c) 2020-2024 Hans-Kristian Arntzen
 @@ -618,12 +625,20 @@ uvec4 interpolate_endpoint(DecodedInterpolation interp)
  void main()
@@ -7750,17 +7754,17 @@ index 3ce588ee1c92bb3e977ed9eae8550bb7eb811733..dd86dbad5dc785b3e8df250790ebd47c
      int x = int(gl_GlobalInvocationID.x);
      int y = int(gl_GlobalInvocationID.y);
      int z = int(gl_GlobalInvocationID.z);
- 
+
      if (x >= registers.width || y >= registers.height || z >= registers.depth)
          return;
 +#endif
- 
+
      ivec2 pixel_coord = ivec2(x, y) % 4;
      int linear_pixel = 4 * pixel_coord.y + pixel_coord.x;
 @@ -681,5 +696,9 @@ void main()
      uvec4 rgba_result = interpolate_endpoint(interp);
      vec4 decompressed_color = rgba_result / 255.0;
- 
+
 +#ifdef PANVK_BC_FS
 +    o_color = decompressed_color;
 +#else
@@ -11904,14 +11908,14 @@ index 60b4d2aaea5bf372144d5c26eb8ad87f6fa12629..bb884c9be7261e90b020ba6a4a155432
 @@ -2,7 +2,12 @@
  #extension GL_EXT_buffer_reference : require
  #extension GL_EXT_buffer_reference_uvec2 : require
- 
+
 +#ifdef PANVK_BC_FS
 +/* Fragment variant (-DPANVK_BC_FS -S frag): decode into a colour attachment. */
 +layout(location = 0) out vec4 o_color;
 +#else
  layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 +#endif
- 
+
  layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer InBuf {
      uint data[];
 @@ -24,6 +29,8 @@ layout(push_constant) uniform Registers
@@ -11921,7 +11925,7 @@ index 60b4d2aaea5bf372144d5c26eb8ad87f6fa12629..bb884c9be7261e90b020ba6a4a155432
 +    int x0;
 +    int y0;
  } registers;
- 
+
  /* Copyright (c) 2020-2024 Hans-Kristian Arntzen
 @@ -135,12 +142,20 @@ float decode_alpha_rgtc_snorm(uvec2 payload, int linear_pixel)
  void main()
@@ -11937,11 +11941,11 @@ index 60b4d2aaea5bf372144d5c26eb8ad87f6fa12629..bb884c9be7261e90b020ba6a4a155432
      int x = int(gl_GlobalInvocationID.x);
      int y = int(gl_GlobalInvocationID.y);
      int z = int(gl_GlobalInvocationID.z);
- 
+
      if (x >= registers.width || y >= registers.height || z >= registers.depth)
          return;
 +#endif
- 
+
      ivec2 pixel_coord = ivec2(x, y) % 4;
      int linear_pixel = 4 * pixel_coord.y + pixel_coord.x;
 @@ -162,11 +177,19 @@ void main()
@@ -12921,14 +12925,14 @@ index 2e69304abd9b4a48621883f97c117ba9667b9a8a..a893f598eacbc9d516b74781ab1b6afd
 @@ -2,7 +2,12 @@
  #extension GL_EXT_buffer_reference : require
  #extension GL_EXT_buffer_reference_uvec2 : require
- 
+
 +#ifdef PANVK_BC_FS
 +/* Fragment variant (-DPANVK_BC_FS -S frag): decode into a colour attachment. */
 +layout(location = 0) out vec4 o_color;
 +#else
  layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 +#endif
- 
+
  layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer InBuf {
      uint data[];
 @@ -24,6 +29,8 @@ layout(push_constant) uniform Registers
@@ -12938,7 +12942,7 @@ index 2e69304abd9b4a48621883f97c117ba9667b9a8a..a893f598eacbc9d516b74781ab1b6afd
 +    int x0;
 +    int y0;
  } registers;
- 
+
  /* Copyright (c) 2020-2024 Hans-Kristian Arntzen
 @@ -289,12 +296,20 @@ float decode_alpha_4bit(uvec2 payload, int pixel)
  void main()
@@ -12954,17 +12958,17 @@ index 2e69304abd9b4a48621883f97c117ba9667b9a8a..a893f598eacbc9d516b74781ab1b6afd
      int x = int(gl_GlobalInvocationID.x);
      int y = int(gl_GlobalInvocationID.y);
      int z = int(gl_GlobalInvocationID.z);
- 
+
      if (x >= registers.width || y >= registers.height || z >= registers.depth)
          return;
 +#endif
- 
+
      ivec2 pixel_coord = ivec2(x, y) % 4;
      int linear_pixel = 4 * pixel_coord.y + pixel_coord.x;
 @@ -325,5 +340,9 @@ void main()
              decoded.a = decode_alpha_rgtc(alpha_payload, linear_pixel);
      }
- 
+
 +#ifdef PANVK_BC_FS
 +    o_color = decoded;
 +#else
@@ -14050,13 +14054,13 @@ index d5b6bbe1ebbb858e2be850b37d097ed62e2a2753..5be2f12a8333a7c62c1c8ff2b80c8387
 +	0x00050088,0x0000000b,0x0000011c,0x0000011a,0x0000011b,0x000200fe,0x0000011c,0x00010038
  };
 diff --git a/src/panfrost/vulkan/panvk_image.c b/src/panfrost/vulkan/panvk_image.c
-index a3facfb68ede2eee6b2a22e35ccd45dea3954da2..a67b7cc5c3a308cd22a2eeb2e5b654587016239f 100644
+index 243e08779b59746c51155846e1ffb00d7c2877f1..ee60dfc3caa4a37cfeac09011c81ff4aa258bd3b 100644
 --- a/src/panfrost/vulkan/panvk_image.c
 +++ b/src/panfrost/vulkan/panvk_image.c
 @@ -443,6 +443,31 @@ panvk_should_checksum(struct panvk_image *image,
     return bytes_per_pixel <= 4;
  }
- 
+
 +/* Internal colour image holding the decoded texels of a bc_gfx image. It is
 + * only ever a fragment-decode render target and a texture through
 + * bc_decoded. MUTABLE keeps CRC off: the decode never redraws a tile with
@@ -14088,7 +14092,7 @@ index a3facfb68ede2eee6b2a22e35ccd45dea3954da2..a67b7cc5c3a308cd22a2eeb2e5b65458
 @@ -520,10 +545,25 @@ panvk_image_init_layouts(struct panvk_image *image,
           plane_layout.offset_B += image->planes[plane].plane.layout.data_size_B;
     }
- 
+
 -   if (image->bc_emul) {
 +   if (image->bc_gfx) {
 +      /* Lay the decoded plane out exactly as the bc_shadow image created in
@@ -14111,7 +14115,7 @@ index a3facfb68ede2eee6b2a22e35ccd45dea3954da2..a67b7cc5c3a308cd22a2eeb2e5b65458
 -      enum pipe_format dec_pfmt =
 -         vk_format_to_pipe_format(panvk_bc_decoded_format(image->vk.format));
 +      enum pipe_format dec_pfmt = vk_format_to_pipe_format(image->bc_format);
- 
+
        *dec = (struct pan_image){
           .props = get_pan_image_props(&image->vk, dec_pfmt, 0, false),
 @@ -627,7 +667,8 @@ panvk_image_get_total_size(const struct panvk_image *image)
@@ -14148,13 +14152,13 @@ index a3facfb68ede2eee6b2a22e35ccd45dea3954da2..a67b7cc5c3a308cd22a2eeb2e5b65458
 +            ? panvk_bc_compact_format(image->vk.format, PANVK_DEBUG(BC_WIDE))
 +            : panvk_bc_decoded_format(image->vk.format);
 +   }
- 
-    /* Add any create/usage flags that might be needed for meta operations.
-     * This is run before the modifier selection because some
-@@ -910,6 +963,15 @@ panvk_CreateImage(VkDevice device, const VkImageCreateInfo *pCreateInfo,
+
+    const struct wsi_image_create_info *wsi_info =
+       vk_find_struct_const(pCreateInfo->pNext, WSI_IMAGE_CREATE_INFO_MESA);
+@@ -915,5 +968,14 @@ panvk_CreateImage(VkDevice device, const VkImageCreateInfo *pCreateInfo,
         VK_IMAGE_CREATE_2_MULTISAMPLED_RENDER_TO_SINGLE_SAMPLED_BIT_EXT)
        create_ms_images(dev, image, pCreateInfo, pAllocator);
- 
+
 +   if (image->bc_gfx) {
 +      VkImageCreateInfo sci;
 +
@@ -14166,17 +14170,16 @@ index a3facfb68ede2eee6b2a22e35ccd45dea3954da2..a67b7cc5c3a308cd22a2eeb2e5b65458
 +
     *pImage = panvk_image_to_handle(image);
     return VK_SUCCESS;
- 
-@@ -933,6 +995,8 @@ panvk_DestroyImage(VkDevice _device, VkImage _image,
+@@ -938,6 +1000,8 @@ panvk_DestroyImage(VkDevice _device, VkImage _image,
     if (!image)
        return;
- 
+
 +   panvk_DestroyImage(_device, image->bc_shadow, pAllocator);
 +
     if (image->vk.create_flags &
         VK_IMAGE_CREATE_2_MULTISAMPLED_RENDER_TO_SINGLE_SAMPLED_BIT_EXT) {
        for (uint32_t i = 0; i < ARRAY_SIZE(image->ms_imgs); ++i) {
-@@ -1466,8 +1530,16 @@ panvk_image_bind(struct panvk_device *dev,
+@@ -1471,8 +1535,16 @@ panvk_image_bind(struct panvk_device *dev,
     } else {
        for (unsigned plane = 0; plane < image->plane_count; plane++)
           panvk_image_plane_bind_mem(dev, &image->planes[plane], mem, offset);
@@ -14196,34 +14199,30 @@ index a3facfb68ede2eee6b2a22e35ccd45dea3954da2..a67b7cc5c3a308cd22a2eeb2e5b65458
                                   VK_DEVICE_ADDRESS_BINDING_TYPE_BIND_EXT);
     }
 diff --git a/src/panfrost/vulkan/panvk_image.h b/src/panfrost/vulkan/panvk_image.h
-index 9ff6de23b356bdead7f5c6fd63981ac43d253762..5bcac8124466e46ce0d85ed1d48de2ec05e8a7be 100644
+index f5742432c7b224cb4a3707c0aee3b04ce52312e6..311ca3569078fa130eabca69ff1c669184b7818c 100644
 --- a/src/panfrost/vulkan/panvk_image.h
 +++ b/src/panfrost/vulkan/panvk_image.h
-@@ -50,9 +50,19 @@ struct panvk_image {
+@@ -49,9 +49,15 @@ struct panvk_image {
+     * possible. */
     bool crc_safe_external;
- 
-    /* BCn on HW without BC texturing: planes[0] keeps the raw blocks (linear),
--    * bc_decoded holds GPU-decoded texels (linear) used by sampled views. */
-+    * bc_decoded holds GPU-decoded texels used by sampled views, placed
-+    * bc_decoded_offset bytes after the image base.
-+    *
-+    * bc_gfx: bc_decoded mirrors planes[0] of the internal colour image
-+    * bc_shadow (same memory), written by a fragment decode pass, so it gets
-+    * the regular modifier choice (AFBC, U-interleaved) and compact storage
-+    * formats. Otherwise bc_decoded is LINEAR and written by compute. */
+
+-   /* Raw BC blocks and GPU-decoded texels share one allocation. */
++   /* Raw BC blocks and GPU-decoded texels share one allocation. The decoded
++    * plane is mirrored by bc_shadow for fragment decode, or linear for compute.
++    */
     bool bc_emul;
 +   bool bc_gfx;
 +   VkFormat bc_format;
     struct panvk_image_plane bc_decoded;
 +   uint64_t bc_decoded_offset;
 +   VkImage bc_shadow;
- };
- 
- VK_DEFINE_NONDISP_HANDLE_CASTS(panvk_image, vk.base, VkImage,
-@@ -98,6 +108,45 @@ panvk_bc_decoded_format(VkFormat format)
+
+    /* Whether this image is part of a WSI swapchain. */
+    bool wsi_swapchain_image;
+@@ -100,6 +106,45 @@ panvk_bc_decoded_format(VkFormat format)
     }
  }
- 
+
 +/* Storage format of the decoded plane on the fragment decode path: the
 + * narrowest renderable format that holds the decoder output. BC4/BC5 decode
 + * 8-bit endpoints to R8/RG8 (max error 0.5 LSB), BC6H UF16 to B10G11R11
@@ -14267,10 +14266,10 @@ index 9ff6de23b356bdead7f5c6fd63981ac43d253762..5bcac8124466e46ce0d85ed1d48de2ec
  panvk_image_set_compression_props(VkImageCompressionPropertiesEXT *props,
                                    bool compressed)
 diff --git a/src/panfrost/vulkan/panvk_instance.c b/src/panfrost/vulkan/panvk_instance.c
-index e475174cc40ee8835485818b36503191ac6c8134..a0c9bd1d5a3c19c2bb55fdd344de84ccf85d88a6 100644
+index 7a1707b3d7f578d0bafebc4e5e0eeca760a938ef..3cca3ec3fe71c52e84de2466834155cd5b3dc5b2 100644
 --- a/src/panfrost/vulkan/panvk_instance.c
 +++ b/src/panfrost/vulkan/panvk_instance.c
-@@ -65,6 +65,8 @@ static const struct debug_control panvk_debug_options[] = {
+@@ -65,5 +65,7 @@ static const struct debug_control panvk_debug_options[] = {
     {"no_bc_emul", PANVK_DEBUG_NO_BC_EMUL},
     {"no_gs", PANVK_DEBUG_NO_GS},
     {"robust_ssbo_vec", PANVK_DEBUG_ROBUST_SSBO_VEC},
@@ -14278,7 +14277,6 @@ index e475174cc40ee8835485818b36503191ac6c8134..a0c9bd1d5a3c19c2bb55fdd344de84cc
 +   {"bc_wide", PANVK_DEBUG_BC_WIDE},
     {NULL, 0},
  };
- 
 diff --git a/src/panfrost/vulkan/panvk_instance.h b/src/panfrost/vulkan/panvk_instance.h
 index d83af1f01f11c79356e74c270d1f1e41b6064f72..3a51098bc2337fb705bc5e4530276058a88da0ad 100644
 --- a/src/panfrost/vulkan/panvk_instance.h
@@ -14290,7 +14288,7 @@ index d83af1f01f11c79356e74c270d1f1e41b6064f72..3a51098bc2337fb705bc5e4530276058
 +   PANVK_DEBUG_BC_COMPUTE = 1 << 26,
 +   PANVK_DEBUG_BC_WIDE = 1 << 27,
  };
- 
+
  extern uint64_t panvk_debug;
 diff --git a/src/panfrost/vulkan/panvk_meta.h b/src/panfrost/vulkan/panvk_meta.h
 index deb58ed2e64b116cda80f7deafa041c5bb1da9f9..d54fa8928abf7d37b13b1e2a367d3df918b6b219 100644
@@ -14303,16 +14301,16 @@ index deb58ed2e64b116cda80f7deafa041c5bb1da9f9..d54fa8928abf7d37b13b1e2a367d3df9
 +   PANVK_META_OBJECT_KEY_BC_DECODE_GFX_LAYOUT,
 +   PANVK_META_OBJECT_KEY_BC_DECODE_GFX_SHADER,
  };
- 
+
  static inline VkFormat
 diff --git a/src/panfrost/vulkan/panvk_vX_cmd_meta.c b/src/panfrost/vulkan/panvk_vX_cmd_meta.c
-index ed024c5ffe1bf4e649dd41f54d228f4ac2329675..76960e66dfcf1ba37479f5c2fdd1e0ac28539aa6 100644
+index 4d0bad7cc7c675ff4878a2b2bd3f721ef3548971..9eea24e7f8bf75e4d25ae4b5126eba055f1ff58b 100644
 --- a/src/panfrost/vulkan/panvk_vX_cmd_meta.c
 +++ b/src/panfrost/vulkan/panvk_vX_cmd_meta.c
 @@ -13,9 +13,13 @@
  #include "csf/panvk_instr.h"
  #endif
- 
+
 +#include "bc/panvk_bc_bc6_fs_spv.h"
  #include "bc/panvk_bc_bc6_spv.h"
 +#include "bc/panvk_bc_bc7_fs_spv.h"
@@ -14321,21 +14319,21 @@ index ed024c5ffe1bf4e649dd41f54d228f4ac2329675..76960e66dfcf1ba37479f5c2fdd1e0ac
  #include "bc/panvk_bc_rgtc_spv.h"
 +#include "bc/panvk_bc_s3tc_fs_spv.h"
  #include "bc/panvk_bc_s3tc_spv.h"
- 
+
  #include "panvk_cmd_precomp.h"
-@@ -506,6 +510,8 @@ struct panvk_bc_decode_push {
+@@ -525,6 +529,8 @@ struct panvk_bc_decode_push {
     int32_t height;
     int32_t depth;
     int32_t format;
 +   int32_t x0;
 +   int32_t y0;
  };
- 
+
  struct panvk_bc_decode_key {
-@@ -513,6 +519,19 @@ struct panvk_bc_decode_key {
+@@ -532,6 +538,19 @@ struct panvk_bc_decode_key {
     uint32_t shader;
  };
- 
+
 +struct panvk_bc_decode_gfx_key {
 +   enum panvk_meta_object_key_type type;
 +   uint32_t shader;
@@ -14352,10 +14350,10 @@ index ed024c5ffe1bf4e649dd41f54d228f4ac2329675..76960e66dfcf1ba37479f5c2fdd1e0ac
  static uint32_t
  bc_decode_shader_index(VkFormat format)
  {
-@@ -581,6 +600,197 @@ get_bc_decode_pipeline(struct panvk_device *dev, uint32_t shader,
+@@ -600,6 +619,197 @@ get_bc_decode_pipeline(struct panvk_device *dev, uint32_t shader,
                                            sizeof(key), pipeline_out);
  }
- 
+
 +static VkResult
 +get_bc_decode_gfx_pipeline(struct panvk_device *dev, uint32_t shader,
 +                           VkFormat format, VkPipelineLayout *layout_out,
@@ -14550,19 +14548,19 @@ index ed024c5ffe1bf4e649dd41f54d228f4ac2329675..76960e66dfcf1ba37479f5c2fdd1e0ac
  /* Decode raw BC blocks (planes[0]) of one copy region into bc_decoded. */
  static void
  bc_decode_region(struct panvk_cmd_buffer *cmdbuf, struct panvk_image *img,
-@@ -687,7 +897,7 @@ panvk_per_arch(cmd_bc_decode_zero_initialized)(
+@@ -706,7 +916,7 @@ panvk_per_arch(cmd_bc_decode_zero_initialized)(
     struct panvk_cmd_buffer *cmdbuf, const VkDependencyInfo *dep_info)
  {
     struct panvk_cmd_meta_compute_save_ctx save = {0};
 -   bool started = false;
 +   bool started = false, any_gfx = false;
- 
+
     for (uint32_t i = 0; i < dep_info->imageMemoryBarrierCount; i++) {
        const VkImageMemoryBarrier2 *b = &dep_info->pImageMemoryBarriers[i];
-@@ -698,6 +908,11 @@ panvk_per_arch(cmd_bc_decode_zero_initialized)(
+@@ -717,6 +927,11 @@ panvk_per_arch(cmd_bc_decode_zero_initialized)(
            !img->bc_emul)
           continue;
- 
+
 +      if (img->bc_gfx) {
 +         any_gfx = true;
 +         continue;
@@ -14571,10 +14569,10 @@ index ed024c5ffe1bf4e649dd41f54d228f4ac2329675..76960e66dfcf1ba37479f5c2fdd1e0ac
        if (!started) {
           bc_decode_begin(cmdbuf, &save);
           started = true;
-@@ -720,12 +935,47 @@ panvk_per_arch(cmd_bc_decode_zero_initialized)(
+@@ -739,12 +954,47 @@ panvk_per_arch(cmd_bc_decode_zero_initialized)(
        }
     }
- 
+
 -   if (started) {
 +   if (started)
        meta_compute_end(cmdbuf, &save);
@@ -14619,12 +14617,12 @@ index ed024c5ffe1bf4e649dd41f54d228f4ac2329675..76960e66dfcf1ba37479f5c2fdd1e0ac
                          VK_ACCESS_2_MEMORY_READ_BIT);
 -   }
  }
- 
+
  VKAPI_ATTR void VKAPI_CALL
-@@ -735,6 +985,37 @@ panvk_per_arch(CmdCopyMemoryToImageKHR)(
+@@ -754,6 +1004,37 @@ panvk_per_arch(CmdCopyMemoryToImageKHR)(
  {
     VK_FROM_HANDLE(panvk_image, bc_img, pCopyMemoryInfo->image);
- 
+
 +   if (bc_img->bc_gfx) {
 +      VK_FROM_HANDLE(panvk_cmd_buffer, cmdbuf, commandBuffer);
 +      struct panvk_cmd_meta_graphics_save_ctx save = {0};
@@ -14659,13 +14657,13 @@ index ed024c5ffe1bf4e649dd41f54d228f4ac2329675..76960e66dfcf1ba37479f5c2fdd1e0ac
     if (bc_img->bc_emul) {
        VK_FROM_HANDLE(panvk_cmd_buffer, cmdbuf, commandBuffer);
        struct panvk_cmd_meta_compute_save_ctx save = {0};
-@@ -969,9 +1250,34 @@ panvk_per_arch(CmdCopyImage2)(VkCommandBuffer commandBuffer,
+@@ -988,9 +1269,34 @@ panvk_per_arch(CmdCopyImage2)(VkCommandBuffer commandBuffer,
        return;
- 
+
     VK_FROM_HANDLE(panvk_cmd_buffer, cmdbuf, commandBuffer);
 -   struct panvk_cmd_meta_compute_save_ctx save = {0};
     const bool src_blocks = vk_format_is_compressed(bc_src->vk.format);
- 
+
 +   if (bc_dst->bc_gfx) {
 +      struct panvk_cmd_meta_graphics_save_ctx save = {0};
 +
@@ -14696,12 +14694,12 @@ index ed024c5ffe1bf4e649dd41f54d228f4ac2329675..76960e66dfcf1ba37479f5c2fdd1e0ac
     for (uint32_t i = 0; i < pCopyImageInfo->regionCount; i++) {
        const VkImageCopy2 *r = &pCopyImageInfo->pRegions[i];
 diff --git a/src/panfrost/vulkan/panvk_vX_image_view.c b/src/panfrost/vulkan/panvk_vX_image_view.c
-index 72a18e1214617823905932150f245103f754867a..994dda8b23c37cd99b644e3c08de940e90564464 100644
+index 7af26c5edb2fd72c95bd913523b3812fdd670275..b3d7f6b220f208c80e8eea257a94cf184a5add50 100644
 --- a/src/panfrost/vulkan/panvk_vX_image_view.c
 +++ b/src/panfrost/vulkan/panvk_vX_image_view.c
-@@ -433,8 +433,7 @@ panvk_per_arch(CreateImageView)(VkDevice _device,
+@@ -425,8 +425,7 @@ panvk_per_arch(CreateImageView)(VkDevice _device,
        view->pview.format = panvk_image_depth_only_pfmt(image);
- 
+
     if (image->bc_emul && panvk_format_is_bc(view->vk.view_format)) {
 -      view->pview.format = vk_format_to_pipe_format(
 -         panvk_bc_decoded_format(view->vk.view_format));

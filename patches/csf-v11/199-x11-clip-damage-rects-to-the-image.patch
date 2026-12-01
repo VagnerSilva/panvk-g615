@@ -15,12 +15,16 @@ Clip each rect to the swapchain extent in x11_queue_present (64-bit
 arithmetic, so large offsets cannot wrap) and drop the empty ones. If
 none is left, present the whole image, as without damage. The XFixes
 update region gets the same clipped rects.
+
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 ---
  src/vulkan/wsi/wsi_common_x11.c | 33 +++++++++++++++++++++++++--------
  1 file changed, 25 insertions(+), 8 deletions(-)
 
 diff --git a/src/vulkan/wsi/wsi_common_x11.c b/src/vulkan/wsi/wsi_common_x11.c
-index 25d2619..536dcd7 100644
+index 6f1088168e8c0e8bf36e8ed7bf0e5d6d47050a36..9876b8a4a88d233f0aeff2c0b47bfb509d246e52 100644
 --- a/src/vulkan/wsi/wsi_common_x11.c
 +++ b/src/vulkan/wsi/wsi_common_x11.c
 @@ -1962,7 +1962,7 @@ x11_present_to_x11_sw(struct x11_swapchain *chain, uint32_t image_index)
@@ -35,7 +39,7 @@ index 25d2619..536dcd7 100644
 @@ -2292,17 +2292,34 @@ x11_queue_present(struct wsi_swapchain *wsi_chain,
         damage->rectangleCount <= MAX_DAMAGE_RECTS) {
        xcb_rectangle_t *rects = chain->images[image_index].rects;
- 
+
 -      update_area = chain->images[image_index].update_region;
 +      /* Clip to the image: VkRectLayerKHR offsets may be negative, and a
 +       * rect only partly inside must still update its visible part. The

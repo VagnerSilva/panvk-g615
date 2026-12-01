@@ -26,17 +26,21 @@ dEQP-VK.spirv_assembly.instruction.*.float_controls.* on a v10+ device
 before release and revert to NONE if the mixed FP16/FP32 cases fail.
 
 Generated-by: LLM
+
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 ---
  src/panfrost/compiler/pan_compiler.c           |    7 ++++---
  src/panfrost/vulkan/panvk_vX_physical_device.c |   12 +++++++++---
  2 files changed, 13 insertions(+), 6 deletions(-)
 
 diff --git a/src/panfrost/compiler/pan_compiler.c b/src/panfrost/compiler/pan_compiler.c
-index 8c99ff4..ceb972c 100644
+index cf7afdede85f15cd78cf883552499a3a9e4ef303..1751f114c16963402510dbab03a9300ab5425e84 100644
 --- a/src/panfrost/compiler/pan_compiler.c
 +++ b/src/panfrost/compiler/pan_compiler.c
 @@ -362,9 +362,10 @@ pan_shader_update_info(struct pan_shader_info *info, nir_shader *s,
- 
+
     if (arch >= 9) {
        /* Valhall hardware doesn't have a "flush FP16, preserve FP32" mode, and
 -       * we don't advertise independent FP16/FP32 denorm modes in panvk, but
@@ -50,10 +54,10 @@ index 8c99ff4..ceb972c 100644
           assert(!nir_is_denorm_preserve(execution_mode, 32));
           info->ftz_fp32 = true;
 diff --git a/src/panfrost/vulkan/panvk_vX_physical_device.c b/src/panfrost/vulkan/panvk_vX_physical_device.c
-index 802118c..2bbe741 100644
+index 4cadb60cd10ac28acfa95cee2a7e40415b68c785..93fdd1c5b38bc6b7e9f8ceeb3b9b1b1105269ecc 100644
 --- a/src/panfrost/vulkan/panvk_vX_physical_device.c
 +++ b/src/panfrost/vulkan/panvk_vX_physical_device.c
-@@ -1123,8 +1123,14 @@ panvk_per_arch(get_physical_device_properties)(
+@@ -1130,8 +1130,14 @@ panvk_per_arch(get_physical_device_properties)(
        /* VK_KHR_driver_properties */
        .driverID = VK_DRIVER_ID_MESA_PANVK,
        .conformanceVersion = get_conformance_version(),
@@ -69,7 +73,7 @@ index 802118c..2bbe741 100644
                         : VK_SHADER_FLOAT_CONTROLS_INDEPENDENCE_ALL,
        .roundingModeIndependence = VK_SHADER_FLOAT_CONTROLS_INDEPENDENCE_ALL,
        .shaderSignedZeroInfNanPreserveFloat16 = true,
-@@ -1133,9 +1139,9 @@ panvk_per_arch(get_physical_device_properties)(
+@@ -1140,9 +1146,9 @@ panvk_per_arch(get_physical_device_properties)(
        .shaderDenormPreserveFloat16 = true,
        .shaderDenormPreserveFloat32 = true,
        .shaderDenormPreserveFloat64 = true,

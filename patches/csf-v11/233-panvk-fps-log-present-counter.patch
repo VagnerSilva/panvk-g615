@@ -58,12 +58,16 @@ presents, two swapchains, the Android path, exit summary; unset = no
 file and no state); private build RC5-universal-114-fps.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 ---
  src/panfrost/vulkan/panvk_wsi.c | 277 ++++++++++++++++++++++++++++++++
  1 file changed, 277 insertions(+)
 
 diff --git a/src/panfrost/vulkan/panvk_wsi.c b/src/panfrost/vulkan/panvk_wsi.c
-index e4850024..ef75f77d 100644
+index e485002498ff44d2ffa0016b0a0e0b40a08eb446..ef75f77dc238613aec7016e0c07ebe41639100f5 100644
 --- a/src/panfrost/vulkan/panvk_wsi.c
 +++ b/src/panfrost/vulkan/panvk_wsi.c
 @@ -572,3 +572,280 @@ panvk_wsi_finish(struct panvk_physical_device *physical_device)

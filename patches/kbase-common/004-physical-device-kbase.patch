@@ -12,16 +12,20 @@ Source/Reference: https://github.com/wonderkast02/panvk-g720-kbase-csf
  pure additions, no removals, no arch-list changes (v11 kept).
 Tested GPU: none yet (compile-level).
 Tested Kbase UAPI: n/a.
-Mesa base range: 27.0.0-devel (pinned 13baeb70c066).
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Dependencies: 003 (kbase_kmod backend + create_with_driver).
 Validation test: build with kbase; DRM enumeration unchanged.
 
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
+diff --git a/src/panfrost/vulkan/panvk_physical_device.h b/src/panfrost/vulkan/panvk_physical_device.h
 --- a/src/panfrost/vulkan/panvk_physical_device.h
 +++ b/src/panfrost/vulkan/panvk_physical_device.h
-@@ -58,6 +58,12 @@
+@@ -51,6 +51,12 @@
        dev_t render_rdev;
     } drm;
- 
+
 +   /* Device node path for kbase (non-DRM) devices, e.g. "/dev/mali0";
 +    * empty for DRM devices.  Logical devices must open() a fresh fd from
 +    * this path: dup()ing the physical device fd would share the kbase
@@ -31,10 +35,10 @@ Validation test: build with kbase; DRM enumeration unchanged.
     struct {
        const struct pan_blendable_format *blendable;
        const struct pan_format *all;
-@@ -104,6 +110,23 @@
+@@ -97,4 +103,21 @@
                                      struct panvk_instance *instance,
                                      drmDevicePtr drm_device);
- 
+
 +#if defined(HAVE_PAN_KMOD_KBASE)
 +VkResult panvk_physical_device_init_kbase(struct panvk_physical_device *device,
 +                                          struct panvk_instance *instance,
@@ -53,14 +57,15 @@ Validation test: build with kbase; DRM enumeration unchanged.
 +#endif
 +
  void panvk_physical_device_finish(struct panvk_physical_device *device);
- 
- 
+
+
+diff --git a/src/panfrost/vulkan/panvk_physical_device.c b/src/panfrost/vulkan/panvk_physical_device.c
 --- a/src/panfrost/vulkan/panvk_physical_device.c
 +++ b/src/panfrost/vulkan/panvk_physical_device.c
 @@ -105,6 +105,269 @@
     return VK_SUCCESS;
  }
- 
+
 +#if defined(HAVE_PAN_KMOD_KBASE)
 +static bool
 +kbase_sysfs_read(const char *dir, const char *name, char *value,
@@ -327,10 +332,10 @@ Validation test: build with kbase; DRM enumeration unchanged.
  static VkResult
  get_drm_device_ids(struct panvk_physical_device *device,
                     const struct panvk_instance *instance,
-@@ -399,6 +662,509 @@
+@@ -345,6 +608,509 @@
     return VK_SUCCESS;
  }
- 
+
 +#if defined(HAVE_PAN_KMOD_KBASE)
 +
 +enum kbase_cpu_sync_state {
@@ -837,10 +842,10 @@ Validation test: build with kbase; DRM enumeration unchanged.
  float
  panvk_get_gpu_system_timestamp_period(const struct panvk_physical_device *device)
  {
-@@ -557,6 +1323,143 @@
+@@ -503,6 +1269,143 @@
     return result;
  }
- 
+
 +#if defined(HAVE_PAN_KMOD_KBASE)
 +VkResult
 +panvk_physical_device_init_kbase(struct panvk_physical_device *device,
@@ -933,7 +938,7 @@ Validation test: build with kbase; DRM enumeration unchanged.
 +      vk_warn_non_conformant_implementation("panvk");
 +
 +   struct vk_device_extension_table supported_extensions;
-+   panvk_arch_dispatch(arch, get_physical_device_extensions, device, instance,
++   panvk_arch_dispatch(arch, get_physical_device_extensions, instance, device,
 +                       &supported_extensions);
 +
 +   struct vk_features supported_features;
@@ -981,6 +986,7 @@ Validation test: build with kbase; DRM enumeration unchanged.
  static void
  panvk_fill_global_priority(const struct panvk_physical_device *physical_device,
                             uint32_t family_idx,
+diff --git a/src/panfrost/vulkan/panvk_physical_device.c b/src/panfrost/vulkan/panvk_physical_device.c
 --- a/src/panfrost/vulkan/panvk_physical_device.c
 +++ b/src/panfrost/vulkan/panvk_physical_device.c
 @@ -13,7 +13,17 @@

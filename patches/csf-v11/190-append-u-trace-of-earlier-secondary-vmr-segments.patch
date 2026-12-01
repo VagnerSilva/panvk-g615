@@ -17,20 +17,24 @@ final stream or any earlier segment was called.
 Build-only; not device-tested.
 
 Generated-by: LLM
+
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 ---
  src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c |   10 ++++++++++
  1 file changed, 10 insertions(+)
 
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c
-index 61fe19f..659cfd6 100644
+index 533bb1ae844d0182f3d25260fc132dffb4d21a8c..905e418af0f148e1250021d4b279df3040b78ae3 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c
-@@ -1358,7 +1358,17 @@ panvk_per_arch(CmdExecuteCommands)(VkCommandBuffer commandBuffer,
+@@ -1388,7 +1388,17 @@ panvk_per_arch(CmdExecuteCommands)(VkCommandBuffer commandBuffer,
              cs_move32_to(prim_b, size, cs_root_chunk_size(sec_b));
              cs_call(prim_b, addr, size);
              prim_b->req_resource_mask |= sec_b->req_resource_mask;
 +         }
- 
+
 +         /* The secondary's u_trace covers every segment (cmd_cut_vmr_segment
 +          * does not cut it): append it once, after the last call into this
 +          * subqueue, also when the last segment is empty and only the

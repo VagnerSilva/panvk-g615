@@ -43,6 +43,10 @@ identical at 0x20000 and at 0xc30000 (bc3 encoder).
 PANVK_BC_LM_OPTS=0x20000 restores the bc4 encoder, 0xc30000 the bc3 one.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 ---
  src/panfrost/vulkan/bc/panvk_bc_etc2.comp   |   389 +-
  src/panfrost/vulkan/bc/panvk_bc_etc2_spv.h  | 11136 ++++++++++--------
@@ -50,7 +54,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  3 files changed, 6665 insertions(+), 4872 deletions(-)
 
 diff --git a/src/panfrost/vulkan/bc/panvk_bc_etc2.comp b/src/panfrost/vulkan/bc/panvk_bc_etc2.comp
-index f9a1d872..f24e5b43 100644
+index f9a1d872871b9d0c3a15ef71d3ed6bc51058f0b9..f24e5b43037bceecba22a51784b2be3f65a92e21 100644
 --- a/src/panfrost/vulkan/bc/panvk_bc_etc2.comp
 +++ b/src/panfrost/vulkan/bc/panvk_bc_etc2.comp
 @@ -45,6 +45,10 @@
@@ -77,7 +81,7 @@ index f9a1d872..f24e5b43 100644
 @@ -1477,6 +1484,370 @@ eac_fast(uint a0w, uint a1w)
     g_w1 = bswap32(ilo);
  }
- 
+
 +/* ============== BC1 palette fit (csf-v11/210, OPT_BC1_PAL) ============== */
 +
 +/* BC1 RGB / RGBA only: BC2 and BC3 colour keep etc2_encode_rgb(). The block
@@ -460,7 +464,7 @@ index f9a1d872..f24e5b43 100644
 @@ -1569,21 +1943,22 @@ main()
           Out2(ra).data[x] = w.xy;
     }
- 
+
 -   transcode_block(XC_MODE, w.x, w.y, w.z, w.w, XC_OPTS);
 -
     /* U-interleaved: 4x4-block tiles stored linearly per tile row, blocks in
@@ -477,7 +481,7 @@ index f9a1d872..f24e5b43 100644
 +   da = addr_mad(da, (bx >> 2) * 16u + in_tile, wide ? 16u : 8u);
 +
 +   transcode_block(XC_MODE, w.x, w.y, w.z, w.w, XC_OPTS);
- 
+
     if (wide)
 -      Out4(da).data[ob] = uvec4(g_out0, g_out1, g_out2, g_out3);
 +      Out4(da).data[0] = uvec4(g_out0, g_out1, g_out2, g_out3);
@@ -487,7 +491,7 @@ index f9a1d872..f24e5b43 100644
  }
  #endif
 diff --git a/src/panfrost/vulkan/bc/panvk_bc_etc2_spv.h b/src/panfrost/vulkan/bc/panvk_bc_etc2_spv.h
-index 8bc2deab..6f8177bf 100644
+index 8bc2deab26afc5c0ec924d84fd5a948dfdb68764..6f8177bf87a4525db1ee0569232c96d783c43d5f 100644
 --- a/src/panfrost/vulkan/bc/panvk_bc_etc2_spv.h
 +++ b/src/panfrost/vulkan/bc/panvk_bc_etc2_spv.h
 @@ -1,11 +1,11 @@
@@ -11650,13 +11654,13 @@ index 8bc2deab..6f8177bf 100644
 +	0x00010038
  };
 diff --git a/src/panfrost/vulkan/panvk_physical_device.c b/src/panfrost/vulkan/panvk_physical_device.c
-index 9716d8f0..f85674be 100644
+index eed04ab76884e6825a3cfacda9bbe6e203f19ae3..5f121ea2aaf1fdfd7aba0da6d611b332f97af750 100644
 --- a/src/panfrost/vulkan/panvk_physical_device.c
 +++ b/src/panfrost/vulkan/panvk_physical_device.c
-@@ -1946,14 +1946,17 @@ panvk_bc_lowmem_enabled(const struct panvk_physical_device *device)
+@@ -1892,14 +1892,17 @@ panvk_bc_lowmem_enabled(const struct panvk_physical_device *device)
     return true;
  }
- 
+
 -/* PANVK_BC_LM_OPTS (default 0x20000 since csf-v11/206, 0x30000 before):
 +/* PANVK_BC_LM_OPTS (default 0x1020000 since csf-v11/210, 0x20000 since
 + * csf-v11/206, 0x30000 before):
@@ -11673,7 +11677,7 @@ index 9716d8f0..f85674be 100644
   * bit-identical. The value is a specialization constant of the transcode
   * pipeline. */
  uint32_t
-@@ -1964,8 +1967,9 @@ panvk_bc_lm_opts(void)
+@@ -1910,8 +1913,9 @@ panvk_bc_lm_opts(void)
     if (opts < 0) {
        const char *s = os_get_option("PANVK_BC_LM_OPTS");
        /* csf-v11/206: H mode (skipped on blocks ETC1 fits well), no planar,

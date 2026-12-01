@@ -7,15 +7,18 @@ Purpose: Raise maxGeometryShaderInvocations to 64 on v10+ (gpu_prerast GS); bibl
 Source/Reference: local, work/mesa-p3 dx-p3 33a113ff72e
 Tested GPU: Mali-G615 MC6 (0xb8a31030, PAN_ARCH 11)
 Tested Kbase UAPI: 1.21
-Mesa base range: 5a07217f034b3e50d8c7c7794f97a2df1742613b
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Dependencies: csf-v11/070
 Validation test: CTS dEQP-VK.geometry.* 199 cases 193 Pass 0 Fail (geometry.instanced.* 20 Pass)
 
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 diff --git a/src/panfrost/vulkan/panvk_vX_physical_device.c b/src/panfrost/vulkan/panvk_vX_physical_device.c
-index 548613ff618..011f0112d6d 100644
+index 18e2fb831a5dbda157fb21af89a8be402673d8f6..ed3d81320901f55e475dbb642d3fa8b54e820f8c 100644
 --- a/src/panfrost/vulkan/panvk_vX_physical_device.c
 +++ b/src/panfrost/vulkan/panvk_vX_physical_device.c
-@@ -963,7 +963,7 @@ panvk_per_arch(get_physical_device_properties)(
+@@ -972,7 +972,7 @@ panvk_per_arch(get_physical_device_properties)(
        .maxTessellationControlTotalOutputComponents = PAN_ARCH >= 10 ? 4096 : 0,
        .maxTessellationEvaluationInputComponents = PAN_ARCH >= 10 ? 128 : 0,
        .maxTessellationEvaluationOutputComponents = PAN_ARCH >= 10 ? 128 : 0,

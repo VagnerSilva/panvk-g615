@@ -5,12 +5,15 @@ Purpose: Replace the sched_yield loop in kbase_cpu_sync_wait_many with deadline-
 Source/Reference: https://gitlab.freedesktop.org/mesa/mesa/-/commit/13baeb70c066a9f82d2bcfb29f06e4865212affa; user-reported Poco X6 Pro WAIT_ANY CPU/thermal observations.
 Tested GPU: User-approved Nyushu CPU/thermal comparison on 2026-11-24; target Mali-G615 CSF v11; exact device identity not supplied with the comparison.
 Tested Kbase UAPI: Target CSF 1.21; exact tested UAPI not supplied with the user comparison.
-Mesa base range: 27.0.0-devel (13baeb70c066a9f82d2bcfb29f06e4865212affa).
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Dependencies: G615 profile series and experimental-kbase-sync/002 through 004, including 004-kbase-sync-file-waiter-lifetime.patch.
 Validation test: tests/test_kbase_wait_any.py; prior strict G615 replay and Android build; user-reported CPU/thermal comparison and approval on 2026-11-24 (see family README).
 
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 diff --git a/src/panfrost/vulkan/panvk_physical_device.c b/src/panfrost/vulkan/panvk_physical_device.c
-index c6a35304a9656784c284994180447ae985f32f66..d5dd3357c0b5d2ef889f11d6bc30ab452d06b680 100644
+index 1052fa89c9a4c572f7826b3d0824ebf852db08a3..f6e333ff0b56169e694528bd01d965aabdd1d41d 100644
 --- a/src/panfrost/vulkan/panvk_physical_device.c
 +++ b/src/panfrost/vulkan/panvk_physical_device.c
 @@ -19,6 +19,7 @@
@@ -21,12 +24,12 @@ index c6a35304a9656784c284994180447ae985f32f66..d5dd3357c0b5d2ef889f11d6bc30ab45
  #include <unistd.h>
  #include "util/timespec.h"
  #endif
-@@ -984,3 +985,4 @@ kbase_cpu_sync_wait_many(struct vk_device *device,
+@@ -930,3 +931,4 @@ kbase_cpu_sync_wait_many(struct vk_device *device,
 +   uint64_t sleep_ns = 50000ULL;
     while (true) {
        for (uint32_t i = 0; i < wait_count; i++) {
           struct kbase_cpu_sync *ks =
-@@ -991,8 +993,17 @@ kbase_cpu_sync_wait_many(struct vk_device *device,
+@@ -937,8 +939,17 @@ kbase_cpu_sync_wait_many(struct vk_device *device,
           if (result != VK_TIMEOUT)
              return result;
        }

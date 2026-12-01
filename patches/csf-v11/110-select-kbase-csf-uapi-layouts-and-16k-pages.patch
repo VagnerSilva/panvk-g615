@@ -36,9 +36,13 @@ Purpose: kbase CSF uAPI compatibility across r3x-r5x kernels, 16 KiB page kernel
 Source/Reference: public mali_kbase_csf_ioctl.h, mali_kbase_ioctl.h, mali_kbase_core_linux.c, mali_kbase_mem_linux.c, mali_base_kernel.h (android.googlesource.com kernel/google-modules/gpu: android-gs-raviole-5.10-android13 = 1.10, android-gs-pantah-5.10-android14 = 1.14, android-gs-caimito-6.1-android15 = 1.24; github.com/rockchip-linux/kernel develop-6.1 = 1.30, develop-5.10 = 1.31)
 Tested GPU: Mali-G57 MC2 (v9 JM, shared kmod paths): deqp memory.allocation.basic 102/102, page_size=4096. CSF paths not run on hardware.
 Tested Kbase UAPI: JM 11.38
-Mesa base range: 5a07217f
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Dependencies: csf-v11/109, jm-v9/004 (series order)
 Validation test: host assert test of kbase_csf_group_create_layouts / kbase_csf_tiler_heap_init_layouts (worklogs/driver-remaining/110-kbase-csf-uapi-layouts.md); universal Android ICD v9-v14 build
+
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 ---
  include/drm-uapi/mali_kbase_ioctl.h          |  21 ++
  src/panfrost/lib/kmod/kbase_kmod.c           | 287 ++++++++++++++++++---------
@@ -47,13 +51,13 @@ Validation test: host assert test of kbase_csf_group_create_layouts / kbase_csf_
  4 files changed, 264 insertions(+), 98 deletions(-)
 
 diff --git a/include/drm-uapi/mali_kbase_ioctl.h b/include/drm-uapi/mali_kbase_ioctl.h
-index bac721e..3c6f4d2 100644
+index bac721e26f19fe6771a3d8e914dc5b2e7f9d9433..3c6f4d28af4e76905d3729f03f22d3df80009d08 100644
 --- a/include/drm-uapi/mali_kbase_ioctl.h
 +++ b/include/drm-uapi/mali_kbase_ioctl.h
 @@ -577,6 +577,26 @@ struct kbase_ioctl_kcpu_queue_enqueue {
  #define KBASE_IOCTL_KCPU_QUEUE_ENQUEUE \
     _IOW(KBASE_IOCTL_TYPE, 47, struct kbase_ioctl_kcpu_queue_enqueue)
- 
+
 +/* Legacy 16-byte layout; uAPI 1.14+ keeps it as a compat case that passes
 + * buf_desc_va = 0. */
 +union kbase_ioctl_cs_tiler_heap_init_1_13 {
@@ -86,13 +90,13 @@ index bac721e..3c6f4d2 100644
     struct {
        __u64 gpu_heap_va;
 diff --git a/src/panfrost/lib/kmod/kbase_kmod.c b/src/panfrost/lib/kmod/kbase_kmod.c
-index 68aed39..b7194a6 100644
+index 147bad13c5016f4d498fbdc2efc767de777bcbb3..972d7515013e39f6d8edaa4df8da5070201ed587 100644
 --- a/src/panfrost/lib/kmod/kbase_kmod.c
 +++ b/src/panfrost/lib/kmod/kbase_kmod.c
 @@ -99,6 +99,17 @@ struct kbase_kmod_dev {
      * reading every GPU subqueue context on every submission. */
     uint32_t csf_error;
- 
+
 +   /* CS_QUEUE_GROUP_CREATE / CS_TILER_HEAP_INIT layout (ioctl size in
 +    * bytes) that the kernel accepted first; 0 until then. */
 +   uint32_t group_create_layout;
@@ -110,7 +114,7 @@ index 68aed39..b7194a6 100644
 @@ -172,6 +183,24 @@ kbase_kmod_supports_dmabuf(const struct pan_kmod_dev *dev)
     return kbase_dev->dma_heap_fd >= 0;
  }
- 
+
 +uint64_t
 +kbase_kmod_page_size(void)
 +{
@@ -135,7 +139,7 @@ index 68aed39..b7194a6 100644
 @@ -515,74 +544,95 @@ kbase_kmod_get_flush_id(const struct pan_kmod_dev *dev)
   * CSF queue group / queue / tiler heap primitives
   * ---------------------------------------------------------------------- */
- 
+
 -int
 -kbase_kmod_csf_group_create(struct pan_kmod_dev *dev, uint32_t cs_queue_count,
 -                            uint32_t *group_handle)
@@ -160,7 +164,7 @@ index 68aed39..b7194a6 100644
 +   STATIC_ASSERT(sizeof(union kbase_ioctl_cs_queue_group_create_1_6) == 32);
     STATIC_ASSERT(sizeof(union kbase_ioctl_cs_queue_group_create_1_18) == 40);
     STATIC_ASSERT(sizeof(union kbase_ioctl_cs_queue_group_create) == 112);
- 
+
 -   /* Endpoint masks/maxes match what panfork uses on all CSF parts:
 -    * a single tiler unit, all fragment/compute endpoints.  Tiler heap growth
 -    * is serviced by the kernel OOM path, so no application CSI exception
@@ -208,7 +212,7 @@ index 68aed39..b7194a6 100644
 +   }
 +   return 0;
 +}
- 
+
 -      if (ioctl(dev->fd, KBASE_IOCTL_CS_QUEUE_GROUP_CREATE, &req) == 0) {
 -         *group_handle = req.out.group_handle;
 -         mesa_logd("kbase: created CSF group %u with CS fault reporting",
@@ -239,7 +243,7 @@ index 68aed39..b7194a6 100644
 +                      layouts[i]);
           return 0;
        }
- 
+
 -      mesa_logw("kbase: current CS_QUEUE_GROUP_CREATE failed: %s; "
 -                "falling back to the 1.6 ABI",
 -                strerror(errno));
@@ -275,19 +279,19 @@ index 68aed39..b7194a6 100644
 +         mesa_logw("kbase: CS_QUEUE_GROUP_CREATE layout=%u bytes failed: %s",
 +                   layouts[i], strerror(err));
     }
- 
+
 -   *group_handle = req.out.group_handle;
 -   return 0;
 +   mesa_loge("kbase: KBASE_IOCTL_CS_QUEUE_GROUP_CREATE failed: %s",
 +             strerror(err));
 +   return -1;
  }
- 
+
  static void
 @@ -729,7 +779,7 @@ kbase_kmod_csf_queue_bind(struct pan_kmod_dev *dev, uint32_t group_handle,
        goto err_term_queue;
     }
- 
+
 -   void *user_io = mmap(NULL, BASEP_QUEUE_NR_MMAP_USER_PAGES * 4096,
 +   void *user_io = mmap(NULL, BASEP_QUEUE_NR_MMAP_USER_PAGES * kbase_kmod_page_size(),
                          PROT_READ | PROT_WRITE, MAP_SHARED, dev->fd,
@@ -299,7 +303,7 @@ index 68aed39..b7194a6 100644
     if (user_io)
 -      munmap(user_io, BASEP_QUEUE_NR_MMAP_USER_PAGES * 4096);
 +      munmap(user_io, BASEP_QUEUE_NR_MMAP_USER_PAGES * kbase_kmod_page_size());
- 
+
     struct kbase_ioctl_cs_queue_terminate term = {
        .buffer_gpu_addr = ringbuf_va,
 @@ -1098,27 +1148,56 @@ kbase_kmod_csf_tiler_heap_create(struct pan_kmod_dev *dev,
@@ -355,7 +359,7 @@ index 68aed39..b7194a6 100644
 +         *first_chunk_va = req.out.first_chunk_va;
 +         return 0;
 +      }
- 
+
 -   if (ioctl(dev->fd, KBASE_IOCTL_CS_TILER_HEAP_INIT, &req)) {
 -      mesa_loge("kbase: KBASE_IOCTL_CS_TILER_HEAP_INIT failed: %s",
 -                strerror(errno));
@@ -367,7 +371,7 @@ index 68aed39..b7194a6 100644
 +         mesa_logw("kbase: CS_TILER_HEAP_INIT layout=%u bytes failed: %s",
 +                   layouts[i], strerror(err));
     }
- 
+
 -   *heap_ctx_va = req.out.gpu_heap_va;
 -   *first_chunk_va = req.out.first_chunk_va;
 -   return 0;
@@ -375,9 +379,9 @@ index 68aed39..b7194a6 100644
 +             strerror(err));
 +   return -1;
  }
- 
+
  void
-@@ -1138,7 +1217,7 @@ uint64_t
+@@ -1138,6 +1217,6 @@ uint64_t
  kbase_kmod_alias_create(struct pan_kmod_dev *dev, uint64_t bo_va,
                          uint64_t size, uint32_t nents)
  {
@@ -385,17 +389,17 @@ index 68aed39..b7194a6 100644
 +   const uint64_t page_size = kbase_kmod_page_size();
     uint64_t total = size * nents;
     struct base_mem_aliasing_info ai[4];
- 
+
 @@ -1247,8 +1326,9 @@ kbase_kmod_dev_create(int fd, uint32_t flags,
        return NULL;
     }
- 
+
 -   mesa_logd("kbase: %s driver, uAPI version %d.%d",
 -             is_csf ? "CSF" : "JM", ver.major, ver.minor);
 +   mesa_logi("kbase: %s driver, uAPI version %d.%d, page_size=%u",
 +             is_csf ? "CSF" : "JM", ver.major, ver.minor,
 +             (unsigned)kbase_kmod_page_size());
- 
+
     /* Set context creation flags.  Zero for maximum compatibility; this also
      * creates the kernel-side context. */
 @@ -1261,7 +1341,7 @@ kbase_kmod_dev_create(int fd, uint32_t flags,
@@ -437,16 +441,16 @@ index 68aed39..b7194a6 100644
 @@ -1705,7 +1785,7 @@ kbase_kmod_bo_alloc(struct pan_kmod_dev *dev,
                         PAN_KMOD_BO_FLAG_CSF_EVENT)))
        return kbase_kmod_bo_alloc_dmabuf(dev, size, kmod_flags);
- 
+
 -   const uint64_t page_size = 4096;
 +   const uint64_t page_size = kbase_kmod_page_size();
     uint64_t va_pages = (size + page_size - 1) / page_size;
- 
+
     struct kbase_kmod_bo *kbase_bo =
 @@ -1733,8 +1813,17 @@ kbase_kmod_bo_alloc(struct pan_kmod_dev *dev,
                          : MIN2(extension, va_pages);
     }
- 
+
 +   /* MEM_ALLOC_EX (nr 59, 64 bytes) exists on CSF uAPI 1.9+ and the kernel
 +    * implements legacy MEM_ALLOC (nr 5) as ALLOC_EX with fixed_address 0, so
 +    * both build the same request.  Some vendor CSF kernels (v14 G1-Ultra,
@@ -465,7 +469,7 @@ index 68aed39..b7194a6 100644
 @@ -1747,15 +1836,26 @@ kbase_kmod_bo_alloc(struct pan_kmod_dev *dev,
           },
        };
- 
+
 -      if (ioctl(dev->fd, KBASE_IOCTL_MEM_ALLOC_EX, &req)) {
 -         mesa_loge("kbase: KBASE_IOCTL_MEM_ALLOC_EX failed: %s",
 -                   strerror(errno));
@@ -488,7 +492,7 @@ index 68aed39..b7194a6 100644
 +                   "trying KBASE_IOCTL_MEM_ALLOC", strerror(err));
        }
 +   }
- 
+
 -      alloc_flags = req.out.flags;
 -      alloc_gpu_va = req.out.gpu_va;
 -   } else {
@@ -503,14 +507,14 @@ index 68aed39..b7194a6 100644
 +      if (p_atomic_cmpxchg(&kbase_dev->mem_alloc_path, 0,
 +                           KBASE_MEM_ALLOC_PATH_LEGACY) == 0)
 +         mesa_logi("kbase: mem_alloc via ALLOC");
- 
+
        alloc_flags = req.out.flags;
        alloc_gpu_va = req.out.gpu_va;
 diff --git a/src/panfrost/lib/kmod/kbase_kmod.h b/src/panfrost/lib/kmod/kbase_kmod.h
-index ed96ac4..8397d69 100644
+index ed96ac4a76e7429e52ee743243bcbdcf49e0ce90..8397d6964b8d93e3e080447960b091bd93fe3d81 100644
 --- a/src/panfrost/lib/kmod/kbase_kmod.h
 +++ b/src/panfrost/lib/kmod/kbase_kmod.h
-@@ -41,6 +41,48 @@ bool kbase_kmod_supports_dmabuf(const struct pan_kmod_dev *dev);
+@@ -41,5 +41,47 @@ bool kbase_kmod_supports_dmabuf(const struct pan_kmod_dev *dev);
  int kbase_kmod_csf_group_create(struct pan_kmod_dev *dev,
                                  uint32_t cs_queue_count,
                                  uint32_t *group_handle);
@@ -558,9 +562,9 @@ index ed96ac4..8397d69 100644
 +}
  void kbase_kmod_csf_group_destroy(struct pan_kmod_dev *dev,
                                    uint32_t group_handle);
- 
+
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
-index 80089bb..37d1fc5 100644
+index 52fd633fc07281f11aafed10734f945b559de39d..6bbb9851a5ce554e1c4d74020558077ca2fe3c29 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
 @@ -345,7 +345,7 @@ kbase_log_subqueue_state(struct panvk_gpu_queue *queue, uint32_t subqueue,
@@ -587,10 +591,10 @@ index 80089bb..37d1fc5 100644
     struct panvk_subqueue *subq = &queue->subqueues[subqueue];
 -   uint8_t *input_page = (uint8_t *)subq->kbase.user_io + 4096;
 +   uint8_t *input_page = (uint8_t *)subq->kbase.user_io + kbase_kmod_page_size();
- 
+
     /* kbase_subqueue_emit_job() has already cleaned the CPU-written ring
      * cachelines and completed that clean with kbase_gpu_wmb().  Do not issue
-@@ -754,7 +754,7 @@ kbase_subqueue_publish(struct panvk_gpu_queue *queue, uint32_t subqueue)
+@@ -754,6 +754,6 @@ kbase_subqueue_publish(struct panvk_gpu_queue *queue, uint32_t subqueue)
      * CS_ACTIVE again after ringing it; if a suspend raced the write, the
      * scheduler kick below safely resumes the group. */
     kbase_gpu_wmb();
@@ -598,7 +602,7 @@ index 80089bb..37d1fc5 100644
 +   uint8_t *output_page = (uint8_t *)subq->kbase.user_io + 2 * kbase_kmod_page_size();
     volatile uint32_t *active =
        (volatile uint32_t *)(output_page + CS_USER_IO_OUTPUT_CS_ACTIVE);
- 
+
 @@ -792,8 +792,8 @@ kbase_subqueue_wait_seqno(struct panvk_gpu_queue *queue, uint32_t subqueue,
     volatile uint32_t *stream_progress =
        (volatile uint32_t *)((volatile uint8_t *)cell +

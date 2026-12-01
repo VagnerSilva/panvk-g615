@@ -18,18 +18,22 @@ segment, and all of them combine the segment results from local memory.
 Invocation 0 then plans the chunk as before.
 
 Generated-by: LLM
+
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 ---
  src/panfrost/libpan/draw_helper.cl | 125 +++++++++++++++++++++--------
  1 file changed, 91 insertions(+), 34 deletions(-)
 
 diff --git a/src/panfrost/libpan/draw_helper.cl b/src/panfrost/libpan/draw_helper.cl
-index dec39872678..33e92fadeec 100644
+index 6ff222a1bbab5248e29ecb5246cb69bf4acaa3d1..86fc6cb50fa859f71534646f0bd9a847942c6baf 100644
 --- a/src/panfrost/libpan/draw_helper.cl
 +++ b/src/panfrost/libpan/draw_helper.cl
-@@ -360,15 +360,77 @@ chunk_ends_strip(global struct panlib_chunk_draw *c, uint32_t pos)
+@@ -360,14 +360,76 @@ chunk_ends_strip(global struct panlib_chunk_draw *c, uint32_t pos)
        return *(global uint8_t *)addr == 0xff;
  }
- 
+
 +#define CHUNK_WG 256
 +
 +struct chunk_scan {
@@ -104,7 +108,7 @@ index dec39872678..33e92fadeec 100644
 +   local uint32_t tmp[4 * CHUNK_WG];
     uint32_t align, overlap, div;
     panlib_chunk_topology(c->prim, &align, &overlap, &div);
- 
+
 @@ -376,6 +438,27 @@ panlib_chunk_step(global struct panlib_chunk_draw *c)
     const uint32_t verts = c->in_draw[0], insts = c->in_draw[1];
     const uint32_t inst = c->next_inst;
@@ -130,7 +134,7 @@ index dec39872678..33e92fadeec 100644
 +
 +   if (cl_local_id.x != 0)
 +      return;
- 
+
     for (uint32_t i = 0; i < 5; i++)
        c->draw[i] = c->in_draw[i];
 @@ -395,17 +478,7 @@ panlib_chunk_step(global struct panlib_chunk_draw *c)
@@ -161,12 +165,12 @@ index dec39872678..33e92fadeec 100644
 -      uint32_t i = c->next_vertex, next;
 +      uint32_t next;
        bool done;
- 
+
        if (!step) {
 @@ -425,11 +496,7 @@ panlib_chunk_step(global struct panlib_chunk_draw *c)
           return;
        }
- 
+
 -      if (strips) {
 -         while (i < verts && chunk_ends_strip(c, i))
 -            i++;
@@ -177,7 +181,7 @@ index dec39872678..33e92fadeec 100644
           c->next_inst = inst + 1;
           c->next_vertex = 0;
 @@ -440,21 +507,11 @@ panlib_chunk_step(global struct panlib_chunk_draw *c)
- 
+
        if (strips) {
           const uint32_t window = min(c->max_verts, verts - i);
 -         uint32_t last = UINT32_MAX, run = 0;
@@ -191,7 +195,7 @@ index dec39872678..33e92fadeec 100644
 -               run++;
 -            }
 -         }
- 
+
 -         if (last != UINT32_MAX) {
 -            n_verts = last - i;
 -            next = last + 1;

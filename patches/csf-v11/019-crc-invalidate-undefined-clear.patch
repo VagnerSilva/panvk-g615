@@ -14,13 +14,16 @@ Purpose: Mali-G615 IDVS matrix CASE 2+ read back RGBA 0 0 0 0 after a
  Dependencies: patches/csf-v11/018-gpu-prerast-contracts.patch
  Validation test: tests/dxvk/vulkan/test_crc_invalidate_undefined_clear.py
 
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-@@ -4066,8 +4066,12 @@ invalidate_initial_attachment_crcs(struct panvk_cmd_buffer *cmdbuf,
+@@ -4597,8 +4597,12 @@ invalidate_initial_attachment_crcs(struct panvk_cmd_buffer *cmdbuf,
           vk_find_struct_const(att->pNext,
                                RENDERING_ATTACHMENT_INITIAL_LAYOUT_INFO_MESA);
- 
+
 -      if (!initial || initial->initialLayout != VK_IMAGE_LAYOUT_PREINITIALIZED)
 +      bool host_preinit =
 +         initial && initial->initialLayout == VK_IMAGE_LAYOUT_PREINITIALIZED;
@@ -28,6 +31,6 @@ diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/c
 +                     att->loadOp == VK_ATTACHMENT_LOAD_OP_DONT_CARE;
 +      if (!host_preinit && !discard)
           continue;
- 
+
        VK_FROM_HANDLE(panvk_image_view, iview, att->imageView);
        if (!iview || iview->pview.first_level != 0)

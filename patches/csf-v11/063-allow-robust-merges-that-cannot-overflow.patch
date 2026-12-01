@@ -6,18 +6,21 @@ Purpose: TBD; biblioklept
 Source/Reference: TBD, work/mesa 16914ae7537
 Tested GPU: Mali-G615 MC6 (0xb8a31030, PAN_ARCH 11)
 Tested Kbase UAPI: 1.21
-Mesa base range: 5a07217f034b3e50d8c7c7794f97a2df1742613b
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Dependencies: csf-v11/062
 Validation test: TBD
 
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 diff --git a/src/compiler/nir/nir_opt_load_store_vectorize.c b/src/compiler/nir/nir_opt_load_store_vectorize.c
-index e71d43c9b28..42fdc2a6c24 100644
+index 61ceec422130d1dfbe2c6356fd008a3f021ab9e4..44e787fbacd6da1a8b7e6ef1424522c8ba495053 100644
 --- a/src/compiler/nir/nir_opt_load_store_vectorize.c
 +++ b/src/compiler/nir/nir_opt_load_store_vectorize.c
 @@ -1445,6 +1445,15 @@ check_for_robustness(struct vectorize_ctx *ctx, struct entry *low, uint64_t high
     if (low->info->base_src < 0)
        return true;
- 
+
 +   nir_def *base = low->intrin->src[low->info->base_src].ssa;
 +   if (base->bit_size == 32 && base->num_components == 1 &&
 +       high_offset <= UINT32_MAX && get_offset_scale(low) == 1 &&

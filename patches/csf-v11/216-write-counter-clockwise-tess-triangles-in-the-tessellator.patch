@@ -26,6 +26,10 @@ PANVK_TESS_WINDING_INLINE=0 restores the second pass. Read at VkDevice
 creation.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 ---
  src/panfrost/libpan/tess_fast.cl            |  5 +++--
  src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c | 12 +++++++++---
@@ -36,12 +40,12 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  6 files changed, 33 insertions(+), 6 deletions(-)
 
 diff --git a/src/panfrost/libpan/tess_fast.cl b/src/panfrost/libpan/tess_fast.cl
-index 21dd1fcb..a321d032 100644
+index 21dd1fcbba884acb3b0d8931434ebafb8d92a4d6..a321d0328e4b434377596f353e2723842efcc3cc 100644
 --- a/src/panfrost/libpan/tess_fast.cl
 +++ b/src/panfrost/libpan/tess_fast.cl
 @@ -46,9 +46,10 @@ tess_fast_patch(constant struct poly_tess_params *p, uint32_t domain,
        poly_tess_isoline_process(p, patch, mode);
- 
+
     /* The tessellator emits clockwise triangles, swap two vertices of each
 -    * one for the other winding.
 +    * one for the other winding. With POLY_TESS_CCW_INLINE (csf-v11
@@ -53,10 +57,10 @@ index 21dd1fcb..a321d032 100644
        global uint32_t *idx = p->index_buffer;
        uint32_t end = p->counts[patch];
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-index a6fe3208..e414ca91 100644
+index a092ff1032ad345ff9757ef5572d808df824fae3..06f7bf37e08e8fbe525ba926d8094bcc6f1e0c1c 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-@@ -5078,7 +5078,12 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
+@@ -5532,7 +5532,12 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
        .partitioning = spacing,
        .points_mode = points,
        .isolines = domain == 2,
@@ -70,7 +74,7 @@ index a6fe3208..e414ca91 100644
     };
     t->heap.base = l.heap;
     t->heap.size = l.heap_size;
-@@ -5334,8 +5339,9 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
+@@ -5788,7 +5793,8 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
           panlib_tess_draw(&ctx, panlib_1d(1), PANLIB_BARRIER_NONE, td.gpu,
                            c_invs, c_prims, prims_generated);
           cs_wait_slots(b, dev->csf.sb.all_iters_mask);
@@ -81,9 +85,9 @@ index a6fe3208..e414ca91 100644
 +         panlib_tess_gen(&ctx, tess_grid, PANLIB_BARRIER_NONE, TD(p), domain);
           cs_wait_slots(b, dev->csf.sb.all_iters_mask);
        }
- 
+
 diff --git a/src/panfrost/vulkan/panvk_device.h b/src/panfrost/vulkan/panvk_device.h
-index 531b4194..2360575e 100644
+index 25c25108d5bc915af9e1bddd4cbdc41abd4e407d..7a83e7dd4f2bbefebf58c1c6e1902f07ef178ed2 100644
 --- a/src/panfrost/vulkan/panvk_device.h
 +++ b/src/panfrost/vulkan/panvk_device.h
 @@ -170,6 +170,8 @@ struct panvk_device {
@@ -93,10 +97,10 @@ index 531b4194..2360575e 100644
 +      /* PANVK_TESS_WINDING_INLINE (default 1): POLY_TESS_CCW_INLINE. */
 +      bool winding_inline;
     } tess_opt;
- 
+
     /* Device-wide thread local storage shared by all command buffers. The
 diff --git a/src/panfrost/vulkan/panvk_vX_device.c b/src/panfrost/vulkan/panvk_vX_device.c
-index 0fc93ad3..c82bf4f7 100644
+index d8e3cd1c51a1bc5eeff3c8788922303aeb4802d9..9abdab9d13433c9563117edc140d039ac612ce2e 100644
 --- a/src/panfrost/vulkan/panvk_vX_device.c
 +++ b/src/panfrost/vulkan/panvk_vX_device.c
 @@ -799,6 +799,8 @@ panvk_per_arch(create_device)(struct panvk_physical_device *physical_device,
@@ -105,11 +109,11 @@ index 0fc93ad3..c82bf4f7 100644
        debug_get_num_option("PANVK_TESS_ARENAS", 2) >= 2 ? 2 : 1;
 +   device->tess_opt.winding_inline =
 +      debug_get_num_option("PANVK_TESS_WINDING_INLINE", 1) != 0;
- 
+
     /* v9, or PANVK_GPU_PRERAST_ARENA=eager: commit both arenas here, as
      * before csf-v11/205 (64 + 96 MiB per VkDevice with the features). */
 diff --git a/src/poly/cl/tessellator.h b/src/poly/cl/tessellator.h
-index 798ca252..3864dde5 100644
+index 06d03774e4e0c255e30c9ab252b69b429c1fe7c9..015363de317c504e6b08dc04394e4d5c26e33a17 100644
 --- a/src/poly/cl/tessellator.h
 +++ b/src/poly/cl/tessellator.h
 @@ -90,6 +90,8 @@ struct INDEX_PATCH_CONTEXT2 {
@@ -118,13 +122,13 @@ index 798ca252..3864dde5 100644
     uint index_bias;
 +   /* POLY_TESS_CCW_INLINE: write triangles counter-clockwise. */
 +   bool swap_winding;
- 
+
     // array where we will store u/v's for the points we generate
     global struct poly_tess_point *Point;
 @@ -319,6 +321,12 @@ DefineTriangle(private struct CHWTessellator *ctx, int index0, int index1,
     index1 = PatchIndexValue(ctx, index1);
     index2 = PatchIndexValue(ctx, index2);
- 
+
 +   if (ctx->swap_winding) {
 +      int tmp = index1;
 +      index1 = index2;
@@ -140,7 +144,7 @@ index 798ca252..3864dde5 100644
        .index_bias = patch * POLY_TES_PATCH_ID_STRIDE,
 +      .swap_winding = (p->ccw & POLY_TESS_CCW_INLINE) != 0,
     };
- 
+
     // Is the patch culled? NaN will pass.
 @@ -1163,6 +1172,7 @@ poly_tess_quad_process(constant struct poly_tess_params *p, uint32_t patch,
     struct CHWTessellator ctx = {
@@ -148,14 +152,14 @@ index 798ca252..3864dde5 100644
        .index_bias = patch * POLY_TES_PATCH_ID_STRIDE,
 +      .swap_winding = (p->ccw & POLY_TESS_CCW_INLINE) != 0,
     };
- 
+
     // Is the patch culled?
 diff --git a/src/poly/tessellator.h b/src/poly/tessellator.h
-index 6087d97d..1e6d5c24 100644
+index 6087d97d4298010f64cb29566286eb6b84657daf..1e6d5c24d4eb1110bde2d57cd113a2d860472b67 100644
 --- a/src/poly/tessellator.h
 +++ b/src/poly/tessellator.h
 @@ -97,9 +97,15 @@ struct poly_tess_params {
- 
+
     /* When fed into a geometry shader, triangles should be counter-clockwise.
      * The tessellator always produces clockwise triangles, but we can swap
 -    * dynamically in the TES.

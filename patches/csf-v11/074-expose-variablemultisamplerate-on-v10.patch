@@ -7,27 +7,30 @@ Purpose: Expose variableMultisampleRate on v10+; no-attachment passes split the 
 Source/Reference: local, work/mesa-p5 dx-p5 600a60d18e5
 Tested GPU: Mali-G615 MC6 (0xb8a31030, PAN_ARCH 11)
 Tested Kbase UAPI: 1.21
-Mesa base range: 5a07217f034b3e50d8c7c7794f97a2df1742613b
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Dependencies: csf-v11/073
 Validation test: CTS dEQP-VK.pipeline.*.multisample.variable_rate.* + mixed_attachment_samples 8288 cases 504 Pass 0 Fail; no_attachment + sampled renderpasses.dynamic_rendering/pipeline.monolithic.multisample 3165 cases 1756 Pass 0 Fail
 
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-index 07c08a40601..67d5c620624 100644
+index db318e20b7de40a5adba5bdf5a32bdd856f12775..78485e4adcaaf2803ce0cd2dd5da1deb2b78ed55 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-@@ -2856,6 +2856,8 @@ get_tiler_flags_override(const struct panvk_draw_info *draw)
+@@ -3138,6 +3138,8 @@ get_tiler_flags_override(const struct panvk_draw_info *draw)
     return flags_override;
  }
- 
+
 +static VkResult split_render_ctx(struct panvk_cmd_buffer *cmdbuf);
 +
  static VkResult
  prepare_draw(struct panvk_cmd_buffer *cmdbuf,
               const struct panvk_draw_info *draw)
-@@ -2901,33 +2903,40 @@ prepare_draw(struct panvk_cmd_buffer *cmdbuf,
-    if (result != VK_SUCCESS)
-       return result;
- 
+@@ -3179,33 +3181,36 @@ prepare_draw(struct panvk_cmd_buffer *cmdbuf,
+       set_provoking_vertex_mode(cmdbuf, first_provoking_vertex);
+    }
+
 +   bool reemit_render_ctx = false;
 +
     if (!cmdbuf->vk.dynamic_graphics_state.rs.rasterizer_discard_enable) {
@@ -37,7 +40,7 @@ index 07c08a40601..67d5c620624 100644
        uint32_t *nr_samples = &cmdbuf->state.gfx.render.fb.nr_samples;
        uint32_t rasterization_samples =
           cmdbuf->vk.dynamic_graphics_state.ms.rasterization_samples;
- 
+
 -      /* If there's no attachment, we patch nr_samples to match
 -       * rasterization_samples, otherwise, we make sure those two numbers match.
 +      /* No attachments: rasterizationSamples may change inside the pass.
@@ -46,10 +49,6 @@ index 07c08a40601..67d5c620624 100644
         */
        if (!cmdbuf->state.gfx.render.bound_attachments) {
           assert(rasterization_samples > 0);
-+         /* ponytail: only split a render context this command buffer owns;
-+          * inherited contexts (secondaries, cross-cmdbuf resume) keep the
-+          * sample count they were created with.
-+          */
 +         if (!inherits_render_ctx(cmdbuf) && fb->sample_count != 0 &&
 +             fb->sample_count != rasterization_samples) {
 +            result = split_render_ctx(cmdbuf);
@@ -72,29 +71,25 @@ index 07c08a40601..67d5c620624 100644
 -      assert(fb->sample_count == 0 ||
 -             fb->sample_count == cmdbuf->state.gfx.render.fb.nr_samples);
     }
- 
+
 -   if (!inherits_render_ctx(cmdbuf)) {
 +   if (reemit_render_ctx || !inherits_render_ctx(cmdbuf)) {
        result = get_render_ctx(cmdbuf);
        if (result != VK_SUCCESS)
           return result;
-@@ -5289,20 +5298,37 @@ panvk_per_arch(CmdBeginRendering)(VkCommandBuffer commandBuffer,
+@@ -5779,7 +5784,7 @@ panvk_per_arch(CmdBeginRendering)(VkCommandBuffer commandBuffer,
                                    const VkRenderingInfo *pRenderingInfo)
  {
     VK_FROM_HANDLE(panvk_cmd_buffer, cmdbuf, commandBuffer);
 -   ASSERTED struct panvk_cmd_graphics_state *state = &cmdbuf->state.gfx;
 +   struct panvk_cmd_graphics_state *state = &cmdbuf->state.gfx;
- 
+
     /* patch rendering info in-place for Android efr support */
     VkRenderingInfo local_rendering_info;
-    VkRenderingAttachmentInfo local_color_att;
-    if (vk_android_is_efr_rendering_info(pRenderingInfo)) {
-       pRenderingInfo = vk_android_get_efr_rendering_info(
-          pRenderingInfo, &local_rendering_info, &local_color_att);
-    }
- 
+@@ -5791,8 +5796,25 @@ panvk_per_arch(CmdBeginRendering)(VkCommandBuffer commandBuffer,
+
     bool resuming = pRenderingInfo->flags & VK_RENDERING_RESUMING_BIT;
- 
+
 +   /* cmd_init_render_state() memsets the FB. A suspended pass may already
 +    * have baked sample count and tile size into the descriptors it emitted.
 +    */
@@ -106,7 +101,7 @@ index 07c08a40601..67d5c620624 100644
 +      resuming ? state->render.fb.layout.tile_rt_alloc_B : 0;
 +
     panvk_per_arch(cmd_init_render_state)(cmdbuf, pRenderingInfo);
- 
+
 +   if (suspended_sample_count != 0) {
 +      state->render.fb.layout.sample_count = suspended_sample_count;
 +      state->render.fb.layout.tile_size_px = suspended_tile_size_px;
@@ -117,10 +112,10 @@ index 07c08a40601..67d5c620624 100644
     /* Renderpass lowering can fold an initial layout transition into
      * CmdBeginRendering() and report the old layout through
      * VkRenderingAttachmentInitialLayoutInfoMESA instead of an image barrier.
-@@ -6238,8 +6264,42 @@ handle_deferred_queries(struct panvk_cmd_buffer *cmdbuf)
+@@ -6709,6 +6731,40 @@ handle_deferred_queries(struct panvk_cmd_buffer *cmdbuf)
     }
  }
- 
+
 +/* End the current tiler/fragment context so get_render_ctx() can emit a new
 + * one. The render pass stays open: no resolve, no flag clear, no instr_end.
 + */
@@ -158,18 +153,16 @@ index 07c08a40601..67d5c620624 100644
  VKAPI_ATTR void VKAPI_CALL
  panvk_per_arch(CmdEndRendering2KHR)(
     VkCommandBuffer commandBuffer,
-    UNUSED const VkRenderingEndInfoKHR *pRenderingEndInfo)
- {
 diff --git a/src/panfrost/vulkan/panvk_vX_physical_device.c b/src/panfrost/vulkan/panvk_vX_physical_device.c
-index eec5c4a138d..5e6d037d1d3 100644
+index e6e23ebea20f0ba145c6a392e817236ccffc90a7..7812b0ceef78aaaa4fbc0a2eeeea16b486b4f8d6 100644
 --- a/src/panfrost/vulkan/panvk_vX_physical_device.c
 +++ b/src/panfrost/vulkan/panvk_vX_physical_device.c
-@@ -374,7 +374,7 @@ panvk_per_arch(get_physical_device_features)(
+@@ -377,7 +377,7 @@ panvk_per_arch(get_physical_device_features)(
        .sparseResidency8Samples = false,
        .sparseResidency16Samples = false,
        .sparseResidencyAliased = false, /* https://gitlab.freedesktop.org/panfrost/mesa/-/issues/237 */
 -      .variableMultisampleRate = false,
 +      .variableMultisampleRate = PAN_ARCH >= 10,
        .inheritedQueries = false,
- 
+
        /* Vulkan 1.1 */

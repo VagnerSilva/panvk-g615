@@ -18,6 +18,10 @@ at half the rate of the default B10G11R11 UF16 shadow: memory against
 sampling speed, both opt-in.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 ---
  src/panfrost/vulkan/bc/panvk_bc_astc.comp  |   18 +-
  src/panfrost/vulkan/bc/panvk_bc_astc_spv.h | 7592 ++++++++++----------
@@ -26,7 +30,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  4 files changed, 3832 insertions(+), 3806 deletions(-)
 
 diff --git a/src/panfrost/vulkan/bc/panvk_bc_astc.comp b/src/panfrost/vulkan/bc/panvk_bc_astc.comp
-index 1f67920a..fb531b76 100644
+index 1f67920a03fea9f15bdb43d7dadcabc298b551a8..fb531b76f31d62418cb1668f5904a225da4ad8a0 100644
 --- a/src/panfrost/vulkan/bc/panvk_bc_astc.comp
 +++ b/src/panfrost/vulkan/bc/panvk_bc_astc.comp
 @@ -3,8 +3,8 @@
@@ -43,7 +47,7 @@ index 1f67920a..fb531b76 100644
 @@ -26,6 +26,10 @@ layout(buffer_reference, std430, buffer_reference_align = 4) writeonly buffer Ou
      uint data[];
  };
- 
+
 +/* csf-v11/208: 8 = BC6H UF16, 9 = BC6H SF16 (PANVK_BC_BC6H=astc_sf),
 + * whose negative texels become 0 (ASTC HDR has no sign). */
 +layout(constant_id = 2) const uint XC_MODE = 8u;
@@ -54,7 +58,7 @@ index 1f67920a..fb531b76 100644
 @@ -855,7 +859,7 @@ main()
     uvec4 payload = uvec4(ibuf.data[iw], ibuf.data[iw + 1u], ibuf.data[iw + 2u],
                           ibuf.data[iw + 3u]);
- 
+
 -   is_signed = false;
 +   is_signed = XC_MODE == 9u;
     int mode = extract_bits(payload, 0, 5);
@@ -76,7 +80,7 @@ index 1f67920a..fb531b76 100644
        g_h[3 * p + 1] = rgb.g;
        g_h[3 * p + 2] = rgb.b;
 diff --git a/src/panfrost/vulkan/bc/panvk_bc_astc_spv.h b/src/panfrost/vulkan/bc/panvk_bc_astc_spv.h
-index 936f00bc..62dce8e0 100644
+index 936f00bc712e97b80abf48ff2f48dcc7309bfb76..62dce8e026980371c4fa7dae5727d765dcc9a43e 100644
 --- a/src/panfrost/vulkan/bc/panvk_bc_astc_spv.h
 +++ b/src/panfrost/vulkan/bc/panvk_bc_astc_spv.h
 @@ -1,7 +1,7 @@
@@ -7692,7 +7696,7 @@ index 936f00bc..62dce8e0 100644
 +	0x00000002,0x000015db,0x000000c4,0x000100fd,0x00010038
  };
 diff --git a/src/panfrost/vulkan/panvk_image.c b/src/panfrost/vulkan/panvk_image.c
-index af6bd0da..098d12a8 100644
+index 2adf5361594fcd4f9636cb4091581aa5435a2042..c82e2b5664398679faddd820bdb5acafa2254648 100644
 --- a/src/panfrost/vulkan/panvk_image.c
 +++ b/src/panfrost/vulkan/panvk_image.c
 @@ -837,19 +837,24 @@ static void panvk_bc_raw_rebind(struct panvk_image *image);
@@ -7707,11 +7711,11 @@ index af6bd0da..098d12a8 100644
 +                     VkFormat format)
  {
     static int on = -1;
- 
+
 -   if (on < 0) {
 +   if (p_atomic_read(&on) < 0) {
        const char *mode = os_get_option("PANVK_BC_BC6H");
- 
+
 -      if (mode && strcmp(mode, "astc") && strcmp(mode, "exact"))
 +      if (mode && strcmp(mode, "astc") && strcmp(mode, "astc_sf") &&
 +          strcmp(mode, "exact"))
@@ -7723,26 +7727,28 @@ index af6bd0da..098d12a8 100644
 -   if (!p_atomic_read(&on))
 +   if (p_atomic_read(&on) < (format == VK_FORMAT_BC6H_SFLOAT_BLOCK ? 2 : 1))
        return false;
- 
+
     const struct pan_format fmt =
-@@ -943,9 +948,10 @@ panvk_image_init(struct panvk_image *image,
-        * in the raw store instead of the image memory. */
+@@ -940,10 +945,11 @@ panvk_image_init(struct panvk_image *image,
+          !(image->vk.usage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
        const bool raw_store = !no_raw && panvk_bc_raw_store_wanted(image);
- 
+
 -      if (image->vk.format == VK_FORMAT_BC6H_UFLOAT_BLOCK &&
 +      if ((image->vk.format == VK_FORMAT_BC6H_UFLOAT_BLOCK ||
 +           image->vk.format == VK_FORMAT_BC6H_SFLOAT_BLOCK) &&
            !(image->vk.create_flags & VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT) &&
 -          panvk_bc_lowmem_astc(phys_dev)) {
+-         /* Mutable images can have a signed view of the BC6H data. */
 +          panvk_bc_lowmem_astc(phys_dev, image->vk.format)) {
-          /* csf-v11/202: BC6H UF16 -> ASTC 4x4 HDR (8 bpp). MUTABLE images
-           * stay exact: an SFLOAT view of the UF16 data would sample the
-           * ASTC shadow as signed. */
++         /* Mutable images can have a view with the other signedness. */
+          image->bc_lowmem = 3;
+          image->bc_format = VK_FORMAT_ASTC_4x4_SFLOAT_BLOCK;
+          image->bc_no_raw = no_raw;
 diff --git a/src/panfrost/vulkan/panvk_vX_cmd_meta.c b/src/panfrost/vulkan/panvk_vX_cmd_meta.c
-index 894493a9..d96a4678 100644
+index 90070a1d92b0717da7e0265ed50cba86228c4efe..ca8a558904a85290a3764f38aa1e2327a1705914 100644
 --- a/src/panfrost/vulkan/panvk_vX_cmd_meta.c
 +++ b/src/panfrost/vulkan/panvk_vX_cmd_meta.c
-@@ -919,7 +919,9 @@ bc_xcode_mode(VkFormat format)
+@@ -938,7 +938,9 @@ bc_xcode_mode(VkFormat format)
     case VK_FORMAT_BC5_UNORM_BLOCK:
        return 6;
     case VK_FORMAT_BC6H_UFLOAT_BLOCK:
@@ -7753,7 +7759,7 @@ index 894493a9..d96a4678 100644
     default:
        assert(format == VK_FORMAT_BC5_SNORM_BLOCK);
        return 7;
-@@ -978,7 +980,7 @@ get_bc_xcode_pipeline(struct panvk_device *dev, bool astc, uint32_t mode,
+@@ -997,7 +999,7 @@ get_bc_xcode_pipeline(struct panvk_device *dev, bool astc, uint32_t mode,
        uint32_t astc;
     } key = {
        .type = PANVK_META_OBJECT_KEY_BC_XCODE_SHADER,
@@ -7762,7 +7768,7 @@ index 894493a9..d96a4678 100644
        .opts = astc ? 0 : panvk_bc_lm_opts(),
        .astc = astc,
     };
-@@ -996,7 +998,7 @@ get_bc_xcode_pipeline(struct panvk_device *dev, bool astc, uint32_t mode,
+@@ -1015,7 +1017,7 @@ get_bc_xcode_pipeline(struct panvk_device *dev, bool astc, uint32_t mode,
        {.constantID = 3, .offset = offsetof(__typeof__(key), opts), .size = 4},
     };
     const VkSpecializationInfo spec = {
@@ -7771,6 +7777,3 @@ index 894493a9..d96a4678 100644
        .pMapEntries = spec_map,
        .dataSize = sizeof(key),
        .pData = &key,
--- 
-2.55.0
-

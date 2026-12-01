@@ -38,6 +38,10 @@ unchanged. Validation: FTL shiba (v11) and panther (v10) PanProbe 39/39
 with tess_perf hashes equal to 112 (RC5-universal-114).
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 ---
  src/panfrost/vulkan/csf/panvk_cmd_buffer.h    |  5 +++
  src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c | 45 +++++++++++++++++--
@@ -47,28 +51,29 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  5 files changed, 50 insertions(+), 18 deletions(-)
 
 diff --git a/src/panfrost/vulkan/csf/panvk_cmd_buffer.h b/src/panfrost/vulkan/csf/panvk_cmd_buffer.h
-index fe562fee..9d8110e6 100644
+index 93be7769b07612436f2414f3f8ef80af25dbf6e9..baddd61c58c501d214196fd5f538a5f63177543d 100644
 --- a/src/panfrost/vulkan/csf/panvk_cmd_buffer.h
 +++ b/src/panfrost/vulkan/csf/panvk_cmd_buffer.h
-@@ -1136,6 +1136,11 @@ cs_emit_layer_fragment_state(struct cs_builder *b, struct cs_index fbd_ptr)
+@@ -1182,7 +1182,12 @@ cs_emit_layer_fragment_state(struct cs_builder *b, struct cs_index fbd_ptr)
  }
  #endif /* PAN_ARCH >= 14 */
- 
+
 +/* csf-v11 232: copy the command buffer's TLS pointer (and, with
 + * PANVK_TLS_SPARSE, its stack size) into a per-job TSD on the GPU. */
 +void panvk_per_arch(cmd_copy_tls_to_tsd)(struct panvk_cmd_buffer *cmdbuf,
 +                                         struct cs_builder *b, uint64_t tsd);
 +
- void panvk_per_arch(collect_crc_invalidation_deps)(const VkDependencyInfo *info,
+ void panvk_per_arch(collect_crc_invalidation_deps)(struct panvk_device *dev,
+                                                    const VkDependencyInfo *info,
                                                     struct panvk_cs_deps *deps,
                                                     uint64_t *crc_addrs);
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c
-index 53cf5d90..9bb47dc7 100644
+index 58d3a8db142ff321a4a44801fcffc1fc2c28a032..d3a93b5e8fe53d58ab4f7cd71debbfe944d88c6c 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c
 @@ -299,7 +299,8 @@ dev_tls_create(struct panvk_device *dev, const struct dev_tls_layout *l)
  }
- 
+
  static uint64_t
 -get_device_tls(struct panvk_cmd_buffer *cmdbuf, const struct dev_tls_layout *l)
 +get_device_tls(struct panvk_cmd_buffer *cmdbuf, const struct dev_tls_layout *l,
@@ -77,7 +82,7 @@ index 53cf5d90..9bb47dc7 100644
     struct panvk_device *dev = to_panvk_device(cmdbuf->vk.base.device);
     const bool free_old = dev_tls_free_old();
 @@ -351,6 +352,10 @@ get_device_tls(struct panvk_cmd_buffer *cmdbuf, const struct dev_tls_layout *l)
- 
+
     if (cur) {
        addr = cur->addr.dev;
 +      /* csf-v11 232: the stride the alias slots of a sparse BO assume. */
@@ -92,20 +97,20 @@ index 53cf5d90..9bb47dc7 100644
        to_panvk_physical_device(dev->vk.physical);
     unsigned core_id_range = pan_query_core_id_range(&phys_dev->kmod.dev->props);
 +   unsigned sparse_thread_size = 0;
- 
+
     if (cmdbuf->state.tls.info.tls.size) {
        unsigned thread_tls_alloc =
 @@ -391,16 +397,45 @@ emit_tls(struct panvk_cmd_buffer *cmdbuf)
           .threads = thread_tls_alloc,
        };
- 
+
 -      cmdbuf->state.tls.info.tls.ptr = get_device_tls(cmdbuf, &layout);
 +      cmdbuf->state.tls.info.tls.ptr =
 +         get_device_tls(cmdbuf, &layout, &sparse_thread_size);
     }
- 
+
     assert(!cmdbuf->state.tls.info.wls.size);
- 
+
     if (cmdbuf->state.tls.desc.cpu) {
 -      GENX(pan_emit_tls)(&cmdbuf->state.tls.info, cmdbuf->state.tls.desc.cpu);
 +      /* csf-v11 232: a sparse BO's alias slots are THREAD_TLS_ALLOC x its own
@@ -120,7 +125,7 @@ index 53cf5d90..9bb47dc7 100644
 +      GENX(pan_emit_tls)(&info, cmdbuf->state.tls.desc.cpu);
     }
  }
- 
+
 +/* csf-v11 232: per-job TSDs (dispatch, precomp, the gpu_prerast and
 + * tessellation compute jobs) were written with their own shader's stack size
 + * and only took the TLS pointer from the command buffer's descriptor, which
@@ -144,11 +149,11 @@ index 53cf5d90..9bb47dc7 100644
   * Write all sync point updates to seqno registers and reset the relative sync
   * points to 0.
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_dispatch.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_dispatch.c
-index 3586e17b..978f4213 100644
+index 2c0bc85363b1c96a397a9fe7a3d97f28184dcf43..89b975527d8c26e4edec0eca811cf37db3097f1f 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_dispatch.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_dispatch.c
 @@ -416,13 +416,7 @@ cmd_dispatch(struct panvk_cmd_buffer *cmdbuf, struct panvk_dispatch_info *info)
- 
+
     /* Copy the global TLS pointer and size to the per-job TSD. */
     if (cs->info.tls_size) {
 -      cs_move64_to(b, cs_scratch_reg64(b, 0), cmdbuf->state.tls.desc.gpu);
@@ -160,13 +165,13 @@ index 3586e17b..978f4213 100644
 -      cs_flush_stores(b);
 +      panvk_per_arch(cmd_copy_tls_to_tsd)(cmdbuf, b, tsd);
     }
- 
+
     panvk_per_arch(cmd_dispatch_shader)(cmdbuf, cs, cs_desc_state,
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-index 00c5c5f3..078158f6 100644
+index 924a8fa11d65d9363ba58e009c0e30ac5fc9211e..6e87e252ca8637c3a23d5199eeeef7f6bca1bfa5 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-@@ -3753,11 +3753,7 @@ gpu_prerast_launch_cs_desc(struct panvk_cmd_buffer *cmdbuf,
+@@ -4241,11 +4241,7 @@ gpu_prerast_launch_cs_desc(struct panvk_cmd_buffer *cmdbuf,
     if (cs->info.tls_size) {
        struct cs_builder *b =
           panvk_get_cs_builder(cmdbuf, PANVK_SUBQUEUE_COMPUTE);
@@ -177,14 +182,14 @@ index 00c5c5f3..078158f6 100644
 -      cs_flush_stores(b);
 +      panvk_per_arch(cmd_copy_tls_to_tsd)(cmdbuf, b, tsd);
     }
- 
+
     compute_state_set_dirty(cmdbuf, CS);
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_precomp.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_precomp.c
-index a3be5176..cae3a7b0 100644
+index e018f6f21ec72d07600aa20e5766c5be7d4dfa19..a99158e4de53c98106465f5a4c295a14fba63baa 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_precomp.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_precomp.c
 @@ -66,13 +66,7 @@ panvk_per_arch(dispatch_precomp)(struct panvk_precomp_ctx *ctx,
- 
+
     /* Copy the global TLS pointer and size to the per-job TSD. */
     if (shader->info.tls_size) {
 -      cs_move64_to(b, cs_scratch_reg64(b, 0), cmdbuf->state.tls.desc.gpu);
@@ -196,7 +201,7 @@ index a3be5176..cae3a7b0 100644
 -      cs_flush_stores(b);
 +      panvk_per_arch(cmd_copy_tls_to_tsd)(cmdbuf, b, tsd);
     }
- 
+
     cs_update_compute_ctx(b) {
 -- 
 2.55.0

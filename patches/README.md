@@ -49,6 +49,15 @@ late v11 prerequisites: Kbase/model APIs (235), varying architecture (236),
 EXEC/JIT and ION (237), build/discovery policy (238), XCB symbols (239), and
 the shared draw-chunk instance cap (240).
 
+The rebase to Mesa `651a12d357cefc7ee30f53f6bed0422d51202040` preserves
+the main series through 241: no patch or feature is added or retired.
+In particular, 049 retains its blocking query wait, 207/225 retain the BC
+lazy/raw policy, and 230/232 retain sparse TLS backing and matching TSD strides.
+Adaptations account for upstream shader variants, descriptor helpers, moved
+utrace allocation and the public memory-budget API. Patch 236 preserves the
+original exclusion of compute-lowered variants from varying-layout collection.
+Historical test results in patch headers are not validation of the new base.
+
 Patch 241 enables private BO accounting in the default memory budget and
 subtracts a configurable reserve before using 85% of the remaining available
 system memory. `PANVK_MEM_RESERVE_MB` defaults to 512 MiB on Android and 256 MiB

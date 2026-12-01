@@ -16,17 +16,21 @@ Purpose: Make the GPU prerast lowered VS actually execute and feed IDVS.
 Source/Reference: Mesa poly at 5a07217f034b3e50d8c7c7794f97a2df1742613b
 Tested GPU: Mali-G615 MC6 (0xb8a31030, PAN_ARCH 11)
 Tested Kbase UAPI: 1.21
-Mesa base range: 5a07217f034b3e50d8c7c7794f97a2df1742613b
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Dependencies: csf, csf-v11/018
 Validation test: tests/dxvk/vulkan/test_gpu_prerast_contracts.py, tests/dxvk/vulkan/gpu_prerast_slice.c
 
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c
+index 3599dfc125ae69cf39072757fbfbc3d67907b896..6bc9485b6ecf73fb175b2ce4edcc8a48f21dffee 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c
-@@ -336,6 +336,18 @@
+@@ -338,6 +338,18 @@ add_execution_dependency(struct panvk_device *dev,
           dst_subqueues |= BITFIELD_BIT(i);
     }
- 
+
 +   /* gpu_prerast runs the lowered VS on the COMPUTE subqueue, which reads
 +    * indirect params, vertex inputs and VS resources.  Make it a consumer of
 +    * those stages so GPU-written inputs are visible before the dispatch. */
@@ -40,15 +44,16 @@ diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c b/src/panfrost/vulkan
 +      dst_subqueues |= BITFIELD_BIT(PANVK_SUBQUEUE_COMPUTE);
 +
     const bool dst_host = dst_stages & VK_PIPELINE_STAGE_2_HOST_BIT;
- 
+
     /* nothing to wait */
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
+index 98c886ad3d9b9a6d801d5cc440978599e82c2771..32d43d9a8f8baaa2e06677ddde5e5cd9ffb8276f 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-@@ -3507,6 +3507,37 @@
+@@ -3999,6 +3999,37 @@ gpu_prerast_release_arena(struct panvk_cmd_buffer *cmdbuf, uint64_t arena)
     cs_sync32_add(b, true, MALI_CS_SYNC_SCOPE_CSG, one, addr, cs_now());
  }
- 
+
 +static void
 +gpu_prerast_launch_cs(struct panvk_cmd_buffer *cmdbuf,
 +                      const struct panvk_shader_variant *cs,
@@ -83,10 +88,10 @@ diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/c
  static bool
  gpu_prerast_draw(struct panvk_cmd_buffer *cmdbuf,
                   const struct panvk_draw_info *source)
-@@ -3520,6 +3551,20 @@
+@@ -4012,6 +4043,20 @@ gpu_prerast_draw(struct panvk_cmd_buffer *cmdbuf,
     panvk_per_arch(cmd_prepare_draw_sysvals)(
        cmdbuf, source, panvk_shader_only_variant(get_fs(cmdbuf)));
- 
+
 +   /* The lowered VS runs as RUN_COMPUTE and needs its own LOCAL_STORAGE
 +    * descriptor. gfx.tsd is only allocated by prepare_draw(), which runs
 +    * after this point, so reusing it passed TSD=0 and the compute CS raised
@@ -104,7 +109,7 @@ diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/c
     uint64_t arena = panvk_priv_mem_dev_addr(dev->gpu_prerast_arena);
     uint64_t params = arena + PANVK_GPU_PRERAST_PARAMS_OFFSET;
     uint64_t records = arena + PANVK_GPU_PRERAST_RECORD_OFFSET;
-@@ -3676,8 +3721,7 @@
+@@ -4168,8 +4213,7 @@ gpu_prerast_draw(struct panvk_cmd_buffer *cmdbuf,
     };
     if (source->indirect.buffer_dev_addr)
        dispatch.indirect.buffer_dev_addr = dispatch_params;
@@ -112,12 +117,13 @@ diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/c
 -                 push.gpu, &dispatch);
 +   gpu_prerast_launch_cs(cmdbuf, lowered, push.gpu, tsd, &dispatch);
     gpu_prerast_wait_compute(cmdbuf);
- 
+
     struct panvk_draw_info generated = *source;
 diff --git a/src/panfrost/vulkan/panvk_vX_shader.c b/src/panfrost/vulkan/panvk_vX_shader.c
+index 1906c2c336e6aba051d8271ab451f90bbce60722..745b55aff56be40c76f559908d9af4ac7d13fcab 100644
 --- a/src/panfrost/vulkan/panvk_vX_shader.c
 +++ b/src/panfrost/vulkan/panvk_vX_shader.c
-@@ -631,8 +631,11 @@
+@@ -724,8 +724,11 @@ panvk_gpu_prerast_lower_vs_before_gs_intr(nir_builder *b,
     b->cursor = nir_instr_remove(&intr->instr);
     nir_io_semantics sem = nir_intrinsic_io_semantics(intr);
     uint64_t mask = b->shader->info.outputs_written;
@@ -130,7 +136,7 @@ diff --git a/src/panfrost/vulkan/panvk_vX_shader.c b/src/panfrost/vulkan/panvk_v
     unsigned nout = util_bitcount64(mask);
     nir_def *p = nir_load_vertex_param_buffer_poly(b);
     nir_def *nr_verts = nir_load_global(
-@@ -650,7 +653,16 @@
+@@ -743,7 +746,16 @@ panvk_gpu_prerast_lower_vs_before_gs_intr(nir_builder *b,
        b, out_buf,
        nir_u2u64(b, nir_iadd_imm(b, nir_imul_imm(b, linear, nout * 16),
                                  slot * 16 + nir_intrinsic_component(intr) * 4)));
@@ -148,10 +154,10 @@ diff --git a/src/panfrost/vulkan/panvk_vX_shader.c b/src/panfrost/vulkan/panvk_v
                      .write_mask = nir_intrinsic_write_mask(intr),
                      .align_mul = 4);
     return true;
-@@ -663,37 +675,68 @@
+@@ -756,36 +768,67 @@ panvk_gpu_prerast_lower_vs_outputs(nir_shader *vs)
                                       nir_metadata_control_flow, NULL);
  }
- 
+
 +/* Output slot types seen by the lowered VS, so the passthrough stores each
 + * record slot with the same NIR type the original VS used.
 + */
@@ -203,7 +209,7 @@ diff --git a/src/panfrost/vulkan/panvk_vX_shader.c b/src/panfrost/vulkan/panvk_v
      nir_def *linear = nir_iadd(&b, vertex,
                                 nir_imul(&b, nir_load_instance_id(&b), verts));
      nir_def *record = nir_iadd(&b, base, nir_imul(&b, nir_u2u64(&b, linear), stride));
- 
+
 -    u_foreach_bit64(location, source->info.outputs_written) {
 -       unsigned slot = util_bitcount64(source->info.outputs_written &
 -                                       BITFIELD64_MASK(location));
@@ -219,13 +225,12 @@ diff --git a/src/panfrost/vulkan/panvk_vX_shader.c b/src/panfrost/vulkan/panvk_v
 +                        .src_type = type,
                          .io_semantics = { .location = location, .num_slots = 1 });
      }
- 
+
 -   b.shader->info.outputs_written = source->info.outputs_written;
 +   b.shader->info.outputs_written = outputs;
     return b.shader;
  }
- 
-@@ -1670,7 +1713,6 @@
+@@ -1787,7 +1830,6 @@ panvk_compile_shader(struct panvk_device *dev,
  #if PAN_ARCH >= 10
     if (info->stage == MESA_SHADER_VERTEX) {
        shader->gpu_prerast.io.abi_version = PANVK_GPU_PRERAST_ABI_VERSION;
@@ -233,15 +238,17 @@ diff --git a/src/panfrost/vulkan/panvk_vX_shader.c b/src/panfrost/vulkan/panvk_v
        shader->gpu_prerast.io.clip_distance_array_size =
           info->nir->info.clip_distance_array_size;
        shader->gpu_prerast.io.cull_distance_array_size =
-@@ -1697,6 +1739,7 @@
-    case MESA_SHADER_VERTEX: {
- #if PAN_ARCH >= 10
-       const enum panvk_vs_variant last_variant = PANVK_VS_VARIANT_GPU_PASSTHROUGH;
+@@ -1834,6 +1876,9 @@ panvk_compile_shader(struct panvk_device *dev,
+
+       STATIC_ASSERT(PANVK_VS_VARIANT_HW == 0);
+       STATIC_ASSERT(PANVK_VS_VARIANT_SW == 1);
++#if PAN_ARCH >= 10
 +      struct panvk_gpu_prerast_out_types out_types = {0};
- #else
-       const enum panvk_vs_variant last_variant = PANVK_VS_VARIANT_HW;
- #endif
-@@ -1709,7 +1752,10 @@
++#endif
+       const enum panvk_vs_variant last_variant =
+ #if PAN_ARCH >= 10
+          PANVK_VS_VARIANT_GPU_PASSTHROUGH;
+@@ -1855,7 +1900,10 @@ panvk_compile_shader(struct panvk_device *dev,
  #if PAN_ARCH >= 10
           const bool clone_nir = true;
           nir_shader *nir = v == PANVK_VS_VARIANT_GPU_PASSTHROUGH
@@ -251,9 +258,9 @@ diff --git a/src/panfrost/vulkan/panvk_vX_shader.c b/src/panfrost/vulkan/panvk_v
 +                                   shader->gpu_prerast.io.outputs_written,
 +                                   &out_types)
                                : nir_shader_clone(NULL, info->nir);
- #else
-          const bool clone_nir = (v != last_variant);
-@@ -1779,6 +1825,17 @@
+          gpu_lower = v == PANVK_VS_VARIANT_GPU_LOWERED;
+          if (gpu_lower) {
+@@ -1918,6 +1966,17 @@ panvk_compile_shader(struct panvk_device *dev,
              panvk_lower_nir_io(nir);
  #if PAN_ARCH >= 10
              if (gpu_lower) {
@@ -271,11 +278,12 @@ diff --git a/src/panfrost/vulkan/panvk_vX_shader.c b/src/panfrost/vulkan/panvk_v
                 NIR_PASS(_, nir, pan_nir_lower_vs_inputs_poly);
                 NIR_PASS(_, nir, panvk_gpu_prerast_lower_vs_outputs);
                 panvk_gpu_prerast_emit_generated_records(nir);
-@@ -1806,7 +1863,5 @@
- #if PAN_ARCH >= 10
+@@ -1952,8 +2011,6 @@ panvk_compile_shader(struct panvk_device *dev,
+          if (v == PANVK_VS_VARIANT_HW) {
              shader->gpu_prerast.io.varyings = varying_layout;
              shader->gpu_prerast.io.varying_count = nir->num_outputs;
 -            shader->gpu_prerast.io.record_stride =
 -               ALIGN_POT(util_bitcount64(info->nir->info.outputs_written) * 16, 16);
- #endif
           }
+          if (v == PANVK_VS_VARIANT_GPU_PASSTHROUGH)
+             variant_inputs.varying_layout = &shader->gpu_prerast.io.varyings;

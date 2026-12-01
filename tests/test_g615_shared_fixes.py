@@ -51,7 +51,7 @@ static int fake_fstat(int fd, struct stat *st)
 }
 #define fstat fake_fstat
 #define vk_errorf(instance, code, ...) (++errors, code)
-static void *get_memory_budget(dev_t key)
+static void *vk_memory_budget_acquire(dev_t key)
 {
    budget_calls++;
    budget_key = key;

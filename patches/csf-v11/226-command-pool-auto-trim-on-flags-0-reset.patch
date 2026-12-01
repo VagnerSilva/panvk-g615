@@ -21,18 +21,22 @@ Knob: PANVK_CMD_POOL_AUTOTRIM=0 (or PANVK_CMD_POOL_TRIM=0) = old. Arch:
 v10+ only (checked at run time; v6/v7/v9 keep the old path).
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 ---
  src/panfrost/vulkan/panvk_cmd_pool.c | 67 ++++++++++++++++++++++++++++
  1 file changed, 67 insertions(+)
 
 diff --git a/src/panfrost/vulkan/panvk_cmd_pool.c b/src/panfrost/vulkan/panvk_cmd_pool.c
-index 25499266..ad185421 100644
+index 25499266e38701e3de396d3c5d3723de0c31b5db..fe41b85392977f526b80a8c8f51882bc90e90278 100644
 --- a/src/panfrost/vulkan/panvk_cmd_pool.c
 +++ b/src/panfrost/vulkan/panvk_cmd_pool.c
 @@ -108,11 +108,59 @@ panvk_cmd_pool_release_free_bos(struct panvk_cmd_pool *pool)
     }
  }
- 
+
 +/* csf-v11 226: DXVK resets its command pools with flags = 0 after every
 + * submission and never trims them, so 220 freed nothing there and each
 + * pool's free lists stayed at the largest command list it ever recorded
@@ -86,13 +90,13 @@ index 25499266..ad185421 100644
  {
     VK_FROM_HANDLE(panvk_cmd_pool, pool, commandPool);
 +   VK_FROM_HANDLE(panvk_device, device, _device);
- 
+
     const bool release_resources =
        (flags & VK_COMMAND_POOL_RESET_RELEASE_RESOURCES_BIT) != 0;
 @@ -127,6 +175,16 @@ panvk_ResetCommandPool(VkDevice _device, VkCommandPool commandPool,
        return vk_common_ResetCommandPool(_device, commandPool, flags);
     }
- 
+
 +   struct panvk_bo_pool *bo_pools[PANVK_CMD_POOL_BO_POOLS];
 +   unsigned before[PANVK_CMD_POOL_BO_POOLS] = {0};
 +   const bool autotrim =
@@ -104,12 +108,12 @@ index 25499266..ad185421 100644
 +   }
 +
     VkResult result = vk_common_ResetCommandPool(_device, commandPool, flags);
- 
+
     /* The command buffer resets above splice their BOs into the pool free
-@@ -135,6 +193,14 @@ panvk_ResetCommandPool(VkDevice _device, VkCommandPool commandPool,
+@@ -135,5 +193,13 @@ panvk_ResetCommandPool(VkDevice _device, VkCommandPool commandPool,
     if (result == VK_SUCCESS && release_resources)
        panvk_cmd_pool_release_free_bos(pool);
- 
+
 +   if (result == VK_SUCCESS && autotrim) {
 +      for (unsigned i = 0; i < PANVK_CMD_POOL_BO_POOLS; i++) {
 +         const unsigned after = list_length(&bo_pools[i]->free_bos);
@@ -120,6 +124,6 @@ index 25499266..ad185421 100644
 +
     return result;
  }
- 
+
 -- 
 2.55.0
