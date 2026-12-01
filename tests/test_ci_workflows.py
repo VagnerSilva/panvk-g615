@@ -78,6 +78,32 @@ class WorkflowTests(unittest.TestCase):
             self.assertIn("libxrandr-dev:arm64", packages)
             self.assertNotIn("libxrandr-dev", packages)
 
+    def test_host_checks_install_vulkan_headers_before_tests(self):
+        for workflow, job in (("source-drift.yml", "drift"), ("build.yml", "checks")):
+            with self.subTest(workflow=workflow):
+                steps = self.workflow(workflow)["jobs"][job]["steps"]
+                install = next(index for index, step in enumerate(steps)
+                               if "apt-get install" in step.get("run", ""))
+                tests = next(index for index, step in enumerate(steps)
+                             if "unittest discover" in step.get("run", ""))
+                self.assertLess(install, tests)
+                with tempfile.TemporaryDirectory() as directory:
+                    root = Path(directory)
+                    sudo = root / "sudo"
+                    sudo.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$APT_LOG"\n')
+                    sudo.chmod(0o755)
+                    log = root / "apt.log"
+                    result = subprocess.run(
+                        ["bash", "-e", "-o", "pipefail", "-c", steps[install]["run"]],
+                        cwd=root, env=dict(os.environ, PATH=f"{root}:{os.environ['PATH']}",
+                                           APT_LOG=str(log)),
+                        text=True, capture_output=True,
+                    )
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    packages = next(shlex.split(line)[3:] for line in log.read_text().splitlines()
+                                    if line.startswith("apt-get install -y "))
+                    self.assertIn("libvulkan-dev", packages)
+
     def test_native_spirv_tools_checks_installed_linker_api(self):
         steps = self.workflow("build.yml")["jobs"]["build"]["steps"]
         command = next(step["run"] for step in steps

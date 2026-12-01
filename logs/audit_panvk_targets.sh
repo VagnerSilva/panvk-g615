@@ -36,7 +36,10 @@ SLICES_PER_SEC=$(( (SYSCALL_END - SYSCALL_START) / DURATION ))
 # -------------------------------------------------------------------
 # TESTE 2: Auditoria de Banda de Memória / AFBC / Contadores Mali
 # -------------------------------------------------------------------
-MALI_MEM=$(adb shell "cat /sys/class/misc/mali0/device/mem_pool_size /sys/kernel/debug/mali0/gpu_memory 2>/dev/null | head -n 10" | tr -d '\r')
+# MALI_MEM=$(adb shell "cat /sys/class/misc/mali0/device/mem_pool_size /sys/kernel/debug/mali0/gpu_memory 2>/dev/null | head -n 10" | tr -d '\r')
+# BANDWIDTH_INFO=$(adb shell "cat /sys/kernel/ged/hal/loading_base /sys/kernel/ged/hal/loading_stride 2>/dev/null" | tr -d '\r')
+MALI_MEM=$(adb shell "su -c 'cat /sys/kernel/debug/mali0/gpu_memory 2>/dev/null | grep -E \"kctx|$PID\" | head -n 10'" | tr -d '\r')
+GPU_FREQ=$(adb shell "cat /sys/kernel/ged/hal/current_freqency /proc/gpufreqv2/gpufreq_status 2>/dev/null | head -n 5" | tr -d '\r')
 BANDWIDTH_INFO=$(adb shell "cat /sys/kernel/ged/hal/loading_base /sys/kernel/ged/hal/loading_stride 2>/dev/null" | tr -d '\r')
 
 # -------------------------------------------------------------------
@@ -56,13 +59,21 @@ echo ""
 echo "-------------------------------------------------------------------"
 echo "EVIDÊNCIA 2: SATURAÇÃO DE SHADERS VS BANDA DE MEMÓRIA (Alvos #2 e #3)"
 echo "-------------------------------------------------------------------"
+# echo "GED GPU Utilization (Início): ${GED_START:-N/A}"
+# echo "GED GPU Utilization (Fim):    ${GED_END:-N/A}"
+# echo "Memória alocada no mali0:"
+# echo "${MALI_MEM:-Não exposto sem debugfs}"
+# echo "-> Nota: No formato GED (Total Active, Vertex/Tiler, Fragment),"
+# echo "   se Fragment estiver próximo de 95-100%, o gargalo é pixel/textura/AFBC."
+# echo ""
 echo "GED GPU Utilization (Início): ${GED_START:-N/A}"
 echo "GED GPU Utilization (Fim):    ${GED_END:-N/A}"
-echo "Memória alocada no mali0:"
-echo "${MALI_MEM:-Não exposto sem debugfs}"
-echo "-> Nota: No formato GED (Total Active, Vertex/Tiler, Fragment),"
-echo "   se Fragment estiver próximo de 95-100%, o gargalo é pixel/textura/AFBC."
-echo ""
+echo "Clock / DVFS da GPU:"
+echo "${GPU_FREQ:-N/A}"
+echo "Loading Base / Stride:"
+echo "${BANDWIDTH_INFO:-N/A}"
+echo "Memória alocada no mali0 (kctx):"
+echo "${MALI_MEM:-Não exposto}"
 
 echo "-------------------------------------------------------------------"
 echo "EVIDÊNCIA 3: VARIÁVEIS DE DEBUG/COMPILADOR ATIVAS NO PROCESSO"

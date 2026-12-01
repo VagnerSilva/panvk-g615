@@ -10,6 +10,10 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - name: Install host test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libvulkan-dev
       - name: Report upstream revision; validate patches only on pinned Mesa
         run: |
           set -euo pipefail
