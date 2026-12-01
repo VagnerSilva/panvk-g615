@@ -10,16 +10,16 @@ Source/Reference: https://gitlab.freedesktop.org/mesa/mesa.git
 Tested GPU: Moto G86 Mali-G615 MC2 (PAN_ARCH 11), Android/Bionic (v11 test build).
 Tested Kbase UAPI: Kbase CSF v11 (no UAPI changes).
 Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
-Dependencies: common/021.
+Dependencies: csf-v11/241.
 Validation test: git apply --check --whitespace=error -v; full g615-v11-csf
- patch series replay; Nyushu (010097000BC10000) frozen scene transition
- verified on device (v11).
+ strict apply-patches.sh replay; Nyushu (010097000BC10000) frozen scene
+ transition verified on device (v11).
 
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-index 93ddd06e3fc9176a332fca990c64b78239cb1289..8530ce8833e584a09f4994a3beed7cb89a55da8d 100644
+index 6e87e252ca8637c3a23d5199eeeef7f6bca1bfa5..dcc9ea88b393dd206928f49ea00d9a770d319b75 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-@@ -4285,6 +4285,8 @@ panvk_per_arch(cmd_inherit_render_state)(
+@@ -6989,6 +6989,8 @@ panvk_per_arch(cmd_inherit_render_state)(
     render->fb.nr_samples = sample_count;
  
     assert(inheritance_info->colorAttachmentCount <= PAN_MAX_RTS);
@@ -29,7 +29,7 @@ index 93ddd06e3fc9176a332fca990c64b78239cb1289..8530ce8833e584a09f4994a3beed7cb8
     for (uint32_t i = 0; i < inheritance_info->colorAttachmentCount; i++) {
        render->bound_attachments |= MESA_VK_RP_ATTACHMENT_COLOR_BIT(i);
 diff --git a/src/panfrost/vulkan/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/panvk_vX_cmd_draw.c
-index 265a1c88b413b3f9b3fd3b3de4009a8d0daaa51a..3d5ab752add47e2a8598d3feffa4b7ba645745e2 100644
+index d890a4cdc62202b11e55208fab02ea3263754ae3..683e9af41f37f16bb3769826dc6e3e6769d980f8 100644
 --- a/src/panfrost/vulkan/panvk_vX_cmd_draw.c
 +++ b/src/panfrost/vulkan/panvk_vX_cmd_draw.c
 @@ -604,6 +604,8 @@ panvk_per_arch(cmd_init_render_state)(struct panvk_cmd_buffer *cmdbuf,

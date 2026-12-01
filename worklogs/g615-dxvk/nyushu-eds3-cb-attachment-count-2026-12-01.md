@@ -5,8 +5,8 @@
 - **Workload**: Nyushu (`com.nyushu.androbench2`, `title_id=010097000BC10000`)
 - **Mesa base**: `651a12d357cefc7ee30f53f6bed0422d51202040`
 - **Profile**: `g615-v11-csf`
-- **Patch**: `patches/common/022-set-cb-attachment-count-on-begin-rendering.patch`
-- **Patch series ID**: `sha256:fb80c7e98003c805c94d7b8a8a743c93a9f4842511fac74e2f08c88f3175970f`
+- **Patch**: `patches/csf-v11/242-set-cb-attachment-count-on-begin-rendering.patch`
+- **Patch series ID**: `sha256:51d5e08a050a8d51a2ec781aa13969dc7b077d7082638e744db8eec58d886c61`
 
 ## Observed Symptom
 
