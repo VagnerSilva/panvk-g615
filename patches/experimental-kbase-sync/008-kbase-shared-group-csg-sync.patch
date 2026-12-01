@@ -67,7 +67,7 @@ diff --git a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/
 -      queue->subqueues[i].kbase.group_handle = UINT32_MAX;
 +   /* Bind the internal subqueues to CSI 0-2 of one group so CSG-scoped
 +    * signals reach sibling subqueues without SYSTEM-scope sync events. */
-+   if (kbase_kmod_csf_group_create(dev->kmod.dev, 1, &queue->group_handle)) {
++   if (kbase_kmod_csf_group_create(dev->kmod.dev, PANVK_SUBQUEUE_COUNT, &queue->group_handle)) {
 +      result = panvk_errorf(dev, VK_ERROR_INITIALIZATION_FAILED,
 +                            "Failed to create a kbase queue group");
 +      goto err_destroy_group;

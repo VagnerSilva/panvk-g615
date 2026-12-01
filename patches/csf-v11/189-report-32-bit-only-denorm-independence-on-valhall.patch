@@ -39,7 +39,7 @@ diff --git a/src/panfrost/compiler/pan_compiler.c b/src/panfrost/compiler/pan_co
 index cf7afdede85f15cd78cf883552499a3a9e4ef303..1751f114c16963402510dbab03a9300ab5425e84 100644
 --- a/src/panfrost/compiler/pan_compiler.c
 +++ b/src/panfrost/compiler/pan_compiler.c
-@@ -362,9 +362,10 @@ pan_shader_update_info(struct pan_shader_info *info, nir_shader *s,
+@@ -357,9 +357,10 @@ pan_shader_update_info(struct pan_shader_info *info, nir_shader *s,
 
     if (arch >= 9) {
        /* Valhall hardware doesn't have a "flush FP16, preserve FP32" mode, and
