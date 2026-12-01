@@ -90,6 +90,7 @@ echo '{"ICD":{"api_version":"1.4","library_path":"/usr/local/lib/libvulkan_panfr
         self.assertIn("-Dplatforms=", calls)
         self.assertIn("-Dmesa-clc=system", calls)
         self.assertIn("-Dprecomp-compiler=system", calls)
+        self.assertIn("-Dpanfrost-rust=true", calls)
         outputs = list((self.root / "dist").glob(
             "glibc-g615-v11-csf-kbase-sync-002-004-*/libvulkan_panfrost.so"))
         self.assertEqual(len(outputs), 1)
@@ -126,6 +127,17 @@ echo '{"ICD":{"api_version":"1.4","library_path":"/usr/local/lib/libvulkan_panfr
         self.assertEqual(result.returncode, 91)
         self.assertIn("adb -s device shell", self.log.read_text())
 
+    def test_device_build_enables_kraid(self):
+        self.stub("adb", '''
+printf 'adb %s\\n' "$*" >> "$TEST_LOG"
+case "$*" in *"meson setup"*) exit 91;; esac
+''')
+        result = self.run_build("--serial", "device")
+        self.assertEqual(result.returncode, 91, result.stderr)
+        calls = self.log.read_text()
+        self.assertIn("meson setup", calls)
+        self.assertIn("-Dpanfrost-rust=true", calls)
+
     def test_native_aarch64_keeps_native_file(self):
         self.stub("uname", "echo aarch64")
         result = self.run_build()
@@ -133,6 +145,7 @@ echo '{"ICD":{"api_version":"1.4","library_path":"/usr/local/lib/libvulkan_panfr
         calls = self.log.read_text()
         self.assertIn("--native-file", calls)
         self.assertIn("-Dplatforms=x11,wayland", calls)
+        self.assertIn("-Dpanfrost-rust=true", calls)
         self.assertNotIn("adb ", calls)
         self.assertNotIn("bootstrap", calls)
 

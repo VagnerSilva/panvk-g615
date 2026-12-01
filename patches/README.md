@@ -15,6 +15,9 @@ Validation test: ...
 Directories:
 
 - `common/` — upstream-safe fixes, build fixes, logging.
+  Patch 021 replaces Android 017's platform-specific Kraid default with
+  the pinned Mesa all-stage default shared by Android and glibc, retaining
+  `PAN_USE_KRAID=0`, `1`/`all` and stage selectors.
 - `android/` — Bionic/NDK build, Android WSI, gralloc/AHB interop.
 - `kbase-common/` — pan_kmod/Kbase abstraction used by the G615 CSF build.
 - `csf/` — CSF queue/group/register/bind/kick lifecycle (all CSF).

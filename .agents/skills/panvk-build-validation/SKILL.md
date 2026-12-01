@@ -5,7 +5,7 @@ description: "Use to prepare, build, inspect and diagnose PanVK Mesa 27 with int
 
 # PanVK build diagnosis and validation
 
-Use this skill for PanVK at the revision pinned in [sources.lock](../../../sources.lock), currently Mesa `27.0.0-devel`, on Android/Bionic and Linux/glibc. Kraid is integrated, but selected by default only on Android; glibc remains opt-in.
+Use this skill for PanVK at the revision pinned in [sources.lock](../../../sources.lock), currently Mesa `27.0.0-devel`, on Android/Bionic and Linux/glibc. Both build scripts enable Kraid and select it by default; `PAN_USE_KRAID=0` opts out in the process loading the ICD. This shared selection policy does not establish runtime equivalence between ABIs.
 
 The documentary target is Moto G86 / Mali-G615 MC2. The G15 scope label does not replace `PAN_ARCH=11`. The only profile accepted by the scripts, [g615-v11-csf](../../../profiles/g615-v11-csf.json), still identifies the Poco X6 Pro MC6: do not copy its core mask, kernel, permissions or results to the Moto. Confirm current identity before hardware execution; unknown prerequisites remain `BLOCKED` without preventing documentary preparation.
 

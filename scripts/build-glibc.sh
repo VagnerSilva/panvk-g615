@@ -92,7 +92,7 @@ if [ -n "$CROSS_FILE" ]; then
   env -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR \
     PATH="$HOST_BUILD/bin:$PATH" meson setup "$BDIR" "$MESA" \
       --cross-file "$CROSS_FILE" \
-      -Dbuildtype=release -Dplatforms="$PLATFORMS" \
+      -Dbuildtype=release -Dpanfrost-rust=true -Dplatforms="$PLATFORMS" \
       -Dgallium-drivers= -Dvulkan-drivers=panfrost -Dpanfrost-kmds=kbase \
       -Dmesa-clc=system -Dprecomp-compiler=system \
       -Degl=disabled -Dgles1=disabled -Dgles2=disabled -Dopengl=false \
@@ -122,6 +122,7 @@ elif [ "$(uname -m)" = "aarch64" ]; then
     meson setup "$BDIR" "$MESA" \
       --native-file "$ROOT/meson/linux-aarch64-native.ini" \
       -Dbuildtype=release \
+      -Dpanfrost-rust=true \
       -Dplatforms=x11,wayland \
       -Dgallium-drivers= \
       -Dvulkan-drivers=panfrost \
@@ -154,6 +155,7 @@ else
     if [ ! -f \"$BDIR/build.ninja\" ]; then
       meson setup \"$BDIR\" \"$SRC\" \
         -Dbuildtype=release \
+        -Dpanfrost-rust=true \
         -Dplatforms=x11,wayland \
         -Dgallium-drivers= \
         -Dvulkan-drivers=panfrost \
