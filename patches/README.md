@@ -61,6 +61,20 @@ utrace allocation and the public memory-budget API. Patch 236 preserves the
 original exclusion of compute-lowered variants from varying-layout collection.
 Historical test results in patch headers are not validation of the new base.
 
+### Patch 251: shared software WSI option scope
+
+Patch 246 placed `PANVK_WSI_SW_CACHED` and `PANVK_WSI_SW_DEFER_REPLY` helpers
+inside the Android-only block even though the shared `panvk_wsi_init` calls
+them on glibc. Patch 251 moves only those definitions into the common scope.
+Defaults and runtime selection are unchanged; `PANVK_ANDROID_PRESENT_FENCE`
+remains Android-only. Patch 246 is preserved.
+
+`test_sw_wsi_options_compile_with_and_without_android` preprocesses the
+applied source with and without `VK_USE_PLATFORM_ANDROID_KHR` and compiles
+the resulting option helpers and their callers. The glibc build must also
+run with X11 and Wayland enabled, not `--headless`. Neither this regression
+nor a glibc build validates Android compilation or device presentation.
+
 Patch 241 enables private BO accounting in the default memory budget and
 subtracts a configurable reserve before using 85% of the remaining available
 system memory. `PANVK_MEM_RESERVE_MB` defaults to 512 MiB on Android and 256 MiB

@@ -24,6 +24,37 @@ def run_c(source):
 
 
 class G615SharedFixTests(unittest.TestCase):
+    def test_sw_wsi_options_compile_with_and_without_android(self):
+        source = (MESA / "src/panfrost/vulkan/panvk_wsi.c").read_text()
+        source = re.sub(r"^#include .*\n", "", source, flags=re.MULTILINE)
+        definitions = re.compile(
+            r"DEBUG_GET_ONCE_BOOL_OPTION\(panvk_wsi_sw_(?:cached|defer_reply),.*?\);"
+            r"|static bool\s+panvk_wsi_sw_(?:cached|defer_reply)_enabled"
+            r"\(void\)\s*\{[^}]*\}",
+            re.DOTALL,
+        )
+        for android in (False, True):
+            with self.subTest(android=android):
+                command = [os.environ.get("CC", "cc"), "-E", "-P", "-x", "c", "-"]
+                if android:
+                    command.append("-DVK_USE_PLATFORM_ANDROID_KHR")
+                result = subprocess.run(
+                    command, input=source, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                helpers = "\n".join(definitions.findall(result.stdout))
+                run_c(r"""
+#include <stdbool.h>
+#define DEBUG_GET_ONCE_BOOL_OPTION(name, env, value) \
+   static bool debug_get_option_##name(void) { return value; }
+""" + helpers + r"""
+int main(void)
+{
+   (void)panvk_wsi_sw_cached_enabled();
+   (void)panvk_wsi_sw_defer_reply_enabled();
+   return 0;
+}
+""")
+
     def test_memory_budget_uses_the_kbase_character_node(self):
         source = (MESA / "src/panfrost/vulkan/panvk_physical_device.c").read_text()
         start = source.index("   dev_t budget_rdev = device->drm.render_rdev;")
