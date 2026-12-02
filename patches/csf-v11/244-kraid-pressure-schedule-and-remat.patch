@@ -1,0 +1,83 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Vagner Silva <vagner@panvk-kbase-android>
+Date: Tue, 1 Dec 2026 21:30:00 -0300
+Subject: [PATCH] pan/kraid: reduce register pressure via late remat and schedule tie-breaking
+
+Purpose: Reduce peak live register bytes in Kraid shaders across all stages
+without introducing extra TLS spilling or post-legalize reordering.
+Source/Reference: Moto G86 Mali-G615 MC2 register-pressure profiling (panvk-regdiag)
+Tested GPU: Mali-G615 MC2 (PAN_ARCH=11, Moto G86)
+Tested Kbase UAPI: MT6878 r44 CSF v11
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
+Dependencies: patches/csf-v11/001..243
+Validation test: apply-patches --profile g615-v11-csf; Moto G86 A/B (109/1709 FS reduced pressure buckets, +21 FS <= 32 regs)
+
+1. In pressure_schedule_block() (schedule.rs):
+   - Deduplicate repeated SSA uses on the same instruction using a reused
+     Vec<SSAValue> (no fixed operand limit) so instructions like `x * x`
+     do not double-count `x`'s register bytes.
+   - Break rel_pressure ties by preferring instructions that kill more
+     currently-live bytes (`killed`), finishing open value chains sooner.
+2. In kraid_compile_nir() (compile.rs):
+   - Re-run remat_constants() + opt_dce() right before
+     schedule_for_pressure() so constant copies introduced or exposed by
+     lowering/fusion passes do not stay live across long ranges, while
+     keeping schedule_for_pressure() strictly before legalize().
+
+---
+diff --git a/src/panfrost/compiler/kraid/compile.rs b/src/panfrost/compiler/kraid/compile.rs
+index ab9c26420993be9e82f3e74eba1cc28966cd99fa..992b09e81b613f4075c03098d6fdee8a83a78492 100644
+--- a/src/panfrost/compiler/kraid/compile.rs
++++ b/src/panfrost/compiler/kraid/compile.rs
+@@ -318,6 +318,8 @@ pub extern "C" fn kraid_compile_nir(
+         pass!(s.opt_promote_consts(&mut info.fau));
+     }
+     pass!(s.opt_exec_units());
++    pass!(s.remat_constants());
++    pass!(s.opt_dce());
+     pass!(s.schedule_for_pressure());
+     pass!(s.legalize());
+     // Shader::assign_registers() uses pass!() internally
+diff --git a/src/panfrost/compiler/kraid/schedule.rs b/src/panfrost/compiler/kraid/schedule.rs
+index cea00702851cbb122bf72acabc556e7a2047e71a..86ef0991dd884348b8f6d46cffaa33aaad5ba043 100644
+--- a/src/panfrost/compiler/kraid/schedule.rs
++++ b/src/panfrost/compiler/kraid/schedule.rs
+@@ -233,24 +233,35 @@ fn pressure_schedule_block(
+         })
+         .collect();
+ 
++    let mut seen_uses: Vec<SSAValue> = Vec::with_capacity(8);
++
+     loop {
+         let mut best_ip = usize::MAX;
+         let mut best_pressure = i32::MAX;
++        let mut best_killed = 0_u32;
+         for ip in deps.ready() {
+             let mut rel_pressure = 0_i32;
++            let mut killed = 0_u32;
+             for ssa in b.instrs[ip].iter_ssa_defs() {
+                 if live.contains(ssa) {
+-                    rel_pressure -= i32::from(ssa.bytes());
++                    let bytes = u32::from(ssa.bytes());
++                    rel_pressure -= bytes as i32;
++                    killed += bytes;
+                 }
+             }
++            seen_uses.clear();
+             for ssa in b.instrs[ip].iter_ssa_uses() {
+-                if !live.contains(ssa) {
++                if !live.contains(ssa) && !seen_uses.contains(ssa) {
++                    seen_uses.push(*ssa);
+                     rel_pressure += i32::from(ssa.bytes());
+                 }
+             }
+-            if rel_pressure <= best_pressure {
++            if rel_pressure < best_pressure
++                || (rel_pressure == best_pressure && killed >= best_killed)
++            {
+                 best_ip = ip;
+                 best_pressure = rel_pressure;
++                best_killed = killed;
+             }
+         }
+ 
