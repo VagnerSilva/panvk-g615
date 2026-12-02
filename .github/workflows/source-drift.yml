@@ -21,8 +21,7 @@ jobs:
           HEAD=$(git ls-remote https://gitlab.freedesktop.org/mesa/mesa.git HEAD | cut -f1)
           test -n "$HEAD"
           echo "pinned=$PIN upstream=$HEAD"
-          expected=$(python3 -c "import json;print(json.load(open('sources.lock'))['patchSeriesId'])")
-          test "$(python3 scripts/compute-patch-series-id.py --profile g615-v11-csf)" = "$expected"
+          python3 scripts/compute-patch-series-id.py --profile g615-v11-csf --check
           ./scripts/fetch-mesa.sh
           mkdir -p dist
           ./scripts/apply-patches.sh --profile g615-v11-csf --series-manifest dist/series-manifest.json

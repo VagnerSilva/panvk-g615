@@ -1,4 +1,5 @@
 from pathlib import Path
+import json
 import os
 import shlex
 import subprocess
@@ -16,6 +17,66 @@ class WorkflowTests(unittest.TestCase):
         return yaml.load(
             (ROOT / ".github/workflows" / name).read_text(), Loader=yaml.BaseLoader
         )
+
+    def pinned_inventory_command(self):
+        steps = self.workflow("build.yml")["jobs"]["checks"]["steps"]
+        return next(step["run"] for step in steps
+                    if step.get("name") == "Verify pinned source and patch inventory")
+
+    def test_pinned_inventory_preflight_matches_current_inputs(self):
+        result = subprocess.run(
+            ["bash", "-e", "-o", "pipefail", "-c", self.pinned_inventory_command()],
+            cwd=ROOT, text=True, capture_output=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_pinned_inventory_preflight_reports_drift_and_rejects_invalid_pin(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for path in ("scripts/compute-patch-series-id.py", "profiles/g615-v11-csf.json"):
+                destination = root / path
+                destination.parent.mkdir(exist_ok=True)
+                destination.write_bytes((ROOT / path).read_bytes())
+            patches = root / "patches"
+            patches.mkdir()
+            patch = patches / "test.patch"
+            patch.write_text("original patch input\n")
+            lock = json.loads((ROOT / "sources.lock").read_text())
+            lock_path = root / "sources.lock"
+            lock_path.write_text(json.dumps(lock))
+            computed = subprocess.run(
+                ["python3", "scripts/compute-patch-series-id.py", "--profile", "g615-v11-csf"],
+                cwd=root, text=True, capture_output=True, check=True,
+            ).stdout.strip()
+            lock["patchSeriesId"] = computed
+            lock_path.write_text(json.dumps(lock))
+
+            for case in ("matching", "changed-patch", "missing-id", "invalid-pin"):
+                with self.subTest(case=case):
+                    candidate = dict(lock)
+                    patch.write_text("changed patch input\n" if case == "changed-patch"
+                                     else "original patch input\n")
+                    if case == "missing-id":
+                        del candidate["patchSeriesId"]
+                    if case == "invalid-pin":
+                        candidate["mesaCommit"] = "not-a-commit"
+                    lock_path.write_text(json.dumps(candidate))
+                    result = subprocess.run(
+                        ["bash", "-e", "-o", "pipefail", "-c",
+                         self.pinned_inventory_command()],
+                        cwd=root, text=True, capture_output=True,
+                    )
+                    if case == "matching":
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                    else:
+                        self.assertNotEqual(result.returncode, 0)
+                    if case in ("changed-patch", "missing-id"):
+                        self.assertIn("patchSeriesId mismatch", result.stderr)
+                        self.assertIn("recorded:", result.stderr)
+                        self.assertIn("computed:", result.stderr)
+                        self.assertIn("sources.lock", result.stderr)
+                    if case == "changed-patch":
+                        self.assertIn(computed, result.stderr)
 
     def test_build_compiles_and_validates_both_abis_before_upload(self):
         workflow = self.workflow("build.yml")

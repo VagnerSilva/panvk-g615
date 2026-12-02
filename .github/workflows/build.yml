@@ -14,8 +14,7 @@ jobs:
       - name: Verify pinned source and patch inventory
         run: |
           python3 -c "import json,re; d=json.load(open('sources.lock')); assert re.fullmatch('[0-9a-f]{40}',d['mesaCommit']),d"
-          expected=$(python3 -c "import json; print(json.load(open('sources.lock'))['patchSeriesId'])")
-          test "$(python3 scripts/compute-patch-series-id.py --profile g615-v11-csf)" = "$expected"
+          python3 scripts/compute-patch-series-id.py --profile g615-v11-csf --check
       - name: Install host test dependencies
         run: |
           sudo apt-get update

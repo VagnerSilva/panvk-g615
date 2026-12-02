@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """compute-patch-series-id.py — Deterministic SHA-256 hash of patch inputs.
 
-Usage: python3 scripts/compute-patch-series-id.py [--profile g615-v11-csf]
+Usage: python3 scripts/compute-patch-series-id.py [--profile g615-v11-csf] [--check]
 Output format: sha256:<64 hex chars>
 """
 import argparse
@@ -15,6 +15,7 @@ def main():
     parser.add_argument("--profile", default="g615-v11-csf", help="Device profile name")
     parser.add_argument("--root", default=None, help="Repository root path")
     parser.add_argument("--bare", action="store_true", help="Print only 64 hex chars without sha256: prefix")
+    parser.add_argument("--check", action="store_true", help="Fail if sources.lock does not match the computed inventory")
     args = parser.parse_args()
     if args.profile != "g615-v11-csf":
         parser.error(f"unsupported profile: {args.profile}; only g615-v11-csf is supported")
@@ -71,10 +72,19 @@ def main():
             h.update(b"\n")
 
     digest = h.hexdigest()
+    series_id = f"sha256:{digest}"
+    if args.check and lock_data.get("patchSeriesId") != series_id:
+        sys.stderr.write(
+            f"Error: patchSeriesId mismatch in {lock_file}\n"
+            f"  recorded: {lock_data.get('patchSeriesId')}\n"
+            f"  computed: {series_id}\n"
+            "Review the patch inputs and update patchSeriesId in sources.lock.\n"
+        )
+        sys.exit(1)
     if args.bare:
         print(digest)
     else:
-        print(f"sha256:{digest}")
+        print(series_id)
 
 if __name__ == "__main__":
     main()

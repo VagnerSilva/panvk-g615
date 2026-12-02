@@ -121,6 +121,12 @@ glibc). The record identifies the toolchain, project/Mesa commits, input
 manifest, API, Build ID and binary SHA-256. Runtime, stability and performance
 are `NOT EXECUTED`. These artifacts must not be renamed into release packages.
 
+Both `build.yml` and `source-drift.yml` verify the recorded inventory with
+`python3 scripts/compute-patch-series-id.py --profile g615-v11-csf --check`.
+A mismatch reports the recorded and computed IDs. After reviewing patch input
+changes, recompute the ID without `--check` and update `patchSeriesId` in
+`sources.lock`; do not change the Mesa pin to repair an inventory mismatch.
+
 The `release` workflow is manual (`workflow_dispatch`), with:
 
 - `tag`: an existing `panvk-g615-v11-csf-v27.0.0-beta.1`-style tag.
