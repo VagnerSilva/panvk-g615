@@ -179,7 +179,7 @@ index 0e258c6977983d6164001637755e1384b9097768..b6e690b04204d178acfe4129ce7ecff4
        if (res != VK_SUCCESS)
           return panvk_errorf(dev->vk.physical, VK_ERROR_INITIALIZATION_FAILED,
                               "Failed to initialize subqueue");
-@@ -3159,22 +3160,73 @@
+@@ -3163,22 +3164,73 @@
     //              __func__);
     // }
 
@@ -261,7 +261,7 @@ index 0e258c6977983d6164001637755e1384b9097768..b6e690b04204d178acfe4129ce7ecff4
        }
 
        result = vk_sync_wait(&dev->vk, wait->sync, wait->wait_value,
-@@ -3201,9 +3253,11 @@
+@@ -3205,9 +3257,11 @@
                                         qsubmit->stream_size,
                                         qsubmit->latest_flush,
                                         submit->phys_dev->kmod.dev->props.gpu_id,

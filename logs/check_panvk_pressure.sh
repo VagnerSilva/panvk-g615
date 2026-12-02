@@ -22,19 +22,19 @@ get_mem_metrics() {
     fi
 
     local gl_mtrack egl_mtrack other_mmap native_heap total_pss swap_pss
-    gl_mtrack=$(echo "$dump" | awk "/GL mtrack/ {print \$3; exit}")
-    egl_mtrack=$(echo "$dump" | awk "/EGL mtrack/ {print \$3; exit}")
-    other_mmap=$(echo "$dump" | awk "/Other mmap/ {print \$3; exit}")
-    native_heap=$(echo "$dump" | awk "/Native Heap/ {print \$3; exit}")
-    total_pss=$(echo "$dump" | awk "/TOTAL PSS:/ {print \$3; exit}")
-    swap_pss=$(echo "$dump" | awk "/TOTAL SWAP PSS:/ {print \$7; exit}")
+    gl_mtrack=$(echo "$dump" | awk '/GL mtrack/ && $3 ~ /^[0-9]+$/ {print $3; exit}')
+    egl_mtrack=$(echo "$dump" | awk '/EGL mtrack/ && $3 ~ /^[0-9]+$/ {print $3; exit}')
+    other_mmap=$(echo "$dump" | awk '/Other mmap/ && $3 ~ /^[0-9]+$/ {print $3; exit}')
+    native_heap=$(echo "$dump" | awk '/Native Heap/ && $3 ~ /^[0-9]+$/ {print $3; exit}')
+    total_pss=$(echo "$dump" | awk '/TOTAL PSS:/ {for (i=1; i<NF; i++) if ($i=="PSS:" && $(i+1) ~ /^[0-9]+$/) {print $(i+1); exit}}')
+    swap_pss=$(echo "$dump" | awk '/TOTAL SWAP/ {for (i=1; i<=NF-2; i++) if ($i=="SWAP" && $(i+1) ~ /^(PSS:|\(KB\):)/ && $(i+2) ~ /^[0-9]+$/) {print $(i+2); exit}}')
 
-    gl_mtrack=${gl_mtrack:-0}
-    egl_mtrack=${egl_mtrack:-0}
-    other_mmap=${other_mmap:-0}
-    native_heap=${native_heap:-0}
-    total_pss=${total_pss:-0}
-    swap_pss=${swap_pss:-0}
+    [[ "$gl_mtrack" =~ ^[0-9]+$ ]] || gl_mtrack=0
+    [[ "$egl_mtrack" =~ ^[0-9]+$ ]] || egl_mtrack=0
+    [[ "$other_mmap" =~ ^[0-9]+$ ]] || other_mmap=0
+    [[ "$native_heap" =~ ^[0-9]+$ ]] || native_heap=0
+    [[ "$total_pss" =~ ^[0-9]+$ ]] || total_pss=0
+    [[ "$swap_pss" =~ ^[0-9]+$ ]] || swap_pss=0
 
     printf "%-18s | %10d | %10d | %10d | %10d | %10d | %10d\n" \
         "$label" \
