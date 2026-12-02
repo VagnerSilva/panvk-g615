@@ -63,7 +63,7 @@ re-encoder, so it does not fix the bug.
 
 Tested GPU: none yet (host bitstream test only, see
  worklogs/bc-emul-perf/lowmem-197.md for the device test plan)
-Mesa base range: 5a07217f034b3e50d8c7c7794f97a2df1742613b
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Dependencies: csf-v11/022, 040, 108, 150, 151, 180, 185
 Validation test: device plan in worklogs/bc-emul-perf/lowmem-197.md
  (bc_decode/bc_verify 16/16 with PANVK_BC_MODE=exact and raw readback
@@ -71,6 +71,10 @@ Validation test: device plan in worklogs/bc-emul-perf/lowmem-197.md
  exact, bc_perf memory)
 
 Generated-by: LLM
+
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 ---
  src/panfrost/vulkan/bc/gen_spv.sh           |    3 +
  src/panfrost/vulkan/bc/panvk_bc_etc2.comp   |  752 +++++++
@@ -86,7 +90,7 @@ Generated-by: LLM
  create mode 100644 src/panfrost/vulkan/bc/panvk_bc_etc2_spv.h
 
 diff --git a/src/panfrost/vulkan/bc/gen_spv.sh b/src/panfrost/vulkan/bc/gen_spv.sh
-index 856eb46..247daa4 100644
+index 856eb46c244fdf610ca066a904ddf14f92301df0..247daa42a5e70dd2282d16cf4c1232868453eb33 100644
 --- a/src/panfrost/vulkan/bc/gen_spv.sh
 +++ b/src/panfrost/vulkan/bc/gen_spv.sh
 @@ -8,4 +8,7 @@ for s in s3tc rgtc bc6 bc7; do
@@ -99,7 +103,7 @@ index 856eb46..247daa4 100644
  sed -i 's/^const uint32_t/static const uint32_t/' panvk_bc_*_spv.h
 diff --git a/src/panfrost/vulkan/bc/panvk_bc_etc2.comp b/src/panfrost/vulkan/bc/panvk_bc_etc2.comp
 new file mode 100644
-index 0000000..10a0797
+index 0000000000000000000000000000000000000000..10a0797fccab51fc04d3d23539d3e592d7d1d666
 --- /dev/null
 +++ b/src/panfrost/vulkan/bc/panvk_bc_etc2.comp
 @@ -0,0 +1,752 @@
@@ -857,7 +861,7 @@ index 0000000..10a0797
 +#endif
 diff --git a/src/panfrost/vulkan/bc/panvk_bc_etc2_spv.h b/src/panfrost/vulkan/bc/panvk_bc_etc2_spv.h
 new file mode 100644
-index 0000000..8dc0d55
+index 0000000000000000000000000000000000000000..8dc0d55cc6a32908b83307ebfc9eed92520a7ec6
 --- /dev/null
 +++ b/src/panfrost/vulkan/bc/panvk_bc_etc2_spv.h
 @@ -0,0 +1,2228 @@
@@ -3090,7 +3094,7 @@ index 0000000..8dc0d55
 +	0x00000a97,0x000200f9,0x00000a7c,0x000200f8,0x00000a7c,0x000100fd,0x00010038
 +};
 diff --git a/src/panfrost/vulkan/panvk_image.c b/src/panfrost/vulkan/panvk_image.c
-index 275aae3..7605c2d 100644
+index af473d06e325f62dd49d1118ba46e06b28984aae..b35795395f3b2c0f681b237a39349a29f6eba5a7 100644
 --- a/src/panfrost/vulkan/panvk_image.c
 +++ b/src/panfrost/vulkan/panvk_image.c
 @@ -488,6 +488,24 @@ panvk_bc_shadow_info(const struct panvk_image *image, VkImageCreateInfo *info,
@@ -3119,7 +3123,7 @@ index 275aae3..7605c2d 100644
                       image->vk.format <= VK_FORMAT_BC2_SRGB_BLOCK;
     /* BC1 RGB (no alpha) and BC7: 16 (8 bpp), sampling cost unchanged. */
 @@ -606,7 +624,9 @@ panvk_image_init_layouts(struct panvk_image *image,
- 
+
        image->bc_decoded = tmp.planes[0];
        image->bc_decoded.image.planes[0] = &image->bc_decoded.plane;
 -      image->bc_decoded_offset = ALIGN_POT(plane_layout.offset_B, 4096);
@@ -3144,7 +3148,7 @@ index 275aae3..7605c2d 100644
 @@ -752,6 +775,47 @@ panvk_image_get_sparse_size(const struct panvk_image *image)
     return ALIGN_POT(image_size, page_size);
  }
- 
+
 +/* Images the lowmem path may take: plain optimal-tiled 2D images whose
 + * memory nothing but panvk touches. Sparse, aliased, disjoint, external and
 + * host-transfer images, images with uncompressed (block-texel) views, and
@@ -3189,12 +3193,11 @@ index 275aae3..7605c2d 100644
  VkResult
  panvk_image_init(struct panvk_image *image,
                   const VkImageCreateInfo *pCreateInfo)
-@@ -775,6 +839,26 @@ panvk_image_init(struct panvk_image *image,
+@@ -775,5 +839,24 @@ panvk_image_init(struct panvk_image *image,
              : panvk_bc_decoded_format(image->vk.format);
     }
- 
-+   /* BC lowmem. Decided on the application's flags and usage, before the
-+    * meta adjustments below add MUTABLE/BLOCK_TEXEL_VIEW_COMPATIBLE. */
+
++   /* BC lowmem must inspect application flags before meta adjustments. */
 +   image->bc_lowmem = 0;
 +   image->bc_no_raw = false;
 +   if (image->bc_gfx && panvk_bc_lowmem_enabled(phys_dev) &&
@@ -3213,18 +3216,16 @@ index 275aae3..7605c2d 100644
 +      }
 +   }
 +
-    /* Add any create/usage flags that might be needed for meta operations.
-     * This is run before the modifier selection because some
-     * usage/create_flags influence the modifier selection logic. */
+    const struct wsi_image_create_info *wsi_info =
+       vk_find_struct_const(pCreateInfo->pNext, WSI_IMAGE_CREATE_INFO_MESA);
 diff --git a/src/panfrost/vulkan/panvk_image.h b/src/panfrost/vulkan/panvk_image.h
-index 5bcac81..759b97e 100644
+index 311ca3569078fa130eabca69ff1c669184b7818c..01a0172f8d14f5c0c51bcc6e1d5b47cbf93f1764 100644
 --- a/src/panfrost/vulkan/panvk_image.h
 +++ b/src/panfrost/vulkan/panvk_image.h
-@@ -63,6 +63,16 @@ struct panvk_image {
-    struct panvk_image_plane bc_decoded;
+@@ -59,6 +59,16 @@ struct panvk_image {
     uint64_t bc_decoded_offset;
     VkImage bc_shadow;
-+
+
 +   /* BC lowmem (csf-v11/197), on bc_gfx images only:
 +    * 1: BC1-BC5, bc_shadow is an ETC2/EAC image (U-interleaved) written by
 +    *    the panvk_bc_etc2 transcoder;
@@ -3234,13 +3235,14 @@ index 5bcac81..759b97e 100644
 +    * is never written: uploads and copies go straight to the shadow. */
 +   uint8_t bc_lowmem;
 +   bool bc_no_raw;
++
+    /* Whether this image is part of a WSI swapchain. */
+    bool wsi_swapchain_image;
  };
- 
- VK_DEFINE_NONDISP_HANDLE_CASTS(panvk_image, vk.base, VkImage,
-@@ -134,16 +144,61 @@ panvk_bc_compact_format(VkFormat format, bool wide)
+@@ -132,15 +142,60 @@ panvk_bc_compact_format(VkFormat format, bool wide)
     }
  }
- 
+
 +/* ETC2/EAC storage format of a lowmem shadow (UNORM for the sRGB pairs; the
 + * view picks sRGB), or VK_FORMAT_UNDEFINED for BC6H/BC7. */
 +static inline VkFormat
@@ -3279,7 +3281,7 @@ index 5bcac81..759b97e 100644
  {
     VkFormat f = image->bc_format;
 +   const bool srgb = vk_format_is_srgb(view_format);
- 
+
 -   if (f == VK_FORMAT_R8G8B8A8_UNORM || f == VK_FORMAT_R8G8B8A8_SRGB)
 -      f = vk_format_is_srgb(view_format) ? VK_FORMAT_R8G8B8A8_SRGB
 -                                         : VK_FORMAT_R8G8B8A8_UNORM;
@@ -3302,9 +3304,8 @@ index 5bcac81..759b97e 100644
 +   }
     return vk_format_to_pipe_format(f);
  }
- 
 diff --git a/src/panfrost/vulkan/panvk_meta.h b/src/panfrost/vulkan/panvk_meta.h
-index d54fa89..6313b96 100644
+index d54fa8928abf7d37b13b1e2a367d3df918b6b219..6313b9651f3faf5bba97bfe58ff167239bd397fb 100644
 --- a/src/panfrost/vulkan/panvk_meta.h
 +++ b/src/panfrost/vulkan/panvk_meta.h
 @@ -26,6 +26,8 @@ enum panvk_meta_object_key_type {
@@ -3314,27 +3315,27 @@ index d54fa89..6313b96 100644
 +   PANVK_META_OBJECT_KEY_BC_XCODE_LAYOUT,
 +   PANVK_META_OBJECT_KEY_BC_XCODE_SHADER,
  };
- 
+
  static inline VkFormat
 diff --git a/src/panfrost/vulkan/panvk_physical_device.c b/src/panfrost/vulkan/panvk_physical_device.c
-index 3f7bdf8..8ae7843 100644
+index 077a2111a644e07115623e4ed4d5484cd4dac57a..35e5648e0d3256488773d150df6a6dad71f577cf 100644
 --- a/src/panfrost/vulkan/panvk_physical_device.c
 +++ b/src/panfrost/vulkan/panvk_physical_device.c
-@@ -1434,8 +1434,8 @@ panvk_physical_device_init_kbase(struct panvk_physical_device *device,
+@@ -1380,8 +1380,8 @@ panvk_physical_device_init_kbase(struct panvk_physical_device *device,
     device->formats.all = pan_format_table(arch);
     device->formats.blendable = pan_blendable_format_table(arch);
- 
+
 -   mesa_logi("panvk: BC emulation %s (native compressed mask %#x)",
 -             panvk_bc_emul_enabled(device) ? "on" : "off",
 +   mesa_logi("panvk: BC emulation %s%s (native compressed mask %#x)",
 +             panvk_bc_emul_enabled(device) ? "on" : "off", panvk_bc_lowmem_enabled(device) ? ", lowmem" : "",
               pan_query_compressed_formats(&device->kmod.dev->props));
- 
+
     unsigned core_count =
-@@ -1904,6 +1904,66 @@ panvk_bc_emul_enabled(const struct panvk_physical_device *physical_device)
+@@ -1850,6 +1850,66 @@ panvk_bc_emul_enabled(const struct panvk_physical_device *physical_device)
     return false;
  }
- 
+
 +/* BC lowmem: on v10+ (CSF) with BC emulation and the fragment decode path
 + * (no PANVK_DEBUG=bc_compute/no_gs), when every ETC2/EAC format is native.
 + * On by default; PANVK_BC_MODE=exact keeps the exact decoded shadows. */
@@ -3399,13 +3400,13 @@ index 3f7bdf8..8ae7843 100644
  get_image_plane_format_features(struct panvk_physical_device *physical_device,
                                  VkFormat format)
 diff --git a/src/panfrost/vulkan/panvk_physical_device.h b/src/panfrost/vulkan/panvk_physical_device.h
-index 5458eb0..c62ff16 100644
+index 2f468030906d6393de958fceb26b206977072ddb..51563e36617b34f9fd1e9d5a4aed56563e8fc76b 100644
 --- a/src/panfrost/vulkan/panvk_physical_device.h
 +++ b/src/panfrost/vulkan/panvk_physical_device.h
-@@ -149,6 +149,13 @@ panvk_get_max_buffer_size(const struct panvk_physical_device *device);
- 
+@@ -142,6 +142,13 @@ panvk_get_max_buffer_size(const struct panvk_physical_device *device);
+
  bool panvk_bc_emul_enabled(const struct panvk_physical_device *device);
- 
+
 +/* BC lowmem (csf-v11/197): BC1-BC5 images keep an ETC2/EAC shadow instead
 + * of an exact decoded one, and BC images that can never be read back drop
 + * the raw block plane. panvk_bc_lm_opts() is PANVK_BC_LM_OPTS, the
@@ -3415,15 +3416,15 @@ index 5458eb0..c62ff16 100644
 +
  #ifdef PAN_ARCH
  void panvk_per_arch(get_physical_device_extensions)(
-    const struct panvk_physical_device *device,
+    const struct panvk_instance *instance,
 diff --git a/src/panfrost/vulkan/panvk_vX_cmd_meta.c b/src/panfrost/vulkan/panvk_vX_cmd_meta.c
-index 76960e6..529d7a2 100644
+index 9eea24e7f8bf75e4d25ae4b5126eba055f1ff58b..4f6cb86e1a1949e26b74ea911e9554151370463e 100644
 --- a/src/panfrost/vulkan/panvk_vX_cmd_meta.c
 +++ b/src/panfrost/vulkan/panvk_vX_cmd_meta.c
-@@ -862,6 +862,171 @@ bc_decode_region(struct panvk_cmd_buffer *cmdbuf, struct panvk_image *img,
+@@ -881,6 +881,171 @@ bc_decode_region(struct panvk_cmd_buffer *cmdbuf, struct panvk_image *img,
     disp->CmdDispatch(cmd, DIV_ROUND_UP(w, 8), DIV_ROUND_UP(h, 8), d);
  }
- 
+
 +/* BC lowmem transcoder (csf-v11/197), see bc/panvk_bc_etc2.comp. Included
 + * here rather than at the top to keep the later series' hunks in place. */
 +#include "bc/panvk_bc_etc2_spv.h"
@@ -3592,16 +3593,16 @@ index 76960e6..529d7a2 100644
  static void
  bc_decode_barrier(VkCommandBuffer cmd, VkPipelineStageFlags2 dst_stage,
                    VkAccessFlags2 dst_access)
-@@ -908,7 +1073,7 @@ panvk_per_arch(cmd_bc_decode_zero_initialized)(
+@@ -927,7 +1092,7 @@ panvk_per_arch(cmd_bc_decode_zero_initialized)(
            !img->bc_emul)
           continue;
- 
+
 -      if (img->bc_gfx) {
 +      if (img->bc_gfx && img->bc_lowmem != 1) {
           any_gfx = true;
           continue;
        }
-@@ -930,8 +1095,21 @@ panvk_per_arch(cmd_bc_decode_zero_initialized)(
+@@ -949,7 +1114,20 @@ panvk_per_arch(cmd_bc_decode_zero_initialized)(
              .baseArrayLayer = b->subresourceRange.baseArrayLayer,
              .layerCount = layer_count,
           };
@@ -3624,17 +3625,16 @@ index 76960e6..529d7a2 100644
 +         }
        }
     }
- 
-@@ -948,7 +1126,7 @@ panvk_per_arch(cmd_bc_decode_zero_initialized)(
- 
+@@ -967,7 +1145,7 @@ panvk_per_arch(cmd_bc_decode_zero_initialized)(
+
           if (b->oldLayout != VK_IMAGE_LAYOUT_ZERO_INITIALIZED_EXT ||
               b->newLayout == VK_IMAGE_LAYOUT_ZERO_INITIALIZED_EXT ||
 -             !img->bc_gfx)
 +             !img->bc_gfx || img->bc_lowmem == 1)
              continue;
- 
+
           const uint32_t level_count =
-@@ -962,7 +1140,9 @@ panvk_per_arch(cmd_bc_decode_zero_initialized)(
+@@ -981,7 +1159,9 @@ panvk_per_arch(cmd_bc_decode_zero_initialized)(
                    &img->vk, &b->subresourceRange),
              };
              const struct bc_decode_src src =
@@ -3645,19 +3645,19 @@ index 76960e6..529d7a2 100644
              bc_decode_region_gfx(cmdbuf, img, &subres, (VkOffset3D){0, 0, 0},
                                   vk_image_mip_level_extent(&img->vk,
                                                             subres.mipLevel),
-@@ -988,14 +1168,21 @@ panvk_per_arch(CmdCopyMemoryToImageKHR)(
+@@ -1007,14 +1187,21 @@ panvk_per_arch(CmdCopyMemoryToImageKHR)(
     if (bc_img->bc_gfx) {
        VK_FROM_HANDLE(panvk_cmd_buffer, cmdbuf, commandBuffer);
        struct panvk_cmd_meta_graphics_save_ctx save = {0};
 +      struct panvk_cmd_meta_compute_save_ctx csave = {0};
        const uint32_t blk_B = vk_format_get_blocksize(bc_img->vk.format);
 +      const bool xcode = bc_img->bc_lowmem == 1;
- 
+
 -      copy_memory_to_image_raw(commandBuffer, pCopyMemoryInfo);
 +      /* bc_no_raw images keep no raw blocks: only the shadow is written. */
 +      if (!bc_img->bc_no_raw)
 +         copy_memory_to_image_raw(commandBuffer, pCopyMemoryInfo);
- 
+
 -      /* Decode straight from the copy source: the raw copy (compute) and
 -       * the decode (fragment) only share reads, so no barrier between them.
 -       * The app's COPY-stage barriers cover both subqueues. */
@@ -3672,10 +3672,10 @@ index 76960e6..529d7a2 100644
        for (uint32_t i = 0; i < pCopyMemoryInfo->regionCount; i++) {
           const VkDeviceMemoryImageCopyKHR *r = &pCopyMemoryInfo->pRegions[i];
           const uint32_t row_px =
-@@ -1009,10 +1196,17 @@ panvk_per_arch(CmdCopyMemoryToImageKHR)(
+@@ -1028,9 +1215,16 @@ panvk_per_arch(CmdCopyMemoryToImageKHR)(
              .slice_B = DIV_ROUND_UP(col_px, 4) * row_B,
           };
- 
+
 -         bc_decode_region_gfx(cmdbuf, bc_img, &r->imageSubresource,
 -                              r->imageOffset, r->imageExtent, &src);
 +         if (xcode)
@@ -3692,11 +3692,10 @@ index 76960e6..529d7a2 100644
 +         meta_gfx_end(cmdbuf, &save);
        return;
     }
- 
-@@ -1237,21 +1431,157 @@ lower_copy_image(VkCommandBuffer commandBuffer,
+@@ -1256,20 +1450,156 @@ lower_copy_image(VkCommandBuffer commandBuffer,
     return true;
  }
- 
+
 +/* Image -> image copy into a bc_no_raw image. There is no raw plane to copy
 + * into, so the shadow is written from the source blocks directly: from the
 + * raw plane of a BC source (a copy source has TRANSFER_SRC, so it keeps
@@ -3818,15 +3817,15 @@ index 76960e6..529d7a2 100644
 +      bc_copy_image_no_raw(cmdbuf, pCopyImageInfo);
 +      return;
 +   }
- 
+
     copy_image_raw(commandBuffer, pCopyImageInfo);
- 
+
     if (!bc_dst->bc_emul)
        return;
- 
+
 -   VK_FROM_HANDLE(panvk_cmd_buffer, cmdbuf, commandBuffer);
     const bool src_blocks = vk_format_is_compressed(bc_src->vk.format);
- 
+
 +   if (bc_dst->bc_lowmem == 1) {
 +      struct panvk_cmd_meta_compute_save_ctx save = {0};
 +
@@ -3851,4 +3850,3 @@ index 76960e6..529d7a2 100644
 +
     if (bc_dst->bc_gfx) {
        struct panvk_cmd_meta_graphics_save_ctx save = {0};
- 

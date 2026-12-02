@@ -51,6 +51,10 @@ addressed (root cause not found).
 Build-only; not device-tested.
 
 Generated-by: LLM
+
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 ---
  src/panfrost/vulkan/panvk_vX_clip_vp.h |  66 ++++++
  src/panfrost/vulkan/panvk_vX_shader.c  | 283 +++++++++++++++++++++++--
@@ -58,7 +62,7 @@ Generated-by: LLM
 
 diff --git a/src/panfrost/vulkan/panvk_vX_clip_vp.h b/src/panfrost/vulkan/panvk_vX_clip_vp.h
 new file mode 100644
-index 0000000..9a350b1
+index 0000000000000000000000000000000000000000..9a350b1bc5432724f06d96f68c966f52dfb05b54
 --- /dev/null
 +++ b/src/panfrost/vulkan/panvk_vX_clip_vp.h
 @@ -0,0 +1,66 @@
@@ -129,19 +133,18 @@ index 0000000..9a350b1
 +
 +#endif /* PANVK_VX_CLIP_VP_H */
 diff --git a/src/panfrost/vulkan/panvk_vX_shader.c b/src/panfrost/vulkan/panvk_vX_shader.c
-index 263cf13..d9a23ef 100644
+index 35981ec2165c1362e9e470ce647415980c667bd9..8e783b16d067f1fe1630a0ecb5387c621c61de2f 100644
 --- a/src/panfrost/vulkan/panvk_vX_shader.c
 +++ b/src/panfrost/vulkan/panvk_vX_shader.c
-@@ -56,7 +56,7 @@
+@@ -57,6 +57,6 @@
  #include "vk_pipeline.h"
  #include "vk_pipeline_layout.h"
  #include "vk_shader.h"
 -#include "vk_util.h"
 +#include "panvk_vX_clip_vp.h"
- 
+
  #define FAU_WORD_COUNT 64
- 
-@@ -535,7 +535,7 @@ panvk_lower_clip_cull_vs(nir_shader *nir)
+@@ -628,7 +628,7 @@ panvk_lower_clip_cull_vs(nir_shader *nir)
                                            VARYING_SLOT_CULL_DIST1, "cull1"),
                      nir_vec(&b, &cull_v[4], 4), 0xf);
     }
@@ -150,7 +153,7 @@ index 263cf13..d9a23ef 100644
     return nir_progress(true, nir_shader_get_entrypoint(nir),
                         nir_metadata_none);
  }
-@@ -546,14 +546,14 @@ panvk_lower_clip_cull_fs(nir_shader *nir, uint64_t prev_outputs,
+@@ -639,13 +639,13 @@ panvk_lower_clip_cull_fs(nir_shader *nir, uint64_t prev_outputs,
  {
     static const gl_varying_slot locs[4] = {
        VARYING_SLOT_CLIP_DIST0, VARYING_SLOT_CLIP_DIST1,
@@ -160,14 +163,13 @@ index 263cf13..d9a23ef 100644
     static const char *names[4] = {"clip0", "clip1", "cull0", "cull1"};
     const bool extra_scissor = scissor_loc >= VARYING_SLOT_VAR0 &&
                                scissor_loc < VARYING_SLOT_MAX;
- 
+
     if (!(prev_outputs & (VARYING_BIT_CLIP_DIST0 | VARYING_BIT_CLIP_DIST1 |
 -                         VARYING_BIT_CULL_DIST0 | VARYING_BIT_CULL_DIST1)) &&
 +                         PANVK_FS_CULL_BITS)) &&
         !extra_scissor)
        return false;
- 
-@@ -593,7 +593,7 @@ panvk_lower_clip_cull_fs(nir_shader *nir, uint64_t prev_outputs,
+@@ -686,6 +686,6 @@ panvk_lower_clip_cull_fs(nir_shader *nir, uint64_t prev_outputs,
        }
        if (old_cull[i].var) {
           nir_store_array_var_imm(&b, old_cull[i].var, old_cull[i].idx,
@@ -175,8 +177,7 @@ index 263cf13..d9a23ef 100644
 +                                 panvk_fs_cull_value(&b, nir, prev_outputs, i), 1);
        }
     }
- 
-@@ -1277,7 +1277,7 @@ panvk_gpu_prerast_vs_vp_passthrough_nir(
+@@ -1370,6 +1370,6 @@ panvk_gpu_prerast_vs_vp_passthrough_nir(
     b.shader->info.outputs_written =
        (outputs & ~VARYING_BIT_VIEWPORT) | BITFIELD64_BIT(scissor_loc) |
        (add_prim_id ? VARYING_BIT_PRIMITIVE_ID : 0);
@@ -184,17 +185,16 @@ index 263cf13..d9a23ef 100644
 +   b.shader->num_outputs = panvk_vp_index_copy(&b, vp_index, idx);
     return b.shader;
  }
- 
-@@ -3312,7 +3312,7 @@ panvk_lower_cull_dist_flags_intr(nir_builder *b, nir_intrinsic_instr *intr,
+@@ -3365,7 +3365,7 @@ panvk_lower_cull_dist_flags_intr(nir_builder *b, nir_intrinsic_instr *intr,
        return false;
- 
+
     gl_varying_slot loc = nir_intrinsic_io_semantics(intr).location;
 -   if (loc != VARYING_SLOT_CULL_DIST0 && loc != VARYING_SLOT_CULL_DIST1)
 +   if (PAN_ARCH >= 10 || (loc != VARYING_SLOT_CULL_DIST0 && loc != VARYING_SLOT_CULL_DIST1))
        return false;
- 
+
     b->cursor = nir_before_instr(&intr->instr);
-@@ -3641,7 +3641,7 @@ panvk_compile_shader(struct panvk_device *dev,
+@@ -3878,6 +3878,6 @@ panvk_compile_shader(struct panvk_device *dev,
        struct panvk_gpu_prerast_gs_info *gs = &shader->gpu_prerast.gs;
        struct panvk_gpu_prerast_out_types out_types = {0};
        nir_shader *nir = info->nir;
@@ -202,8 +202,7 @@ index 263cf13..d9a23ef 100644
 +      panvk_unmerge_cull_vars(nir);
        shader->gpu_prerast.io.abi_version = PANVK_GPU_PRERAST_ABI_VERSION;
        shader->gpu_prerast.has_side_effects = nir->info.writes_memory;
- 
-@@ -3659,7 +3659,7 @@ panvk_compile_shader(struct panvk_device *dev,
+@@ -3896,7 +3896,7 @@ panvk_compile_shader(struct panvk_device *dev,
        if (gs->xfb)
           gs->record_stride += 16;
        panvk_gpu_prerast_gather_xfb(&shader->gpu_prerast.xfb, nir->xfb_info,
@@ -212,28 +211,25 @@ index 263cf13..d9a23ef 100644
        gs->max_vertices = MAX2(nir->info.gs.vertices_out, 1);
        gs->index_stride = ALIGN_POT(2 * gs->max_vertices, 4);
        gs->invocations = MAX2(nir->info.gs.invocations, 1);
-@@ -3674,8 +3674,8 @@ panvk_compile_shader(struct panvk_device *dev,
-           (gs->outputs_written & VARYING_BIT_POS))
-          gs->scissor_clip_loc = panvk_prerast_scissor_slot(
+@@ -3913,6 +3913,7 @@ panvk_compile_shader(struct panvk_device *dev,
              gs->outputs_written & ~VARYING_BIT_VIEWPORT);
--      nir_shader *pt_nir = panvk_gpu_prerast_gs_passthrough_nir(
--         info->nir->options, gs, &out_types, gs->scissor_clip_loc);
-+      nir_shader *pt_nir = panvk_fixup_gs_passthrough(gs, nir, panvk_gpu_prerast_gs_passthrough_nir(
-+         info->nir->options, gs, &out_types, gs->scissor_clip_loc));
+       nir_shader *pt_nir = panvk_gpu_prerast_gs_passthrough_nir(
+          info->nir->options, gs, &out_types, gs->scissor_clip_loc);
++      pt_nir = panvk_fixup_gs_passthrough(gs, nir, pt_nir);
        struct panvk_shader_desc_info pt_desc_info = {0};
        panvk_lower_nir(dev, pt_nir, info->set_layout_count, info->set_layouts,
-                       info->robustness, state, &pt_desc_info, false);
-@@ -3717,7 +3717,7 @@ panvk_compile_shader(struct panvk_device *dev,
+                       info->robustness, state, &pt_desc_info);
+@@ -3954,7 +3955,7 @@ panvk_compile_shader(struct panvk_device *dev,
     case MESA_SHADER_TESS_CTRL: {
        struct panvk_gpu_prerast_tess_info *t = &shader->gpu_prerast.tess;
        nir_shader *nir = info->nir;
 -
 +      panvk_unmerge_cull_vars(nir);
        shader->gpu_prerast.has_side_effects = nir->info.writes_memory;
- 
+
        NIR_PASS(_, nir, nir_lower_var_copies);
-@@ -3777,7 +3777,7 @@ panvk_compile_shader(struct panvk_device *dev,
- 
+@@ -4014,7 +4015,7 @@ panvk_compile_shader(struct panvk_device *dev,
+
        uint64_t prev_dist_outputs =
           VARYING_BIT_CLIP_DIST0 | VARYING_BIT_CLIP_DIST1 |
 -         VARYING_BIT_CULL_DIST0 | VARYING_BIT_CULL_DIST1;
@@ -241,9 +237,8 @@ index 263cf13..d9a23ef 100644
        if (vs_varying_layout) {
           prev_dist_outputs = 0;
           for (unsigned i = 0; i < vs_varying_layout->count; i++) {
-@@ -5015,4 +5015,261 @@ VkResult panvk_per_arch(create_shader)(
-    *shader_out = container_of(vk_shader, struct panvk_shader, vk);
- 
+@@ -5251,3 +5252,260 @@ VkResult panvk_per_arch(create_shader)(
+
     return VK_SUCCESS;
  }
 +

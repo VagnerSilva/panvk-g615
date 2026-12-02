@@ -23,16 +23,19 @@ Source/Reference: Mesa nir_lower_clip.c (nir_lower_clip_fs) at 5a07217f034b3e50d
  fork idea GunaCharanTeja 187662d (vec4 lowering, not taken: no cull semantics)
 Tested GPU: Mali-G615 MC6 (0xb8a31030, PAN_ARCH 11)
 Tested Kbase UAPI: 1.21
-Mesa base range: 5a07217f034b3e50d8c7c7794f97a2df1742613b
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Dependencies: csf-v11/022
 Validation test: tests/dxvk/vulkan/clip-cull/clip_cull.c (13/13 IDVS and
  PANVK_DEBUG=gpu_prerast)
 
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 diff --git a/src/panfrost/vulkan/panvk_vX_physical_device.c b/src/panfrost/vulkan/panvk_vX_physical_device.c
-index aa6e23ee04c..85143c16371 100644
+index b04a15b93c8d219eeb41735fb6c0635d5f92046f..f4043e7f36b9a447f8aa494c301067a0f507df78 100644
 --- a/src/panfrost/vulkan/panvk_vX_physical_device.c
 +++ b/src/panfrost/vulkan/panvk_vX_physical_device.c
-@@ -353,8 +353,8 @@ panvk_per_arch(get_physical_device_features)(
+@@ -355,8 +355,8 @@ panvk_per_arch(get_physical_device_features)(
        .shaderSampledImageArrayDynamicIndexing = true,
        .shaderStorageBufferArrayDynamicIndexing = true,
        .shaderStorageImageArrayDynamicIndexing = true,
@@ -43,7 +46,7 @@ index aa6e23ee04c..85143c16371 100644
        .shaderFloat64 = false,
        .shaderInt64 = true,
        .shaderInt16 = true,
-@@ -1035,9 +1035,9 @@ panvk_per_arch(get_physical_device_properties)(
+@@ -1043,9 +1043,9 @@ panvk_per_arch(get_physical_device_properties)(
           PAN_ARCH >= 10 && device->kmod.dev->props.gpu_can_query_timestamp,
        .timestampPeriod =
           PAN_ARCH >= 10 ? panvk_get_gpu_system_timestamp_period(device) : 0,
@@ -57,13 +60,13 @@ index aa6e23ee04c..85143c16371 100644
        .pointSizeRange = {pointSizeRangeMin, pointSizeRangeMax},
        .lineWidthRange = {0.0, 7.9921875},
 diff --git a/src/panfrost/vulkan/panvk_vX_shader.c b/src/panfrost/vulkan/panvk_vX_shader.c
-index 58a5484b2a8..c43eb2e00f1 100644
+index 7fd3c4ee916a3b8b3e821f21121d5b3acbae15c5..c0cca81f088344e372435d36aa675038cec4afe1 100644
 --- a/src/panfrost/vulkan/panvk_vX_shader.c
 +++ b/src/panfrost/vulkan/panvk_vX_shader.c
-@@ -403,6 +403,194 @@ panvk_get_spirv_options(UNUSED struct vk_physical_device *vk_pdev,
+@@ -496,6 +496,194 @@ panvk_get_spirv_options(UNUSED struct vk_physical_device *vk_pdev,
     };
  }
- 
+
 +#define PANVK_CULL_ALL_NEGATIVE_MIN (1.0f - 1.0f / 65536.0f)
 +
 +struct panvk_dist_elem {
@@ -255,20 +258,20 @@ index 58a5484b2a8..c43eb2e00f1 100644
  static void
  panvk_preprocess_nir(struct vk_physical_device *vk_pdev,
                       nir_shader *nir,
-@@ -436,6 +624,9 @@ panvk_preprocess_nir(struct vk_physical_device *vk_pdev,
+@@ -529,5 +717,8 @@ panvk_preprocess_nir(struct vk_physical_device *vk_pdev,
     NIR_PASS(_, nir, nir_lower_io_vars_to_temporaries,
              nir_shader_get_entrypoint(nir), nir_var_shader_out);
- 
+
 +   if (nir->info.stage == MESA_SHADER_VERTEX)
 +      NIR_PASS(_, nir, panvk_lower_clip_cull_vs);
 +
     NIR_PASS(_, nir, nir_lower_global_vars_to_local);
     NIR_PASS(_, nir, nir_split_var_copies);
- 
-@@ -1924,6 +2115,20 @@ panvk_compile_shader(struct panvk_device *dev,
+
+@@ -2166,6 +2357,20 @@ panvk_compile_shader(struct panvk_device *dev,
        if (state && state->ms && state->ms->sample_shading_enable)
           nir->info.fs.uses_sample_shading = true;
- 
+
 +      uint64_t prev_dist_outputs =
 +         VARYING_BIT_CLIP_DIST0 | VARYING_BIT_CLIP_DIST1 |
 +         VARYING_BIT_CULL_DIST0 | VARYING_BIT_CULL_DIST1;
@@ -286,21 +289,21 @@ index 58a5484b2a8..c43eb2e00f1 100644
        /* We need to lower input attachments before we lower descriptors */
        NIR_PASS(_, nir, panvk_per_arch(nir_lower_input_attachment_loads),
                 state, &variant->fs.input_attachment_read);
-@@ -2783,7 +2988,7 @@ emit_varying_attrs(struct panvk_pool *desc_pool,
+@@ -3014,7 +3219,7 @@ emit_varying_attrs(struct panvk_pool *desc_pool,
              gl_varying_slot loc = slot->location;
- 
+
              enum pipe_format pfmt = PIPE_FORMAT_NONE;
 -            bool is_hw = loc < VARYING_SLOT_VAR0;
 +            bool is_hw = slot->section != PAN_VARYING_SECTION_GENERIC;
              bool is_present = is_hw || bit_sizes[loc] != 0;
- 
+
              if (is_present && !is_hw) {
-@@ -2860,7 +3065,7 @@ panvk_per_arch(link_shaders)(struct panvk_pool *desc_pool,
- 
+@@ -3091,7 +3296,7 @@ panvk_per_arch(link_shaders)(struct panvk_pool *desc_pool,
+
        const gl_varying_slot pos = fs_var->location;
        /* Skip special varyings. */
 -      if (pos < VARYING_SLOT_VAR0)
 +      if (fs_var->section != PAN_VARYING_SECTION_GENERIC)
           continue;
- 
+
        /* Special buffers are handled explicitly before this loop, everything

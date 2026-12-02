@@ -1,0 +1,100 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Vagner Silva <vagner@panvk-kbase-android>
+Date: Tue, 1 Dec 2026 22:45:00 -0300
+Subject: [PATCH] panvk/csf: leave FS state clean across draws that do not run the FS (PANVK_CSF_FS_IDLE_CLEAN)
+
+Purpose: Avoid re-dirtying FS and FS_PUSH_UNIFORMS after every depth-only draw when depth_bounds_fs is bound, eliminating redundant ZSD/blend/DCD/tiler-flag re-emission.
+Source/Reference: patches/staging-115/pa/NOTES.md (A1, PANVK_CSF_FS_IDLE_CLEAN)
+Tested GPU: Mali-G615 MC2 (PAN_ARCH=11, Moto G86)
+Tested Kbase UAPI: MT6878 CSF v11
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
+Dependencies: patches/csf-v11/001..246
+Validation test: apply-patches.sh --profile g615-v11-csf; Android NDK r27d build + validate-binary.sh PASS
+
+---
+diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
+index c3c6dea18b61a11a40ea4816164d3d57a3df8926..5faf9d4971944c0d39748aa07309e26c3485a9fb 100644
+--- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
+@@ -6586,6 +6586,11 @@ panvk_cmd_draw(struct panvk_cmd_buffer *cmdbuf, struct panvk_draw_info draw)
+     * fs.required being initialized. */
+    cmdbuf->state.gfx.fs.required =
+       fs_required(&cmdbuf->state.gfx, &cmdbuf->vk.dynamic_graphics_state);
++   if (cmdbuf->state.gfx.fs.unused && get_fs(cmdbuf) != NULL) {
++      gfx_state_set_dirty(cmdbuf, FS);
++      gfx_state_set_dirty(cmdbuf, FS_PUSH_UNIFORMS);
++      cmdbuf->state.gfx.fs.unused = false;
++   }
+ 
+    const struct panvk_shader_variant *fs =
+       get_fs_variant(cmdbuf);
+@@ -8249,6 +8254,11 @@ panvk_per_arch(cmd_draw_fullscreen)(struct vk_command_buffer *cmd,
+       container_of(cmd, struct panvk_cmd_buffer, vk);
+    cmdbuf->state.gfx.fs.required =
+       fs_required(&cmdbuf->state.gfx, &cmdbuf->vk.dynamic_graphics_state);
++   if (cmdbuf->state.gfx.fs.unused && get_fs(cmdbuf) != NULL) {
++      gfx_state_set_dirty(cmdbuf, FS);
++      gfx_state_set_dirty(cmdbuf, FS_PUSH_UNIFORMS);
++      cmdbuf->state.gfx.fs.unused = false;
++   }
+    struct vk_rasterization_state rs = cmdbuf->vk.dynamic_graphics_state.rs;
+    const struct panvk_shader_variant *hw_vs = get_hw_vs(cmdbuf);
+    const struct panvk_shader_variant *fs =
+diff --git a/src/panfrost/vulkan/panvk_cmd_draw.h b/src/panfrost/vulkan/panvk_cmd_draw.h
+index c81b38974c948a5432b9397b5e7dece4f8cd94e9..86c7aa176c042c71555ee876af51fa569d4b794b 100644
+--- a/src/panfrost/vulkan/panvk_cmd_draw.h
++++ b/src/panfrost/vulkan/panvk_cmd_draw.h
+@@ -201,6 +201,9 @@ struct panvk_cmd_graphics_state {
+       uint64_t blend_descs[MAX_RTS];
+       uint64_t push_uniforms;
+       bool required;
++#if PAN_ARCH >= 10
++      bool unused;
++#endif
+ #if PAN_ARCH < 9
+       uint64_t rsd;
+ #endif
+@@ -568,6 +571,35 @@ cached_fs_required(ASSERTED const struct panvk_cmd_graphics_state *state,
+ /* After a draw, all dirty flags are cleared except the FS dirty flag which
+  * needs to be set again if the draw didn't use the fragment shader. */
+ 
++#if PAN_ARCH >= 10
++DEBUG_GET_ONCE_BOOL_OPTION(panvk_csf_fs_idle_clean,
++                           "PANVK_CSF_FS_IDLE_CLEAN", true);
++
++static inline bool
++panvk_csf_fs_idle_clean_enabled(void)
++{
++   return debug_get_option_panvk_csf_fs_idle_clean();
++}
++
++#define clear_dirty_after_draw(__cmdbuf)                                       \
++   do {                                                                        \
++      bool __fs_idle =                                                         \
++         (__cmdbuf)->state.gfx.fs.shader != get_fs(__cmdbuf);                  \
++      bool __idle_clean = __fs_idle && panvk_csf_fs_idle_clean_enabled();      \
++      bool __set_fs_dirty = __fs_idle && !__idle_clean;                        \
++      bool __set_fs_push_dirty =                                               \
++         __set_fs_dirty && gfx_state_dirty(__cmdbuf, FS_PUSH_UNIFORMS);        \
++      vk_dynamic_graphics_state_clear_dirty(                                   \
++         &(__cmdbuf)->vk.dynamic_graphics_state);                              \
++      gfx_state_clear_all_dirty(__cmdbuf);                                     \
++      if (__idle_clean)                                                        \
++         (__cmdbuf)->state.gfx.fs.unused = true;                               \
++      if (__set_fs_dirty)                                                      \
++         gfx_state_set_dirty(__cmdbuf, FS);                                    \
++      if (__set_fs_push_dirty)                                                 \
++         gfx_state_set_dirty(__cmdbuf, FS_PUSH_UNIFORMS);                      \
++   } while (0)
++#else
+ #define clear_dirty_after_draw(__cmdbuf)                                       \
+    do {                                                                        \
+       bool __set_fs_dirty =                                                    \
+@@ -582,6 +614,7 @@ cached_fs_required(ASSERTED const struct panvk_cmd_graphics_state *state,
+       if (__set_fs_push_dirty)                                                 \
+          gfx_state_set_dirty(__cmdbuf, FS_PUSH_UNIFORMS);                      \
+    } while (0)
++#endif
+ 
+ #if PAN_ARCH >= 10 && PAN_ARCH < 14
+ VkResult

@@ -46,17 +46,21 @@ Tested GPU: Mali-G615 MC6 (Poco X6 Pro, v11); v10/v12/v13 untested on hardware
 Tested Kbase UAPI: CSF 1.21 / MediaTek
 Dependencies: csf-v11/122
 Generated-by: LLM
+
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 ---
 diff --git a/src/panfrost/vulkan/panvk_vX_physical_device.c b/src/panfrost/vulkan/panvk_vX_physical_device.c
-index 8c3608d..8826aa7c 100644
+index 4eb4c1db67fc3c849de49bc9a6971286d24e2838..09d17ea641c5a702c2ecf7d06ba2f5dd95079e24 100644
 --- a/src/panfrost/vulkan/panvk_vX_physical_device.c
 +++ b/src/panfrost/vulkan/panvk_vX_physical_device.c
-@@ -665,7 +665,7 @@ panvk_per_arch(get_physical_device_features)(
- 
+@@ -666,7 +666,7 @@ panvk_per_arch(get_physical_device_features)(
+
        /* VK_KHR_robustness2 */
        .robustBufferAccess2 = PAN_ARCH >= 10,
 -      .robustImageAccess2 = false,
 +      .robustImageAccess2 = PAN_ARCH >= 10,
        .nullDescriptor = PAN_ARCH >= 10,
- 
+
        /* VK_EXT_shader_tile_image */

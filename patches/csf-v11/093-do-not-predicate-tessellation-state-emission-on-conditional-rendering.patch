@@ -11,15 +11,19 @@ GPU left the next draw without the state it needed. Only the launch is
 predicated, by panvk_cond_render in launch_draw/launch_indirect_draw.
 
 Generated-by: LLM
+
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 ---
  src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c | 22 ++++++++-------------
  1 file changed, 8 insertions(+), 14 deletions(-)
 
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-index 5fe4d4d355e..7b99e028de3 100644
+index 3ca7589b7105a4f51efdaf6eb774bff66b2fd2b4..d16cc620c6dfa1db821f88a08f2820a0dacb8725 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-@@ -5238,21 +5238,15 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
+@@ -5693,21 +5693,15 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
        cmdbuf->state.gfx.vs.shader = tes;
        gfx_state_set_dirty(cmdbuf, VS);
        gfx_state_set_dirty(cmdbuf, VS_PUSH_UNIFORMS);

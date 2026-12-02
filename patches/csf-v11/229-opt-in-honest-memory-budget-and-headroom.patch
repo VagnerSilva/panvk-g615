@@ -21,18 +21,22 @@ verified, so both changes are opt-in for an A/B run:
 Default: unchanged. Arch: all (the knobs only).
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 ---
  src/panfrost/vulkan/panvk_physical_device.c | 32 +++++++++++++++++++++
  1 file changed, 32 insertions(+)
 
 diff --git a/src/panfrost/vulkan/panvk_physical_device.c b/src/panfrost/vulkan/panvk_physical_device.c
-index 5f72f2e2..b044ce54 100644
+index b942b97ef2ece5f2c71b28220024ff17fff834da..a14a095fe1b3ffb7599182aff9ddaed9f1b35572 100644
 --- a/src/panfrost/vulkan/panvk_physical_device.c
 +++ b/src/panfrost/vulkan/panvk_physical_device.c
-@@ -1785,6 +1785,38 @@ panvk_GetPhysicalDeviceMemoryProperties2(
+@@ -1731,6 +1731,38 @@ panvk_GetPhysicalDeviceMemoryProperties2(
              panvk_available_system_memory(physical_device), 0.9f, heap_size,
              used);
- 
+
 +         /* csf-v11 229, opt-in (default: the two lines above).
 +          * PANVK_MEM_BUDGET=honest: heapUsage also counts the driver's
 +          * private BOs (tiler heap chunks are not visible), and the budget

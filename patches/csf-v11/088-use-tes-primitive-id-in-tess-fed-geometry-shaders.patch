@@ -19,16 +19,20 @@ Non-tess draws preserve the assembled ordinal computation and restart
 handling.
 
 Generated-by: LLM
+
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 ---
  src/panfrost/vulkan/panvk_vX_shader.c | 88 +++++++++++++++++++--------
  1 file changed, 61 insertions(+), 27 deletions(-)
 
 diff --git a/src/panfrost/vulkan/panvk_vX_shader.c b/src/panfrost/vulkan/panvk_vX_shader.c
-index 86c7ab7847e..8a827377566 100644
+index fda73236f5cbba65c0bb885e2094233c9449295d..cd35fe62e4fb2649619f710dc5caab4ce1088ede 100644
 --- a/src/panfrost/vulkan/panvk_vX_shader.c
 +++ b/src/panfrost/vulkan/panvk_vX_shader.c
-@@ -2016,41 +2016,75 @@ panvk_gpu_prerast_lower_gs(nir_shader *nir,
- 
+@@ -2109,41 +2109,75 @@ panvk_gpu_prerast_lower_gs(nir_shader *nir,
+
     s.prim_id = lp;
     if (reads_prim_id) {
 -      nir_variable *before =
@@ -127,7 +131,7 @@ index 86c7ab7847e..8a827377566 100644
 +      s.prim_id = nir_load_var(b, prim_var);
     }
 -   s.prim_id = nir_iadd(b, s.prim_id, GS_PARAM(b, p, 32, prim_id_base));
- 
+
     nir_store_var(b, s.vcount, zero, 1);
     nir_store_var(b, s.ipos, zero, 1);
 -- 

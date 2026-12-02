@@ -1,0 +1,138 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Vagner Silva <vagner@panvk-kbase-android>
+Date: Tue, 2 Dec 2026 00:45:00 -0300
+Subject: [PATCH] panvk/csf: use VERTEX attribute frequency with per-lane instance index
+
+Purpose: Fix per-instance vertex attribute corruption (draw_params instance_rows and divisor) on Valhall/CSF when multiple instances share a warp (e.g. small vertex counts or sw_vs compute dispatches). LD_ATTR with MALI_ATTRIBUTE_FREQUENCY_INSTANCE reads instance_id uniformly from the first lane of the warp; emit MALI_ATTRIBUTE_FREQUENCY_VERTEX instead and select instance_id per-lane in the VS via sysval vs.per_instance_attribs.
+Source/Reference: tests/dxvk/vulkan/draw-params/draw_params.c (instance_rows, divisor)
+Tested GPU: Mali-G615 MC2 (PAN_ARCH=11, Moto G86)
+Tested Kbase UAPI: MT6878 CSF v11
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
+Dependencies: patches/csf-v11/001..249
+Validation test: apply-patches.sh --profile g615-v11-csf; Android NDK r27d build + validate-binary.sh PASS; Moto G86 draw_params PASS
+
+---
+diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
+index 5faf9d4971944c0d39748aa07309e26c3485a9fb..6fb29887d2b4b989bbefcd5e1399a160d42db84f 100644
+--- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
+@@ -316,6 +316,11 @@ emit_vs_attrib(struct panvk_cmd_buffer *cmdbuf,
+       cfg.table = 0;
+       cfg.buffer_index = buf_idx;
+       cfg.stride = stride;
++      /* On Valhall, MALI_ATTRIBUTE_FREQUENCY_INSTANCE reads instance_id
++       * uniformly from the first lane of the warp, which breaks draws where
++       * multiple instances share a warp (e.g. small vertex counts). Use
++       * MALI_ATTRIBUTE_FREQUENCY_VERTEX and select instance_id in the VS.
++       */
+       if (!per_instance) {
+          /* Per-vertex */
+          cfg.attribute_type = MALI_ATTRIBUTE_TYPE_1D;
+@@ -323,22 +328,22 @@ emit_vs_attrib(struct panvk_cmd_buffer *cmdbuf,
+          cfg.offset_enable = true;
+       } else if (buf_info->divisor == 1) {
+          cfg.attribute_type = MALI_ATTRIBUTE_TYPE_1D;
+-         cfg.frequency = MALI_ATTRIBUTE_FREQUENCY_INSTANCE;
++         cfg.frequency = MALI_ATTRIBUTE_FREQUENCY_VERTEX;
+       } else if (buf_info->divisor == 0) {
+          cfg.attribute_type = MALI_ATTRIBUTE_TYPE_1D;
+          /* HW doesn't support a zero divisor, but we can achieve the same by
+           * not using a divisor and setting the stride to zero */
+-         cfg.frequency = MALI_ATTRIBUTE_FREQUENCY_INSTANCE;
++         cfg.frequency = MALI_ATTRIBUTE_FREQUENCY_VERTEX;
+          cfg.stride = 0;
+       } else if (util_is_power_of_two_or_zero(buf_info->divisor)) {
+          /* Per-instance, POT divisor */
+          cfg.attribute_type = MALI_ATTRIBUTE_TYPE_1D_POT_DIVISOR;
+-         cfg.frequency = MALI_ATTRIBUTE_FREQUENCY_INSTANCE;
++         cfg.frequency = MALI_ATTRIBUTE_FREQUENCY_VERTEX;
+          cfg.divisor_r = __builtin_ctz(buf_info->divisor);
+       } else {
+          /* Per-instance, NPOT divisor */
+          cfg.attribute_type = MALI_ATTRIBUTE_TYPE_1D_NPOT_DIVISOR;
+-         cfg.frequency = MALI_ATTRIBUTE_FREQUENCY_INSTANCE;
++         cfg.frequency = MALI_ATTRIBUTE_FREQUENCY_VERTEX;
+          cfg.divisor_d = pan_compute_npot_divisor(
+             buf_info->divisor, &cfg.divisor_r, &cfg.divisor_e);
+       }
+diff --git a/src/panfrost/vulkan/panvk_shader.h b/src/panfrost/vulkan/panvk_shader.h
+index dd479a6fd7160ad6895a6b40afab0438fdef7a49..a37d5aca3a661a83b19973af0f1b5e32ec8f972a 100644
+--- a/src/panfrost/vulkan/panvk_shader.h
++++ b/src/panfrost/vulkan/panvk_shader.h
+@@ -198,6 +198,9 @@ struct panvk_graphics_sysvals {
+       int32_t first_vertex;
+       int32_t base_instance;
+       uint32_t noperspective_varyings;
++#if PAN_ARCH >= 10
++      uint32_t per_instance_attribs;
++#endif
+     } vs;
+ 
+ #if PAN_ARCH >= 10
+diff --git a/src/panfrost/vulkan/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/panvk_vX_cmd_draw.c
+index 683e9af41f37f16bb3769826dc6e3e6769d980f8..748da49b18840efb377899a3dfc0daf8e94bfeaa 100644
+--- a/src/panfrost/vulkan/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/panvk_vX_cmd_draw.c
+@@ -947,6 +947,21 @@ panvk_per_arch(cmd_prepare_draw_sysvals)(struct panvk_cmd_buffer *cmdbuf,
+    set_gfx_sysval(cmdbuf, dirty_sysvals, vs.first_vertex, info->vertex.base);
+    set_gfx_sysval(cmdbuf, dirty_sysvals, vs.base_instance, info->instance.base);
+ 
++#if PAN_ARCH >= 10
++   uint32_t per_instance_attribs = 0;
++   const struct vk_vertex_input_state *vi =
++      cmdbuf->vk.dynamic_graphics_state.vi;
++   if (vi) {
++      u_foreach_bit(i, vi->attributes_valid) {
++         if (vi->bindings[vi->attributes[i].binding].input_rate ==
++             VK_VERTEX_INPUT_RATE_INSTANCE)
++            per_instance_attribs |= BITFIELD_BIT(i);
++      }
++   }
++   set_gfx_sysval(cmdbuf, dirty_sysvals, vs.per_instance_attribs,
++                  per_instance_attribs);
++#endif
++
+ #if PAN_ARCH < 9
+    set_gfx_sysval(cmdbuf, dirty_sysvals, vs.raw_vertex_offset,
+                   info->vertex.raw_offset);
+diff --git a/src/panfrost/vulkan/panvk_vX_shader.c b/src/panfrost/vulkan/panvk_vX_shader.c
+index 0999f5fb47bfa91eb37cc37b68550d1906938d1b..0c81cf4320d7129768cc9b30aba1280950525e72 100644
+--- a/src/panfrost/vulkan/panvk_vX_shader.c
++++ b/src/panfrost/vulkan/panvk_vX_shader.c
+@@ -2941,6 +2941,24 @@ panvk_lower_nir(struct panvk_device *dev, nir_shader *nir,
+    }
+ }
+ 
++#if PAN_ARCH >= 10
++static bool
++panvk_lower_vs_per_instance_attr(nir_builder *b, nir_intrinsic_instr *intr,
++                                 void *data)
++{
++   if (intr->intrinsic != nir_intrinsic_load_attr_pan)
++      return false;
++
++   b->cursor = nir_before_instr(&intr->instr);
++   nir_def *mask = load_sysval(b, graphics, 32, vs.per_instance_attribs);
++   nir_def *bit = nir_ishl(b, nir_imm_int(b, 1), intr->src[2].ssa);
++   nir_def *is_inst = nir_ine_imm(b, nir_iand(b, mask, bit), 0);
++   nir_def *idx = nir_bcsel(b, is_inst, intr->src[1].ssa, intr->src[0].ssa);
++   nir_src_rewrite(&intr->src[0], idx);
++   return true;
++}
++#endif
++
+ static void
+ panvk_lower_nir_io(nir_shader *nir)
+ {
+@@ -2986,6 +3004,11 @@ panvk_compile_nir(struct panvk_device *dev, nir_shader *nir,
+                *noperspective_varyings);
+    }
+ 
++#if PAN_ARCH >= 10
++   NIR_PASS(_, nir, nir_shader_intrinsics_pass,
++            panvk_lower_vs_per_instance_attr, nir_metadata_control_flow, NULL);
++#endif
++
+    struct panvk_lower_sysvals_context lower_sysvals_ctx = {
+       .shader = shader,
+       .state = state,

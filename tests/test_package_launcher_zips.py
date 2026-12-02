@@ -9,7 +9,9 @@ import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/package-launcher-zips.sh"
-SO = b"\x00Mesa 27.0.0-devel (git-13baeb70c0)\x00test driver"
+LOCK = json.loads((ROOT / "sources.lock").read_text())
+DRIVER_INFO = f"Mesa {LOCK['mesaVersion']} (git-{LOCK['mesaCommit'][:10]})"
+SO = f"\x00{DRIVER_INFO}\x00test driver".encode()
 
 
 class PackageLauncherZipsTest(unittest.TestCase):
@@ -18,10 +20,9 @@ class PackageLauncherZipsTest(unittest.TestCase):
             root = pathlib.Path(directory)
             stages = {}
             records = {}
-            driver_info = "PanVK-kbase recorded-driver (Mesa 27.0.0-devel (git-13baeb70c0))"
+            driver_info = f"PanVK-kbase recorded-driver ({DRIVER_INFO})"
             payloads = {abi: b"\0" + driver_info.encode() + b"\0" + abi.encode()
                         for abi in ("android", "glibc")}
-            lock = json.loads((ROOT / "sources.lock").read_text())
             for abi, payload in payloads.items():
                 stage = root / abi
                 stage.mkdir()
@@ -30,7 +31,7 @@ class PackageLauncherZipsTest(unittest.TestCase):
                     "profile": "g615-v11-csf", "projectCommit": "a" * 40,
                     "abi": "android-aarch64-bionic" if abi == "android" else "linux-aarch64-glibc",
                     "releaseTier": "dev", "androidApi": 35 if abi == "android" else None,
-                    "mesaCommit": lock["mesaCommit"], "patchSeriesId": lock["patchSeriesId"],
+                    "mesaCommit": LOCK["mesaCommit"], "patchSeriesId": LOCK["patchSeriesId"],
                     "binarySha256": hashlib.sha256(payload).hexdigest(),
                     "seriesManifestSha256": hashlib.sha256(series).hexdigest(),
                     "gates": {"build": "PASS", "elf": "PASS", "runtime": "NOT EXECUTED"},
@@ -51,7 +52,8 @@ class PackageLauncherZipsTest(unittest.TestCase):
                 "--source-lock", str(ROOT / "sources.lock"), "--outdir", str(root / "output"),
                 "--version", "v1.0.0-dev",
             ]
-            subprocess.run(command, check=True, capture_output=True, text=True)
+            result = subprocess.run(command, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             archives = list((root / "output").glob("*.zip"))
             self.assertEqual(len(archives), 8)
             self.assertEqual(sum(p.name.endswith(".adpkg.zip") for p in archives), 1)
@@ -102,12 +104,12 @@ class PackageLauncherZipsTest(unittest.TestCase):
             so = root / "driver.so"
             so.write_bytes(SO)
             out = root / "output"
-            subprocess.run(
+            result = subprocess.run(
                 [str(SCRIPT), "--so", str(so), "--outdir", str(out), "--only", "adpkg"],
-                check=True,
                 capture_output=True,
                 text=True,
             )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             archives = list(out.iterdir())
             self.assertEqual([p.name for p in archives], ["Pankv-G615-v0.0.0.adpkg.zip"])
             with zipfile.ZipFile(archives[0]) as package:
@@ -136,8 +138,9 @@ class PackageLauncherZipsTest(unittest.TestCase):
             so = root / "driver.so"
             so.write_bytes(SO)
             out = root / "output"
-            subprocess.run([str(SCRIPT), "--so", str(so), "--outdir", str(out)],
-                           check=True, capture_output=True, text=True)
+            result = subprocess.run([str(SCRIPT), "--so", str(so), "--outdir", str(out)],
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             names = {p.name for p in out.iterdir()}
             stem = "Pankv-G615-v0.0.0"
             self.assertEqual(names, {f"{stem}-{name}.zip" for name in (
@@ -166,14 +169,15 @@ class PackageLauncherZipsTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
             so = root / "driver.so"
-            info = "PanVK-kbase dev (Mesa 27.0.0-devel (git-13baeb70c0))"
+            info = f"PanVK-kbase dev ({DRIVER_INFO})"
             so.write_bytes(b"\x00" + info.encode() + b"\x00")
             out = root / "output"
-            subprocess.run(
+            result = subprocess.run(
                 [str(SCRIPT), "--so", str(so), "--outdir", str(out),
                  "--only", "adpkg", "--dev-name", "PanVK-Mesa27-G615-dev"],
-                check=True, capture_output=True, text=True,
+                capture_output=True, text=True,
             )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             with zipfile.ZipFile(next(out.iterdir())) as package:
                 self.assertEqual(json.loads(package.read("meta.json"))["driverVersion"],
                                  info)
@@ -186,8 +190,9 @@ class PackageLauncherZipsTest(unittest.TestCase):
             out = root / "output"
             command = [str(SCRIPT), "--so", str(so), "--outdir", str(out),
                        "--only", "adpkg", "--dev-name"]
-            subprocess.run(command + ["PanVK-G615-exp-871ca629"], check=True,
-                           capture_output=True, text=True)
+            result = subprocess.run(command + ["PanVK-G615-exp-871ca629"],
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             with zipfile.ZipFile(next(out.iterdir())) as package:
                 self.assertEqual(json.loads(package.read("meta.json"))["name"],
                                  "PanVK-G615-exp-871ca629")
@@ -220,8 +225,10 @@ class PackageLauncherZipsTest(unittest.TestCase):
             so = root / "driver.so"
             for data, message in (
                 (b"no driverInfo", "missing driver identity"),
-                (b"\x00Mesa 26.3.0-devel (git-13baeb70c0)\x00", "pinned Mesa revision"),
-                (b"\x00Mesa 27.0.0-devel (git-abcdef1234)\x00", "pinned Mesa revision"),
+                (f"\x00Mesa 0.0.0 (git-{LOCK['mesaCommit'][:10]})\x00".encode(),
+                 "pinned Mesa revision"),
+                (f"\x00Mesa {LOCK['mesaVersion']} (git-abcdef1234)\x00".encode(),
+                 "pinned Mesa revision"),
             ):
                 so.write_bytes(data)
                 result = subprocess.run(

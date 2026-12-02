@@ -16,19 +16,23 @@ Purpose: let vkQueueSubmit return after the kick
 
 Tested GPU: Mali-G615 MC6 (Poco X6 Pro)
 Tested Kbase UAPI: CSF 1.21 (MediaTek)
-Mesa base range: 5a07217f034b (26.3.0-devel)
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Validation test: NFS Most Wanted A/B in PanPlay, CTS synchronization + memory + query_pool.statistics_query
 
 Generated-by: LLM
+
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 ---
 
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
-index 262b218..86ead3d 100644
+index 6fc44d2ce3d0dd1c7a4a69e2d0f98f90574dbda0..584fd28f031222fe7d60e8a573f8451acdee91e8 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
-@@ -2732,10 +2732,16 @@ panvk_queue_submit_init_signals(struct panvk_queue_submit *submit,
+@@ -2749,10 +2749,16 @@ panvk_queue_submit_init_signals(struct panvk_queue_submit *submit,
  }
- 
+
  #ifdef HAVE_PAN_KMOD_KBASE
 -/* Off by default: G615 query_pool.statistics_query CTS loses the device on
 - * subqueue 0 with GPU waits (1-3 of 17769), never with CPU waits. */
@@ -43,7 +47,7 @@ index 262b218..86ead3d 100644
  DEBUG_GET_ONCE_BOOL_OPTION(kbase_gpu_semaphore_waits,
 -                           "PANVK_KBASE_GPU_SEMAPHORE_WAITS", false)
 +                           "PANVK_KBASE_GPU_SEMAPHORE_WAITS", true)
- 
+
  static bool
  kbase_gpu_waits_disabled(void)
 --

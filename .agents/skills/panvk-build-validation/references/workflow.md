@@ -59,7 +59,7 @@ API 29 is the script default, not proof of runtime support at that API. The [And
 
 [bootstrap-host-tools.sh](../../../../scripts/bootstrap-host-tools.sh) produces host `mesa_clc`, `vtn_bindgen2` and `panfrost_compile`. Rebuild them after series changes: the opt-in cache uses only the Mesa commit and may retain old codegen. The ICD targets AArch64; WSI `android,x11` does not determine its architecture.
 
-The build enables `-Dpanfrost-rust=true`. [Android 017](../../../../patches/android/017-default-to-kraid-on-android.patch) selects Kraid by default on Android and preserves `PAN_USE_KRAID=0`, `1`/`all` and stage selectors. Record the test process's selection; do not turn a legacy control into Kraid approval.
+The build enables `-Dpanfrost-rust=true`. [Common 021](../../../../patches/common/021-default-to-kraid.patch) preserves Mesa's all-stage Kraid default on Android and glibc, with `PAN_USE_KRAID=0`, `1`/`all` and stage selectors. Record the test process's selection; do not turn a legacy control into Kraid approval.
 
 ## 3. Linux/glibc
 
@@ -80,7 +80,7 @@ Without a cross file, an AArch64 host uses [linux-aarch64-native.ini](../../../.
 
 Each execution reconstructs the pin and applies the series in `build/glibc-replay-<profile>-<pid>`. The default destination is `dist/glibc-g615-v11-csf`, containing ICD, JSON and manifest. The script rejects existing destinations and retains failed workspaces. Do not remove or move data without authorization. The manifest identifies sources; record toolchain, Build ID and ICD hash separately.
 
-Kraid is not selected by default on glibc. Check its inclusion in the Meson configuration and use `PAN_USE_KRAID=all` in the target process when validation requires Kraid; do not presume equivalence with Android.
+All glibc build modes enable `-Dpanfrost-rust=true` and select Kraid by default, like Android. `PAN_USE_KRAID=0` opts out; `1`/`all` and stage selectors remain available. Record the effective selection in the target process; a shared default does not establish runtime equivalence with Android.
 
 In both environments, `--with-kbase-sync` is opt-in in the applier; glibc also accepts it in the build. It applies only 002-004 after the main series. Read the [limitations](../../../../patches/experimental-kbase-sync/README.md); do not promote the variant to default or release. On Android, record the option during application and keep build/package separate; the Android build does not accept this flag.
 

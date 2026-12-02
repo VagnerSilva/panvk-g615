@@ -1,10 +1,10 @@
 {
   "mesaRepo": "https://gitlab.freedesktop.org/mesa/mesa.git",
-  "mesaCommit": "13baeb70c066a9f82d2bcfb29f06e4865212affa",
+  "mesaCommit": "651a12d357cefc7ee30f53f6bed0422d51202040",
   "mesaVersion": "27.0.0-devel",
   "mesaBranch": "main",
-  "pinnedOn": "2026-11-04",
-  "patchSeriesId": "sha256:f0122de7c697cad131fb567344c5088d6531059254472e695c358f210f84c544",
+  "pinnedOn": "2026-11-30",
+  "patchSeriesId": "sha256:d89e5c1697a85040ce035f4907328dd03a74e5e6ee6d8ae368f887ca96bd3207",
   "referenceRepos": {
     "g720-csf": {
       "url": "https://github.com/wonderkast02/panvk-g720-kbase-csf",

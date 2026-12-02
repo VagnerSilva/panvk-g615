@@ -35,17 +35,21 @@ Mali-G615 MC6, 2048x2048 full chain (raw BC plane + shadow):
 
 Sampling cost does not depend on the AFRC rate. bc_decode/bc_verify
 with PANVK_BC_AFRC=0: 16/16.
+
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 ---
  src/panfrost/vulkan/panvk_image.c | 19 ++++++++++++++-----
  1 file changed, 14 insertions(+), 5 deletions(-)
 
 diff --git a/src/panfrost/vulkan/panvk_image.c b/src/panfrost/vulkan/panvk_image.c
-index 0abf821..160247f 100644
+index 155dc28849801b24da7eee55dec2ca5e92ec7777..5d64fb4f3c505f4627ba364e8ab93ca79aa4fa20 100644
 --- a/src/panfrost/vulkan/panvk_image.c
 +++ b/src/panfrost/vulkan/panvk_image.c
 @@ -469,11 +469,18 @@ panvk_bc_shadow_info(const struct panvk_image *image, VkImageCreateInfo *info,
     };
- 
+
     /* Fixed-rate AFRC on RGBA8 shadows (BC1/2/3/7) where the GPU has it.
 -    * PANVK_BC_AFRC is the coding-unit size in bytes: 32 (default, 4 bits per
 +    * PANVK_BC_AFRC is the coding-unit size in bytes: 32 (4 bits per
@@ -74,6 +78,6 @@ index 0abf821..160247f 100644
 +   const bool bc12 = image->vk.format >= VK_FORMAT_BC1_RGB_UNORM_BLOCK &&
 +                     image->vk.format <= VK_FORMAT_BC2_SRGB_BLOCK;
 +   const unsigned cu = debug_get_num_option("PANVK_BC_AFRC", bc12 ? 24 : 32);
- 
+
     if ((cu == 16 || cu == 24 || cu == 32) &&
         image->bc_format == VK_FORMAT_R8G8B8A8_UNORM &&

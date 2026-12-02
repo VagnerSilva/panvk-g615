@@ -14,12 +14,11 @@ jobs:
       - name: Verify pinned source and patch inventory
         run: |
           python3 -c "import json,re; d=json.load(open('sources.lock')); assert re.fullmatch('[0-9a-f]{40}',d['mesaCommit']),d"
-          expected=$(python3 -c "import json; print(json.load(open('sources.lock'))['patchSeriesId'])")
-          test "$(python3 scripts/compute-patch-series-id.py --profile g615-v11-csf)" = "$expected"
-      - name: Install host test dependency
+          python3 scripts/compute-patch-series-id.py --profile g615-v11-csf --check
+      - name: Install host test dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y python3-yaml
+          sudo apt-get install -y python3-yaml libvulkan-dev
       - name: Fetch exact Mesa
         run: ./scripts/fetch-mesa.sh
       - name: Verify patch applicability (g615-v11-csf)

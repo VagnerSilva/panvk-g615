@@ -14,8 +14,11 @@ Dependencies: android/014, wsi/016
 
 Generated-by: LLM
 
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 diff --git a/src/panfrost/vulkan/panvk_wsi.c b/src/panfrost/vulkan/panvk_wsi.c
-index c048093..e485002 100644
+index c048093a4a912cb616dc3b3d695b60553ce57752..e485002498ff44d2ffa0016b0a0e0b40a08eb446 100644
 --- a/src/panfrost/vulkan/panvk_wsi.c
 +++ b/src/panfrost/vulkan/panvk_wsi.c
 @@ -56,6 +56,7 @@ panvk_can_present_on_device(VkPhysicalDevice pdevice, int fd)
@@ -23,13 +26,13 @@ index c048093..e485002 100644
  #include "panvk_image.h"
  #include "vk_object.h"
 +#include "vk_android.h"
- 
+
  struct panvk_android_swapchain_image {
     struct wsi_image base;
 @@ -305,6 +306,7 @@ panvk_android_swapchain_destroy(
     struct panvk_android_swapchain *chain = (struct panvk_android_swapchain *)swapchain;
     VK_FROM_HANDLE(vk_device, dev, swapchain->device);
- 
+
 +   vk_android_set_owned_ahb(NULL);
     for (uint32_t i = 0; i < chain->base.image_count; i++) {
        if (chain->images[i].base.image != VK_NULL_HANDLE)
@@ -40,7 +43,7 @@ index c048093..e485002 100644
        }
 +      /* Ours and still undefined: the no-mapper linear probe may write it. */
 +      vk_android_set_owned_ahb(chain->images[i].ahb);
- 
+
        VkExternalMemoryImageCreateInfo emici = {
           .sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO,
 @@ -451,6 +455,7 @@ panvk_wsi_android_create_swapchain(
@@ -48,6 +51,6 @@ index c048093..e485002 100644
        }
     }
 +   vk_android_set_owned_ahb(NULL);
- 
+
     *swapchain_out = &chain->base;
     return VK_SUCCESS;

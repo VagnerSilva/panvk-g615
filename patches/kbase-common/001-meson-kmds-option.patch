@@ -10,10 +10,13 @@ Source/Reference: https://github.com/wonderkast02/panvk-g720-kbase-csf
  panfrost_kmds block), adapted to pinned Mesa (context verified identical).
 Tested GPU: none yet (build plumbing only).
 Tested Kbase UAPI: n/a.
-Mesa base range: 27.0.0-devel (pinned 13baeb70c066a9f82d2bcfb29f06e4865212affa).
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Dependencies: none.
 Validation test: meson setup configures with
  -Dpanfrost-kmds=panfrost,panthor,kbase; config shows HAVE_PAN_KMOD_KBASE.
+
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
 
 diff --git a/meson.options b/meson.options
 --- a/meson.options
@@ -33,9 +36,9 @@ diff --git a/meson.options b/meson.options
 diff --git a/meson.build b/meson.build
 --- a/meson.build
 +++ b/meson.build
-@@ -340,2 +340,17 @@
+@@ -343,3 +343,18 @@
  endif
- 
+
 +panfrost_kmds = get_option('panfrost-kmds')
 +if (with_gallium_panfrost or with_panfrost_vk) and panfrost_kmds.length() == 0
 +  error('At least one Panfrost KMD must be enabled when building Panfrost.')

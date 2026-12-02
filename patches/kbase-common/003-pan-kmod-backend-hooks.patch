@@ -12,28 +12,32 @@ hook while retaining the Mesa 27 pan_kmod import/export and mmap callbacks.
 Source/Reference: Current Kbase CSF backend overlay in this repository.
 Tested GPU: none yet (compile validation pending).
 Tested Kbase UAPI: n/a.
-Mesa base range: 27.0.0-devel (pinned 13baeb70c066).
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Dependencies: 001-meson-kmds-option.patch.
 Validation test: Build the G615 CSF v11 Android ICD.
+
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 ---
  src/panfrost/lib/kmod/pan_kmod.c | 34 ++++++++++++++++++++++++++++++++
  src/panfrost/lib/kmod/pan_kmod.h | 27 ++++++++++++++++++++++++-
  2 files changed, 60 insertions(+), 1 deletion(-)
 
 diff --git a/src/panfrost/lib/kmod/pan_kmod.c b/src/panfrost/lib/kmod/pan_kmod.c
-index 141bb49d..1b740fff 100644
+index 141bb49d8c0de088158738e598253279b26738fe..1b740fff8fa158f11545b4de0db086381ab07e27 100644
 --- a/src/panfrost/lib/kmod/pan_kmod.c
 +++ b/src/panfrost/lib/kmod/pan_kmod.c
 @@ -5,6 +5,7 @@
- 
+
  #include <string.h>
  #include <xf86drm.h>
 +#include <errno.h>
- 
+
  #include "util/cache_ops.h"
  #include "util/u_memory.h"
 @@ -14,6 +15,9 @@
- 
+
  extern const struct pan_kmod_ops panfrost_kmod_ops;
  extern const struct pan_kmod_ops panthor_kmod_ops;
 +#if defined(HAVE_PAN_KMOD_KBASE)
@@ -58,7 +62,7 @@ index 141bb49d..1b740fff 100644
 @@ -70,6 +80,30 @@ static const struct pan_kmod_allocator default_allocator = {
     .free = default_free,
  };
- 
+
 +struct pan_kmod_dev *
 +pan_kmod_dev_create_with_driver(int fd, uint32_t flags,
 +                                const char *driver_name,
@@ -87,13 +91,13 @@ index 141bb49d..1b740fff 100644
  pan_kmod_dev_create(int fd, uint32_t flags,
                      const struct pan_kmod_allocator *allocator)
 diff --git a/src/panfrost/lib/kmod/pan_kmod.h b/src/panfrost/lib/kmod/pan_kmod.h
-index 31ddc326..ebe611ea 100644
+index 31ddc3269be0e2387f95f7ffed86d04297618b9d..ebe611ea6b413b2e6f33da3b54004f3153048b1a 100644
 --- a/src/panfrost/lib/kmod/pan_kmod.h
 +++ b/src/panfrost/lib/kmod/pan_kmod.h
 @@ -44,6 +44,11 @@
  #include "pan_trace.h"
  #include "perf/mali_perf.h"
- 
+
 +/* Maximum number of /dev/mali* device nodes to probe. */
 +#if defined(HAVE_PAN_KMOD_KBASE)
 +#define PAN_KBASE_MAX_NODES 8
@@ -110,34 +114,34 @@ index 31ddc326..ebe611ea 100644
 +   /* kbase CSF event memory monitored for cross-CSG synchronization. */
 +   PAN_KMOD_BO_FLAG_CSF_EVENT = BITFIELD_BIT(8),
  };
- 
+
  /* Allowed group priority flags. */
-@@ -492,6 +500,9 @@ struct pan_kmod_ops {
+@@ -492,5 +500,8 @@ struct pan_kmod_ops {
     /* Map the buffer object to device memory. */
     void *(*bo_mmap)(struct pan_kmod_bo *bo, int prot, int flags, void *host_addr);
- 
+
 +   /* Unmap a CPU mapping when the backend owns the mapping lifetime. */
 +   int (*bo_munmap)(struct pan_kmod_bo *bo, void *host_addr, size_t size);
 +
     /* Flush the pending BO map syncs. */
     int (*flush_bo_map_syncs)(struct pan_kmod_dev *dev);
- 
+
 @@ -633,6 +644,11 @@ struct pan_kmod_dev *
  pan_kmod_dev_create(int fd, uint32_t flags,
                      const struct pan_kmod_allocator *allocator);
- 
+
 +struct pan_kmod_dev *
 +pan_kmod_dev_create_with_driver(int fd, uint32_t flags,
 +                                const char *driver_name,
 +                                const struct pan_kmod_allocator *allocator);
 +
  void pan_kmod_dev_destroy(struct pan_kmod_dev *dev);
- 
+
  static inline struct pan_kmod_va_range
 @@ -749,6 +765,15 @@ pan_kmod_bo_mmap(struct pan_kmod_bo *bo, int prot, int flags, void *host_addr)
     return host_addr;
  }
- 
+
 +static inline int
 +pan_kmod_bo_munmap(struct pan_kmod_bo *bo, void *host_addr, size_t size)
 +{
@@ -152,7 +156,7 @@ index 31ddc326..ebe611ea 100644
  {
 @@ -835,7 +860,7 @@ pan_kmod_get_dummy_object(struct pan_kmod_vm *vm)
     simple_mtx_lock(&vm->sparse_dummy.lock);
- 
+
     if (!vm->sparse_dummy.bo) {
 -      struct pan_kmod_bo *bo = pan_kmod_bo_alloc(vm->dev, vm, PAN_PGSIZE_2M,
 +      struct pan_kmod_bo *bo = pan_kmod_bo_alloc(vm->dev, NULL, PAN_PGSIZE_2M,

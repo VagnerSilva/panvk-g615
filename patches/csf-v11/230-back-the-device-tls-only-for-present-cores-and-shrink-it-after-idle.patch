@@ -34,6 +34,10 @@ Knobs: PANVK_TLS_SPARSE=0 and PANVK_TLS_SHRINK_MS=0 = old. Arch: v10+
 with 2-4 KiB stacks on every core), FO4 dev_tls in PANVK_DEBUG=mem.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 ---
  src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c | 228 +++++++++++++++++-
  src/panfrost/vulkan/panvk_priv_bo.c           |   6 +
@@ -41,13 +45,13 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  3 files changed, 227 insertions(+), 10 deletions(-)
 
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c
-index 964a8d0d..53cf5d90 100644
+index 7eddcfd146c2a0527a86be605788ca899b4d178c..58d3a8db142ff321a4a44801fcffc1fc2c28a032 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c
 @@ -12,6 +12,17 @@
- 
+
  #include "drm-uapi/panthor_drm.h"
- 
+
 +#include <inttypes.h>
 +
 +#ifdef HAVE_PAN_KMOD_KBASE
@@ -60,11 +64,11 @@ index 964a8d0d..53cf5d90 100644
 +#endif
 +
  #include "genxml/gen_macros.h"
- 
+
  #include "panvk_buffer.h"
 @@ -37,7 +48,9 @@
  #include "pan_samples.h"
- 
+
  #include "util/bitscan.h"
 +#include "util/os_time.h"
 +#include "util/u_debug.h"
@@ -75,7 +79,7 @@ index 964a8d0d..53cf5d90 100644
 @@ -110,26 +123,214 @@ dev_tls_release(struct panvk_cmd_buffer *cmdbuf)
     util_dynarray_clear(&cmdbuf->dev_tls_refs);
  }
- 
+
 +/* csf-v11 230: device TLS sized for the cores that exist.
 + *
 + * The TLS size is pow2(stack per thread) x THREAD_TLS_ALLOC x core-ID
@@ -259,7 +263,7 @@ index 964a8d0d..53cf5d90 100644
     const bool free_old = dev_tls_free_old();
 +   const uint64_t size = l->span;
     uint64_t addr = 0;
- 
+
 +   /* csf-v11 230: last time a command buffer needed more than half of the
 +    * current device TLS. Process-wide; a stale value only delays or
 +    * advances a shrink, which is always safe. */
@@ -272,7 +276,7 @@ index 964a8d0d..53cf5d90 100644
        util_dynarray_num_elements(&dev->tls.bos, struct panvk_priv_bo *)
           ? util_dynarray_top(&dev->tls.bos, struct panvk_priv_bo *)
           : NULL;
- 
+
 -   if (!cur || pan_kmod_bo_size(cur->bo) < size) {
 -      struct panvk_priv_bo *bo;
 -      if (panvk_priv_bo_create_kind(
@@ -317,14 +321,14 @@ index 964a8d0d..53cf5d90 100644
 +         .thread_size = size / MAX2(thread_tls_alloc * core_id_range, 1),
 +         .threads = thread_tls_alloc,
 +      };
- 
+
 -      cmdbuf->state.tls.info.tls.ptr = get_device_tls(cmdbuf, size);
 +      cmdbuf->state.tls.info.tls.ptr = get_device_tls(cmdbuf, &layout);
     }
- 
+
     assert(!cmdbuf->state.tls.info.wls.size);
 diff --git a/src/panfrost/vulkan/panvk_priv_bo.c b/src/panfrost/vulkan/panvk_priv_bo.c
-index 02e40ca5..46b8851d 100644
+index 9248b3610a7cecada3970597af8a0f92f728af95..7bd602c968365370904a2ea376c422939b880ef5 100644
 --- a/src/panfrost/vulkan/panvk_priv_bo.c
 +++ b/src/panfrost/vulkan/panvk_priv_bo.c
 @@ -19,6 +19,7 @@
@@ -333,12 +337,12 @@ index 02e40ca5..46b8851d 100644
  #include <string.h>
 +#include <sys/mman.h>
  #include <unistd.h>
- 
+
  #include "util/os_misc.h"
 @@ -237,6 +238,11 @@ panvk_priv_bo_destroy(struct panvk_priv_bo *priv_bo)
        assert(!ret);
     }
- 
+
 +   /* csf-v11 230: a kbase alias region is a SAME_VA region; munmap()
 +    * tears it down (and drops its reference on the BO pages). */
 +   if (priv_bo->alias_size)
@@ -348,7 +352,7 @@ index 02e40ca5..46b8851d 100644
     vk_free(&dev->vk.alloc, priv_bo);
  }
 diff --git a/src/panfrost/vulkan/panvk_priv_bo.h b/src/panfrost/vulkan/panvk_priv_bo.h
-index e2860aa9..de4c1028 100644
+index 29723d2cc8c7c416e949b693a6a3f6ffee744efe..270a6e0e137e11b043237bb7b009fefdfa135322 100644
 --- a/src/panfrost/vulkan/panvk_priv_bo.h
 +++ b/src/panfrost/vulkan/panvk_priv_bo.h
 @@ -71,6 +71,9 @@ struct panvk_priv_bo {
@@ -359,7 +363,7 @@ index e2860aa9..de4c1028 100644
 +    * this many bytes over the BO (sparse device TLS), unmapped on destroy. */
 +   uint64_t alias_size;
  };
- 
+
  VkResult panvk_priv_bo_create(struct panvk_device *dev, uint64_t size,
 -- 
 2.55.0

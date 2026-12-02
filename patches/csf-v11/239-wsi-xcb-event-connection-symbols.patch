@@ -5,16 +5,19 @@ Purpose: wsi: preserve Mesa 27 Android XCB event-connection symbols
 Source/Reference: Mesa 13baeb70c066a9f82d2bcfb29f06e4865212affa and the retired JM patch inventory.
 Tested GPU: not run for this extracted series (target: Mali-G615).
 Tested Kbase UAPI: not run for this extracted series (target: CSF 1.21).
-Mesa base range: 27.0.0-devel (13baeb70c066a9f82d2bcfb29f06e4865212affa).
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Dependencies: preceding G615 profile patches in scripts/apply-patches.sh.
 Validation test: G615 host regressions, strict replay, Android and glibc builds.
+
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
 
 diff --git a/src/vulkan/wsi/wsi_x11_dlopen.c b/src/vulkan/wsi/wsi_x11_dlopen.c
 index 7ad4f64c5fe0e7a13ab2772ff347f15a92c5cada..1c587437fe5bf320ead23c38ffed967abdd10cda 100644
 --- a/src/vulkan/wsi/wsi_x11_dlopen.c
 +++ b/src/vulkan/wsi/wsi_x11_dlopen.c
 @@ -29,14 +29,18 @@
- 
+
  #define WSI_X11_SYMS(S) \
     S(xcb_change_property_checked) \
 +   S(xcb_connect) \

@@ -22,6 +22,10 @@ the first failure since it never spills.
 Passes drop from 88-290 to 2-26 on the worst shaders; spill code
 quality is close (see csf-v11/154, which also brings total fills below
 the old code).
+
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 ---
 diff --git a/src/panfrost/compiler/bifrost/bi_ra.c b/src/panfrost/compiler/bifrost/bi_ra.c
 --- a/src/panfrost/compiler/bifrost/bi_ra.c
@@ -29,27 +33,27 @@ diff --git a/src/panfrost/compiler/bifrost/bi_ra.c b/src/panfrost/compiler/bifro
 @@ -29,8 +29,9 @@ struct lcra_state {
     /* Before solving, forced registers; after solving, solutions. */
     unsigned *solutions;
- 
+
 -   /** Node which caused register allocation to fail */
 -   unsigned spill_node;
 +   /** Every node that failed, when solving past failures */
 +   unsigned *failed;
 +   unsigned failed_count;
  };
- 
+
  /* This module is an implementation of "Linearly Constrained
-@@ -64,6 +65,7 @@ lcra_free(struct lcra_state *l)
+@@ -64,5 +65,6 @@ lcra_free(struct lcra_state *l)
     free(l->linear);
     free(l->affinity);
     free(l->solutions);
 +   free(l->failed);
     free(l);
  }
- 
+
 @@ -174,9 +176,16 @@ lcra_forbidden(struct lcra_state *l, unsigned i)
     return forbidden;
  }
- 
+
 +/* With keep_going, a node that fails is left unassigned (it constrains nothing)
 + * and solving continues, so one pass finds every node that does not fit. The
 + * spiller then handles all of them at once instead of one per full RA pass.
@@ -65,7 +69,7 @@ diff --git a/src/panfrost/compiler/bifrost/bi_ra.c b/src/panfrost/compiler/bifro
        if (l->solutions[step] != ~0)
           continue;
 @@ -194,12 +203,15 @@ lcra_solve(struct lcra_state *l)
- 
+
        /* Out of registers - prepare to spill */
        if (!succ) {
 -         l->spill_node = step;
@@ -77,31 +81,31 @@ diff --git a/src/panfrost/compiler/bifrost/bi_ra.c b/src/panfrost/compiler/bifro
 +         l->solutions[step] = ~0;
        }
     }
- 
+
 -   return true;
 +   return l->failed_count == 0;
  }
- 
+
  /* Register spilling is implemented with a cost-benefit system. Costs are set
 @@ -627,7 +639,9 @@ bi_allocate_registers(bi_context *ctx, bool *success, bool full_regs)
        }
     }
- 
+
 -   *success = lcra_solve(l);
 +   /* Only the full register file attempt spills, so only it needs every
 +    * failing node. */
 +   *success = lcra_solve(l, full_regs);
- 
+
     return l;
  }
 @@ -706,12 +720,12 @@ bi_rewrite_index_src_single(bi_instr *ins, bi_index old, bi_index new)
     }
  }
- 
+
 -/* If register allocation fails, find the best spill node */
 +/* Nodes that must not be spilled, satisfying bi_spill_register's
 + * preconditions */
- 
+
 -static signed
 -bi_choose_spill_node(bi_context *ctx, struct lcra_state *l)
 +static BITSET_WORD *
@@ -109,12 +113,12 @@ diff --git a/src/panfrost/compiler/bifrost/bi_ra.c b/src/panfrost/compiler/bifro
  {
 -   /* Pick a node satisfying bi_spill_register's preconditions */
     BITSET_WORD *no_spill = BITSET_CALLOC(l->node_count);
- 
+
     bi_foreach_instr_global(ctx, ins) {
-@@ -731,6 +745,24 @@ bi_choose_spill_node(bi_context *ctx, struct lcra_state *l)
+@@ -731,5 +745,23 @@ bi_choose_spill_node(bi_context *ctx, struct lcra_state *l)
        }
     }
- 
+
 +   return no_spill;
 +}
 +
@@ -135,8 +139,8 @@ diff --git a/src/panfrost/compiler/bifrost/bi_ra.c b/src/panfrost/compiler/bifro
 +{
     unsigned best_benefit = 0;
     signed best_node = -1;
- 
-@@ -738,13 +770,13 @@ bi_choose_spill_node(bi_context *ctx, struct lcra_state *l)
+
+@@ -738,12 +770,12 @@ bi_choose_spill_node(bi_context *ctx, struct lcra_state *l)
      * rather the ones interfering with it, if that would be
      * better
      */
@@ -147,21 +151,21 @@ diff --git a/src/panfrost/compiler/bifrost/bi_ra.c b/src/panfrost/compiler/bifro
 +      best_node = node;
 +      best_benefit = bi_spill_benefit(l, benefit, node);
     }
- 
+
 -   if (nodearray_is_sparse(&l->linear[l->spill_node])) {
 -      nodearray_sparse_foreach(&l->linear[l->spill_node], elem) {
 +   if (nodearray_is_sparse(&l->linear[node])) {
 +      nodearray_sparse_foreach(&l->linear[node], elem) {
           unsigned i = nodearray_sparse_key(elem);
           unsigned constraint = nodearray_sparse_value(elem);
- 
+
 @@ -756,15 +788,15 @@ bi_choose_spill_node(bi_context *ctx, struct lcra_state *l)
           if (BITSET_TEST(no_spill, i))
              continue;
- 
+
 -         unsigned benefit = lcra_count_constraints(l, i);
 +         unsigned b = bi_spill_benefit(l, benefit, i);
- 
+
 -         if (benefit > best_benefit) {
 -            best_benefit = benefit;
 +         if (b > best_benefit) {
@@ -172,16 +176,16 @@ diff --git a/src/panfrost/compiler/bifrost/bi_ra.c b/src/panfrost/compiler/bifro
     } else {
 -      nodearray_value *row = l->linear[l->spill_node].dense;
 +      nodearray_value *row = l->linear[node].dense;
- 
+
        for (unsigned i = 0; i < l->node_count; ++i) {
           /* Only spill nodes that interfere with the node failing
-@@ -775,16 +807,15 @@ bi_choose_spill_node(bi_context *ctx, struct lcra_state *l)
+@@ -775,15 +807,14 @@ bi_choose_spill_node(bi_context *ctx, struct lcra_state *l)
           if (BITSET_TEST(no_spill, i))
              continue;
- 
+
 -         unsigned benefit = lcra_count_constraints(l, i);
 +         unsigned b = bi_spill_benefit(l, benefit, i);
- 
+
 -         if (benefit > best_benefit) {
 -            best_benefit = benefit;
 +         if (b > best_benefit) {
@@ -190,11 +194,11 @@ diff --git a/src/panfrost/compiler/bifrost/bi_ra.c b/src/panfrost/compiler/bifro
           }
        }
     }
- 
+
 -   free(no_spill);
     return best_node;
  }
- 
+
 @@ -1427,17 +1458,37 @@ bi_register_allocate(bi_context *ctx)
        if (success) {
           ctx->info.work_reg_count = BI_MAX_REGS;
@@ -206,7 +210,7 @@ diff --git a/src/panfrost/compiler/bifrost/bi_ra.c b/src/panfrost/compiler/bifro
 -
           if (ctx->inputs->is_blend)
              UNREACHABLE("Blend shaders may not spill");
- 
+
 -         spill_count =
 -            bi_spill_register(ctx, bi_get_index(spill_node), spill_count,
 -                              bi_get_index(l->spill_node));
@@ -238,6 +242,6 @@ diff --git a/src/panfrost/compiler/bifrost/bi_ra.c b/src/panfrost/compiler/bifro
 +
 +         if (spilled == 0)
 +            UNREACHABLE("Failed to choose spill node\n");
- 
+
           lcra_free(l);
           l = NULL;

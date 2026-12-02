@@ -23,6 +23,10 @@ MESA_SHADER_CACHE_DIR still wins and still disables the cache when it
 cannot be created.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 ---
  src/panfrost/vulkan/panvk_image.c |  22 +---
  src/util/disk_cache_os.c          |  35 +++--
@@ -31,21 +35,21 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  create mode 100644 src/util/u_android_app_dir.h
 
 diff --git a/src/panfrost/vulkan/panvk_image.c b/src/panfrost/vulkan/panvk_image.c
-index baf506db..af89690e 100644
+index e4b44d8ad5076c5480ab10d82991ff66ee1277e4..fba856068502ac242412ac3fee33b886086c376b 100644
 --- a/src/panfrost/vulkan/panvk_image.c
 +++ b/src/panfrost/vulkan/panvk_image.c
-@@ -1831,6 +1831,7 @@ panvk_BindImageMemory2(VkDevice device, uint32_t bindInfoCount,
+@@ -1831,5 +1831,6 @@ panvk_BindImageMemory2(VkDevice device, uint32_t bindInfoCount,
  #include <fcntl.h>
  #include <unistd.h>
  #include "util/detect_os.h"
 +#include "util/u_android_app_dir.h"
  #include "util/u_queue.h"
  #include "panvk_priv_bo.h"
- 
+
 @@ -1928,26 +1929,13 @@ panvk_bc_raw_rebind(struct panvk_image *image)
     simple_mtx_unlock(&bc_raw_lock);
  }
- 
+
 -/* The Android app's cache directory, from the process name (the package,
 - * up to a ':' service suffix): /data/user/<user>/<package>/cache. Android
 - * app processes cannot write /data/local/tmp. */
@@ -75,25 +79,25 @@ index baf506db..af89690e 100644
 @@ -1961,7 +1949,7 @@ bc_raw_file(struct panvk_device *dev)
     if (dev->bc_raw.fd_plus1)
        return dev->bc_raw.fd_plus1 - 1;
- 
+
 -   char app_cache[320];
 +   char app_cache[512];
     const char *dirs[] = {
        os_get_option("PANVK_BC_RAW_DIR"),
        getenv("TMPDIR"),
 diff --git a/src/util/disk_cache_os.c b/src/util/disk_cache_os.c
-index 58904335..bdc1b765 100644
+index c960a54927e66f78f3a4fa10629a84d8eae8ed23..f1db82335f513ba4d4e21458d0c3e85e3d3189ba 100644
 --- a/src/util/disk_cache_os.c
 +++ b/src/util/disk_cache_os.c
-@@ -37,6 +37,7 @@
+@@ -37,5 +37,6 @@
  #include "util/u_debug.h"
  #include "util/disk_cache.h"
  #include "util/disk_cache_os.h"
 +#include "util/u_android_app_dir.h"
- 
+
  #if DETECT_OS_WINDOWS
- 
-@@ -1009,33 +1010,29 @@ disk_cache_generate_cache_dir(void *mem_ctx, const char *gpu_name,
+
+@@ -1009,32 +1010,28 @@ disk_cache_generate_cache_dir(void *mem_ctx, const char *gpu_name,
        if (xdg_cache_home) {
           path = concatenate_and_mkdir(mem_ctx, xdg_cache_home, cache_dir_name,
                                        mkdir);
@@ -105,7 +109,7 @@ index 58904335..bdc1b765 100644
 +#endif
        }
     }
- 
+
  #if DETECT_OS_ANDROID
 -   /* Android app processes have no writable $HOME/.cache, so without this
 -    * the cache stayed off and every process compiled its pipelines again
@@ -124,7 +128,7 @@ index 58904335..bdc1b765 100644
 -      char name[256] = {0}, dir[320];
 -      int fd = open("/proc/self/cmdline", O_RDONLY | O_CLOEXEC);
 +      char dir[512];
- 
+
 -      if (fd >= 0) {
 -         const ssize_t n = read(fd, name, sizeof(name) - 1);
 -         close(fd);
@@ -141,10 +145,10 @@ index 58904335..bdc1b765 100644
 +         path = concatenate_and_mkdir(mem_ctx, dir, cache_dir_name, mkdir);
     }
  #endif
- 
+
 diff --git a/src/util/u_android_app_dir.h b/src/util/u_android_app_dir.h
 new file mode 100644
-index 00000000..4ce7d48b
+index 0000000000000000000000000000000000000000..4ce7d48bd53dfad76cb8b8ab85c15d5f40c5ec27
 --- /dev/null
 +++ b/src/util/u_android_app_dir.h
 @@ -0,0 +1,204 @@

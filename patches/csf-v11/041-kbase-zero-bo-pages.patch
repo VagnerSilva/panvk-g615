@@ -6,18 +6,21 @@ Purpose: Zero device memory when kbase BO pages are allocated; biblioklept
 Source/Reference: local fix, work/mesa efce7cc4382
 Tested GPU: Mali-G615 MC6 (0xb8a31030, PAN_ARCH 11)
 Tested Kbase UAPI: 1.21
-Mesa base range: 5a07217f034b3e50d8c7c7794f97a2df1742613b
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Dependencies: csf-v11/040
 Validation test: dEQP-VK.memory.zero_initialize_device_memory.image_transition 408 Pass, 0 Fail, 24 NotSupported
 
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 diff --git a/src/panfrost/lib/kmod/kbase_kmod.c b/src/panfrost/lib/kmod/kbase_kmod.c
-index 6473b3acb45..0d0cf3fffdf 100644
+index 206629b0225e9047643cf384ee11e4125b4ad3a7..ba114e4171c6b69a6852aa689db9819592f979c5 100644
 --- a/src/panfrost/lib/kmod/kbase_kmod.c
 +++ b/src/panfrost/lib/kmod/kbase_kmod.c
 @@ -1699,6 +1699,20 @@ kbase_kmod_bo_alloc(struct pan_kmod_dev *dev,
     kbase_bo->gpu_mapping = cpu_ptr;
     kbase_bo->gpu_va = kbase_bo->same_va ? (uintptr_t)cpu_ptr : alloc_gpu_va;
- 
+
 +   if (commit_pages) {
 +      memset(cpu_ptr, 0, commit_pages * page_size);
 +      if ((alloc_flags & BASE_MEM_CACHED_CPU) && !kbase_bo->cpu_gpu_coherent) {
@@ -32,6 +35,6 @@ index 6473b3acb45..0d0cf3fffdf 100644
 +                      strerror(errno));
 +      }
 +   }
- 
+
     /* Allocate a unique u32 handle for the pan_kmod handle_to_bo table. */
     uint32_t handle = p_atomic_inc_return(&kbase_dev->next_handle);

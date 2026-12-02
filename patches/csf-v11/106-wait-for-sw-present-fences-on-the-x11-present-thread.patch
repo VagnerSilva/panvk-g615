@@ -19,33 +19,37 @@ Purpose: let the app submit frame N+1 while frame N renders (sw WSI)
 
 Tested GPU: Mali-G615 MC6 (Poco X6 Pro)
 Tested Kbase UAPI: CSF 1.21 (MediaTek)
-Mesa base range: 5a07217f034b (26.3.0-devel)
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Validation test: NFS Most Wanted race 88.7 -> 92.1 fps, p99 22 -> 16 ms; submit thread blocked 47% -> 2.4%
 
 Generated-by: LLM
+
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 ---
 
 diff --git a/src/vulkan/wsi/wsi_common.c b/src/vulkan/wsi/wsi_common.c
-index 2bca1a2..ba84e36 100644
+index 23cc7357f3b1fc23ca4a9db35af6d7a588bc99e1..0239fc70915f055212099f638071c6a139851ec6 100644
 --- a/src/vulkan/wsi/wsi_common.c
 +++ b/src/vulkan/wsi/wsi_common.c
 @@ -2921,7 +2921,7 @@ wsi_common_queue_present(const struct wsi_device *wsi,
  #endif
        }
- 
+
 -      if (wsi->sw) {
 +      if (wsi->sw && !swapchain->sw_fence_wait_in_present_thread) {
           wsi->WaitForFences(vk_device_to_handle(dev),
                              1, &swapchain->fences[image_index], true, ~0ull);
        }
 diff --git a/src/vulkan/wsi/wsi_common_private.h b/src/vulkan/wsi/wsi_common_private.h
-index 0b1f5f4..7dacaa4 100644
+index b680fe5baf397721ddd4df15a078e02de21b3503..0ebc871b78b7e299b16854f4f6522e7af898c432 100644
 --- a/src/vulkan/wsi/wsi_common_private.h
 +++ b/src/vulkan/wsi/wsi_common_private.h
 @@ -239,6 +239,10 @@ struct wsi_swapchain {
     VkSemaphore present_id_timeline;
     bool present_wait_enabled;
- 
+
 +   /* sw (CPU-presented) images: the platform's present thread waits for
 +    * the per-image fence itself, so vkQueuePresentKHR need not block. */
 +   bool sw_fence_wait_in_present_thread;
@@ -54,12 +58,12 @@ index 0b1f5f4..7dacaa4 100644
     /**
      * Optional semaphore for implicit-sync swapchains.  It will be signaled by
 diff --git a/src/vulkan/wsi/wsi_common_x11.c b/src/vulkan/wsi/wsi_common_x11.c
-index c9d35d3..0edfffb 100644
+index 3eef869fc9a846e651d809d0cbc1ca09c0860c26..17c3de78b60ec51475c5049ba2bf7846f742fd7a 100644
 --- a/src/vulkan/wsi/wsi_common_x11.c
 +++ b/src/vulkan/wsi/wsi_common_x11.c
 @@ -2535,11 +2535,15 @@ x11_manage_present_queue(void *state)
        VkPresentModeKHR present_mode = chain->images[image_index].present_mode;
- 
+
        /* Not necessary to block when we have explicit sync. Otherwise, block
         * for MAILBOX present mode on Xorg (the latest image in the queue might
         * not be fully rendered at present time).
@@ -74,12 +78,12 @@ index c9d35d3..0edfffb 100644
 +         (chain->base.wsi->sw ||
 +          (!wsi_conn->is_xwayland &&
 +           present_mode == VK_PRESENT_MODE_MAILBOX_KHR));
- 
+
        bool need_timing_fence_wait = x11_swapchain_present_timing_is_out_of_order_completion(
 @@ -3555,6 +3559,9 @@ x11_surface_create_swapchain(VkIcdSurfaceBase *icd_surface,
           wsi_queue_push(&chain->acquire_queue, i);
     }
- 
+
 +   chain->base.sw_fence_wait_in_present_thread =
 +      !chain->base.image_info.explicit_sync;
 +

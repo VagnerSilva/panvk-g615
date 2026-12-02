@@ -7,18 +7,21 @@ Purpose: The gpu_prerast tessellation loops dispatch VS/TCS/tessellator and the 
 Source/Reference: local, work/mesa 1451e2d99cc, work/mesa-tess-predicate
 Tested GPU: Mali-G615 MC6 (0xb8a31030, PAN_ARCH 11)
 Tested Kbase UAPI: 1.21
-Mesa base range: 1451e2d99ccb144a35fe958b24eaf121fad4288b
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Dependencies: csf-v11/065
 Validation test: host tests/tess-cond-render-predicate.c (AST/source guard verification, panlib_tess_setup and panlib_tess_step replay, direct draw replay immutability, indirect reload, inverted/non-inverted/inherited modes over 1000 repetitions, mutant suite); Android aarch64 NDK r30 build of csf_panvk_vX_cmd_draw.c.o PAN_ARCH=11 in /tmp/panvk-087
 
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-index 7b40ea4fd06..d6bcf58eb02 100644
+index 75d546789b1e70420e0dacb3e0294c381d742415..bef3958bad44c1937a2e2a688259ed053c8a69a9 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-@@ -4445,6 +4445,40 @@ gpu_prerast_load_flag(struct cs_builder *b, uint64_t addr)
+@@ -4902,6 +4902,40 @@ gpu_prerast_load_flag(struct cs_builder *b, uint64_t addr)
     return flag;
  }
- 
+
 +/* Conditional rendering says draws should run. Non-inverted executes when the
 + * predicate is non-zero, inverted when it is zero. An inherited secondary has
 + * the already-normalized flag in the subqueue context. Scratch 0 is clobbered.
@@ -56,10 +59,10 @@ index 7b40ea4fd06..d6bcf58eb02 100644
  /* GPU tessellation, as one CS loop on each of the compute and vertex/tiler
   * queues, handshaking through the queue's tessellation ready/free syncs.
   * Each compute iteration either runs VS -> TCS -> tessellator on the next
-@@ -4554,10 +4588,23 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
+@@ -5011,10 +5045,23 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
     struct panvk_gpu_prerast_tess_layout l;
     panvk_gpu_prerast_tess_layout(arena, max_patches, tc->stride_el * 4, &l);
- 
+
 -   struct pan_ptr td = panvk_cmd_alloc_dev_mem(
 -      cmdbuf, desc, sizeof(struct panlib_tess_draw), 16);
 -   if (!td.gpu)
@@ -81,13 +84,13 @@ index 7b40ea4fd06..d6bcf58eb02 100644
 +                                             4);
 +    if (!td.gpu || !pass_mem.gpu || (!indirect && !direct_draw.gpu))
 +       return;
- 
+
  #define TD(f) (td.gpu + offsetof(struct panlib_tess_draw, f))
     const struct panvk_pstats_query_state *pstats =
-@@ -4597,20 +4644,23 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
+@@ -5054,20 +5101,23 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
     t->range = range;
     t->verts_per_prim = vpp;
- 
+
 -   uint64_t src = draw->indirect.buffer_dev_addr;
 -   if (!indirect) {
 -      t->in_draw[0] = draw->vertex.count;
@@ -119,10 +122,10 @@ index 7b40ea4fd06..d6bcf58eb02 100644
 +       }
 +       src = direct_draw.gpu;
 +    }
- 
+
     struct cs_builder *b = panvk_get_cs_builder(cmdbuf, PANVK_SUBQUEUE_COMPUTE);
     struct cs_builder *vt =
-@@ -4690,6 +4740,27 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
+@@ -5147,6 +5197,27 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
     gpu_prerast_acquire_arena(cmdbuf, arena);
     if (nested)
        gpu_prerast_acquire_arena(cmdbuf, prerast_arena);
@@ -150,10 +153,10 @@ index 7b40ea4fd06..d6bcf58eb02 100644
     panlib_tess_setup(&ctx, panlib_1d(1), PANLIB_BARRIER_NONE, td.gpu, src,
                       draw->indirect.count_buffer_dev_addr,
                       draw->indirect.buffer_dev_addr ? draw->indirect.draw_index : 0);
-@@ -4703,6 +4774,45 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
+@@ -5160,6 +5231,45 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
        gpu_prerast_sync32_take(cmdbuf, PANVK_SUBQUEUE_COMPUTE,
                                PANVK_QUEUE_TESS_FREE_SYNC_OFFSET);
- 
+
 +      /* First iteration only: setup has copied the API draw. Drop it when
 +       * the predicate says not to render. Later iterations already see
 +       * total_patches == 0. pass_mem[1] is the once-only flag.
@@ -196,7 +199,7 @@ index 7b40ea4fd06..d6bcf58eb02 100644
        panlib_tess_step(&ctx, panlib_1d(1), PANLIB_BARRIER_NONE, td.gpu,
                         tcs_stat);
        cs_wait_slots(b, dev->csf.sb.all_iters_mask);
-@@ -4784,10 +4894,21 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
+@@ -5241,10 +5351,21 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
        cmdbuf->state.gfx.vs.shader = tes;
        gfx_state_set_dirty(cmdbuf, VS);
        gfx_state_set_dirty(cmdbuf, VS_PUSH_UNIFORMS);

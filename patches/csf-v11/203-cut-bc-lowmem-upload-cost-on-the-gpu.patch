@@ -27,6 +27,10 @@ mip chain), BC6H/BC7 ~1 ms slower. Three causes, three fixes:
   cache directory /data/user/<user>/<package>/cache before $HOME.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 ---
  src/panfrost/vulkan/bc/panvk_bc_etc2.comp  |  226 +-
  src/panfrost/vulkan/bc/panvk_bc_etc2_spv.h | 9595 ++++++++++----------
@@ -35,7 +39,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  4 files changed, 5101 insertions(+), 4807 deletions(-)
 
 diff --git a/src/panfrost/vulkan/bc/panvk_bc_etc2.comp b/src/panfrost/vulkan/bc/panvk_bc_etc2.comp
-index 1afb88f..5071403 100644
+index 1afb88f1a2764e7fe73b1810a95e6ab1def28656..507140349b4a1c5eb6dfb56525077ac82338b1a1 100644
 --- a/src/panfrost/vulkan/bc/panvk_bc_etc2.comp
 +++ b/src/panfrost/vulkan/bc/panvk_bc_etc2.comp
 @@ -39,6 +39,12 @@
@@ -59,7 +63,7 @@ index 1afb88f..5071403 100644
 +    uint raw_row_B;
 +    uint raw_slice_B;
  } registers;
- 
+
  #define I(x) int(x)
 @@ -421,6 +430,20 @@ GLOBAL int g_g3;
  GLOBAL int g_b3;
@@ -80,12 +84,12 @@ index 1afb88f..5071403 100644
 +GLOBAL float g_fg3;
 +GLOBAL float g_fb3;
  GLOBAL bool g_c3t;
- 
+
  /* Texel masks (bit 2p) of the half blocks and of the rows / columns. */
 @@ -513,26 +536,67 @@ etc_plane(uint map, uint hm, uint bit)
     return v & hm;
  }
- 
+
 -/* Nearest of the 4 colours q0..q3 to palette colour k: (err << 2) | idx.
 - * no2: index 2 is not available (RGB8A1 transparent). */
 -int
@@ -150,7 +154,7 @@ index 1afb88f..5071403 100644
 -   return (be << 2) | bi;
 +   return U(I(p)) & 3u;
  }
- 
+
  /* Luma offset (x3) of colour k from a base: what the ETC1 modifiers, which
   * move all three channels, can follow. */
 -int
@@ -161,7 +165,7 @@ index 1afb88f..5071403 100644
 +   float u = fpal_r(k) + fpal_g(k) + fpal_b(k) - F(br + bg + bb);
 +   return u < 0.0 ? -u : u;
  }
- 
+
  /* Exact error of ETC1 table t around (br, bg, bb) over the palette colours
 @@ -541,30 +605,41 @@ int
  etc_sub_exact(int t, int br, int bg, int bb, bool punch, int n0, int n1,
@@ -200,7 +204,7 @@ index 1afb88f..5071403 100644
 +   return I(F(n0) * near_err(r0) + F(n1) * near_err(r1) + F(n2) * near_err(r2) +
 +            (punch ? 0.0 : F(n3) * near_err(r3)));
  }
- 
+
  /* 1D error of table t: modifier m moves the luma (x3) by 3m. */
 -int
 -etc_tab_err(int t, bool punch, int n0, int u0, int n1, int u1, int n2, int u2,
@@ -222,9 +226,9 @@ index 1afb88f..5071403 100644
 +   return n0 * min(fsq(u0 - a3), fsq(u0 - b3)) + n1 * min(fsq(u1 - a3), fsq(u1 - b3)) +
 +          n2 * min(fsq(u2 - a3), fsq(u2 - b3)) + n3 * min(fsq(u3 - a3), fsq(u3 - b3));
  }
- 
+
  /* Largest luma offset (x3) at which table t is the best for one colour:
-@@ -581,26 +656,27 @@ etc_sub(uint hm, uint tm, int br, int bg, int bb, bool punch, uint opts)
+@@ -581,25 +656,26 @@ etc_sub(uint hm, uint tm, int br, int bg, int bb, bool punch, uint opts)
  {
     uint m = hm & ~tm;
     int n0 = pal_n(0, m), n1 = pal_n(1, m), n2 = pal_n(2, m), n3 = pal_n(3, m);
@@ -233,7 +237,7 @@ index 1afb88f..5071403 100644
 +   float f0 = F(n0), f1 = F(n1), f2 = F(n2), f3 = F(n3);
 +   float u0 = etc_u(0, br, bg, bb), u1 = etc_u(1, br, bg, bb);
 +   float u2 = etc_u(2, br, bg, bb), u3 = etc_u(3, br, bg, bb);
- 
+
     int bt = 0;
     if ((opts & OPT_TAB8) != 0u) {
 -      int best = BIG_ERR;
@@ -261,8 +265,8 @@ index 1afb88f..5071403 100644
 +      float e2 = etc_tab_err(t0 + 1, punch, f0, u0, f1, u1, f2, u2, f3, u3);
        bt = e0 <= e1 ? (e0 <= e2 ? t0 - 1 : t0 + 1) : (e1 <= e2 ? t0 : t0 + 1);
     }
- 
-@@ -748,20 +824,23 @@ etc_try_h(int n0, int n1, int n2, int n3)
+
+@@ -748,19 +824,22 @@ etc_try_h(int n0, int n1, int n2, int n3)
     /* Luma offset (x3) of every colour from its group base. */
     int ar = q0r * 17, ag = q0g * 17, ab = q0b * 17;
     int cr = q1r * 17, cg = q1g * 17, cb = q1b * 17;
@@ -295,7 +299,7 @@ index 1afb88f..5071403 100644
 +                f3 * fsq(u3 - d3);
        if (e < best) { best = e; di = i0 + j; }
     }
- 
+
 @@ -770,16 +849,18 @@ etc_try_h(int n0, int n1, int n2, int n3)
     int d = ETC_H_DIST[di];
     int sr = swap ? cr : ar, sg = swap ? cg : ag, sb = swap ? cb : ab;
@@ -322,11 +326,11 @@ index 1afb88f..5071403 100644
 +               f3 * near_err(r3));
 +   uint map = near_idx(r0) | (near_idx(r1) << 2) | (near_idx(r2) << 4) |
 +              (near_idx(r3) << 6);
- 
+
     uint r1q = U(swap ? q1r : q0r), g1q = U(swap ? q1g : q0g),
          b1q = U(swap ? q1b : q0b);
 @@ -1104,15 +1185,15 @@ eac_try_pal(int kind, int tm, int lo, int hi)
- 
+
     bc = base * sc + c0;
     uint map = 0u;
 -   int err = 0;
@@ -342,7 +346,7 @@ index 1afb88f..5071403 100644
 -   return err;
 +   return I(err);
  }
- 
+
  /* Range of the palette entries the block uses. */
 @@ -1271,6 +1352,10 @@ bc_decode_color(uint c0w, uint c1w, bool four)
     g_r3 = opaque ? unorm8(r0 + (r1 - r0) * f3) : 0;
@@ -358,7 +362,7 @@ index 1afb88f..5071403 100644
 @@ -1414,6 +1499,17 @@ main()
     else
        w = uvec4(In2(sa).data[x], 0u, 0u);
- 
+
 +   /* Upload into a raw-store image (csf-v11/203): keep the BC blocks here
 +    * instead of a separate copy pass over the source. */
 +   if ((registers.raw.x | registers.raw.y) != 0u) {
@@ -371,10 +375,10 @@ index 1afb88f..5071403 100644
 +   }
 +
     transcode_block(XC_MODE, w.x, w.y, w.z, w.w, XC_OPTS);
- 
+
     /* U-interleaved: 4x4-block tiles stored linearly per tile row, blocks in
 diff --git a/src/panfrost/vulkan/bc/panvk_bc_etc2_spv.h b/src/panfrost/vulkan/bc/panvk_bc_etc2_spv.h
-index 07e8f09..1795671 100644
+index 07e8f09225cb10ee18d7e86bd6cfaa923cec4269..179567100274f3b8c66512ba499321cb40865265 100644
 --- a/src/panfrost/vulkan/bc/panvk_bc_etc2_spv.h
 +++ b/src/panfrost/vulkan/bc/panvk_bc_etc2_spv.h
 @@ -1,11 +1,11 @@
@@ -9997,10 +10001,10 @@ index 07e8f09..1795671 100644
 +	0x000017f9,0x00000155,0x000200fe,0x000017f9,0x00010038
  };
 diff --git a/src/panfrost/vulkan/panvk_vX_cmd_meta.c b/src/panfrost/vulkan/panvk_vX_cmd_meta.c
-index 60ac82a..f78a373 100644
+index c902149ae08e3ca17d8f5e8bb617d110be8e7cb0..aca4eb882bcb8721e774b04a3d2b260f45af470b 100644
 --- a/src/panfrost/vulkan/panvk_vX_cmd_meta.c
 +++ b/src/panfrost/vulkan/panvk_vX_cmd_meta.c
-@@ -882,6 +882,11 @@ struct panvk_bc_xcode_push {
+@@ -901,6 +901,11 @@ struct panvk_bc_xcode_push {
     uint32_t by0;
     uint32_t bw;
     uint32_t bh;
@@ -10010,9 +10014,9 @@ index 60ac82a..f78a373 100644
 +   uint32_t raw_row_B;
 +   uint32_t raw_slice_B;
  };
- 
+
  /* XC_* in panvk_bc_etc2.comp. */
-@@ -1015,9 +1020,10 @@ get_bc_xcode_pipeline(struct panvk_device *dev, bool astc, uint32_t mode,
+@@ -1034,9 +1039,10 @@ get_bc_xcode_pipeline(struct panvk_device *dev, bool astc, uint32_t mode,
   * transcoded (panvk_bc_xcoded()) image. Must run between meta_compute_start() and
   * meta_compute_end(). */
  static void
@@ -10026,7 +10030,7 @@ index 60ac82a..f78a373 100644
  {
     struct panvk_device *dev = to_panvk_device(cmdbuf->vk.base.device);
     const struct vk_device_dispatch_table *disp = &dev->vk.dispatch_table;
-@@ -1059,6 +1065,9 @@ bc_xcode_region(struct panvk_cmd_buffer *cmdbuf, struct panvk_image *img,
+@@ -1078,6 +1084,9 @@ bc_xcode_region(struct panvk_cmd_buffer *cmdbuf, struct panvk_image *img,
        .by0 = y0 / 4,
        .bw = bw,
        .bh = bh,
@@ -10034,12 +10038,12 @@ index 60ac82a..f78a373 100644
 +      .raw_row_B = raw ? raw->row_B : 0,
 +      .raw_slice_B = raw ? raw->slice_B : 0,
     };
- 
+
     disp->CmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
-@@ -1070,6 +1079,25 @@ bc_xcode_region(struct panvk_cmd_buffer *cmdbuf, struct panvk_image *img,
+@@ -1089,6 +1098,25 @@ bc_xcode_region(struct panvk_cmd_buffer *cmdbuf, struct panvk_image *img,
                       layers);
  }
- 
+
 +static void
 +bc_xcode_region(struct panvk_cmd_buffer *cmdbuf, struct panvk_image *img,
 +                const VkImageSubresourceLayers *subres, VkOffset3D offset,
@@ -10062,10 +10066,10 @@ index 60ac82a..f78a373 100644
  /* All-zero BC blocks for the decode of a bc_no_raw image leaving
   * ZERO_INITIALIZED: one block row of the base level, read with zero row
   * and layer pitches. */
-@@ -1449,10 +1477,17 @@ panvk_per_arch(CmdCopyMemoryToImageKHR)(
+@@ -1468,10 +1496,17 @@ panvk_per_arch(CmdCopyMemoryToImageKHR)(
                                      &pCopyMemoryInfo->pRegions[i].imageSubresource,
                                      pCopyMemoryInfo->pRegions[i].imageExtent);
- 
+
 -      /* bc_no_raw images keep no raw blocks: only the shadow is written. */
 +      /* bc_no_raw images keep no raw blocks: only the shadow is written.
 +       * The ETC2/EAC transcoder writes the raw blocks itself. */
@@ -10080,13 +10084,13 @@ index 60ac82a..f78a373 100644
 +         else
 +            copy_memory_to_image_raw(commandBuffer, pCopyMemoryInfo);
 +      }
- 
+
        /* Decode (or transcode) straight from the copy source: the raw copy
         * and the decode only share reads, so no barrier between them. The
-@@ -1474,12 +1509,19 @@ panvk_per_arch(CmdCopyMemoryToImageKHR)(
+@@ -1493,12 +1528,19 @@ panvk_per_arch(CmdCopyMemoryToImageKHR)(
              .slice_B = DIV_ROUND_UP(col_px, 4) * row_B,
           };
- 
+
 -         if (xcode)
 -            bc_xcode_region(cmdbuf, bc_img, &r->imageSubresource,
 -                            r->imageOffset, r->imageExtent, &src);
@@ -10108,13 +10112,13 @@ index 60ac82a..f78a373 100644
        if (xcode)
           meta_compute_end(cmdbuf, &csave);
 diff --git a/src/util/disk_cache_os.c b/src/util/disk_cache_os.c
-index 08165bb..5890433 100644
+index 26abcf29f1728be14f7b2cde67ff82dcc27a52e2..c960a54927e66f78f3a4fa10629a84d8eae8ed23 100644
 --- a/src/util/disk_cache_os.c
 +++ b/src/util/disk_cache_os.c
-@@ -1014,6 +1014,31 @@ disk_cache_generate_cache_dir(void *mem_ctx, const char *gpu_name,
+@@ -1014,5 +1014,30 @@ disk_cache_generate_cache_dir(void *mem_ctx, const char *gpu_name,
        }
     }
- 
+
 +#if DETECT_OS_ANDROID
 +   /* Android app processes have no writable $HOME/.cache, so without this
 +    * the cache stayed off and every process compiled its pipelines again
@@ -10142,7 +10146,7 @@ index 08165bb..5890433 100644
 +
     if (!path) {
        const char *home = os_get_option("HOME");
- 
+
 -- 
 2.55.0
 

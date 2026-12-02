@@ -4,6 +4,9 @@ Subject: [PATCH kbase-common 017] panvk: hide unvalidated extensions
 Do not expose depth-clamp-zero-one, pipeline-binary, or robustness2 until
 their advertised behavior has direct workload coverage on the target.
 
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 diff --git a/src/panfrost/vulkan/panvk_vX_physical_device.c b/src/panfrost/vulkan/panvk_vX_physical_device.c
 --- a/src/panfrost/vulkan/panvk_vX_physical_device.c
 +++ b/src/panfrost/vulkan/panvk_vX_physical_device.c

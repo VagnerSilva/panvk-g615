@@ -44,6 +44,10 @@ headers). PANVK_BC_BC6H_DECODE=fragment keeps the csf-v11/150 fragment
 decode (bc5).
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 ---
  src/panfrost/vulkan/bc/gen_spv.sh             |    4 +
  src/panfrost/vulkan/bc/panvk_bc_bc6.comp      |  220 ++
@@ -55,7 +59,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  create mode 100644 src/panfrost/vulkan/bc/panvk_bc_bc6_blk_spv.h
 
 diff --git a/src/panfrost/vulkan/bc/gen_spv.sh b/src/panfrost/vulkan/bc/gen_spv.sh
-index 99a05cee..57d09d9d 100644
+index 99a05cee6b2fde104c3e971d303ac87dbcea8f46..57d09d9d79a6bcf764667b86ace746ef67c07a88 100644
 --- a/src/panfrost/vulkan/bc/gen_spv.sh
 +++ b/src/panfrost/vulkan/bc/gen_spv.sh
 @@ -15,6 +15,10 @@ glslangValidator -V --target-env vulkan1.1 --vn panvk_bc_etc2_spv \
@@ -70,13 +74,13 @@ index 99a05cee..57d09d9d 100644
  glslangValidator -V --target-env vulkan1.1 --vn panvk_bc_scopy_spv \
     -o panvk_bc_scopy_spv.h panvk_bc_scopy.comp
 diff --git a/src/panfrost/vulkan/bc/panvk_bc_bc6.comp b/src/panfrost/vulkan/bc/panvk_bc_bc6.comp
-index 8644ec21..d9d11c81 100644
+index 8644ec21c94a39b355ce0a534a2e5aee14ad0f9b..d9d11c81c34b5d1e9dcd8315da3f0b159c144a80 100644
 --- a/src/panfrost/vulkan/bc/panvk_bc_bc6.comp
 +++ b/src/panfrost/vulkan/bc/panvk_bc_bc6.comp
 @@ -2,9 +2,21 @@
  #extension GL_EXT_buffer_reference : require
  #extension GL_EXT_buffer_reference_uvec2 : require
- 
+
 +#ifdef PANVK_BC_BLOCK
 +#extension GL_EXT_control_flow_attributes : require
 +#endif
@@ -98,7 +102,7 @@ index 8644ec21..d9d11c81 100644
 @@ -17,6 +29,33 @@ layout(buffer_reference, std430, buffer_reference_align = 4) writeonly buffer Ou
      uint data[];
  };
- 
+
 +#ifdef PANVK_BC_BLOCK
 +layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer In4 {
 +    uvec4 data[];
@@ -134,13 +138,13 @@ index 8644ec21..d9d11c81 100644
      int y0;
  } registers;
 +#endif
- 
+
  /* Copyright (c) 2020-2024 Hans-Kristian Arntzen
   *
 @@ -795,6 +835,7 @@ DecodedInterpolation decode_bc6_mode30(uvec4 payload, int linear_pixel, int part
      return DecodedInterpolation(ep0, ep1, w);
  }
- 
+
 +#ifndef PANVK_BC_BLOCK
  void main()
  {
@@ -330,7 +334,7 @@ index 8644ec21..d9d11c81 100644
 +#endif
 diff --git a/src/panfrost/vulkan/bc/panvk_bc_bc6_blk_spv.h b/src/panfrost/vulkan/bc/panvk_bc_bc6_blk_spv.h
 new file mode 100644
-index 00000000..c5f72695
+index 0000000000000000000000000000000000000000..c5f72695230981569a07d279554bcbd5ae5948fb
 --- /dev/null
 +++ b/src/panfrost/vulkan/bc/panvk_bc_bc6_blk_spv.h
 @@ -0,0 +1,3279 @@
@@ -3614,7 +3618,7 @@ index 00000000..c5f72695
 +	0x00010038
 +};
 diff --git a/src/panfrost/vulkan/panvk_image.c b/src/panfrost/vulkan/panvk_image.c
-index 098d12a8..5abd6ba2 100644
+index c82e2b5664398679faddd820bdb5acafa2254648..b66cd0f7bc20162ac695b10746dbb559da3d7f20 100644
 --- a/src/panfrost/vulkan/panvk_image.c
 +++ b/src/panfrost/vulkan/panvk_image.c
 @@ -839,6 +839,26 @@ static void panvk_bc_raw_rebind(struct panvk_image *image);
@@ -3644,7 +3648,7 @@ index 098d12a8..5abd6ba2 100644
  static bool
  panvk_bc_lowmem_astc(const struct panvk_physical_device *phys_dev,
                       VkFormat format)
-@@ -972,6 +992,14 @@ panvk_image_init(struct panvk_image *image,
+@@ -967,6 +987,14 @@ panvk_image_init(struct panvk_image *image,
           image->bc_no_raw = no_raw || lazy;
           image->bc_raw_store = raw_store && !lazy;
           image->bc_raw_lazy = lazy;
@@ -3660,10 +3664,10 @@ index 098d12a8..5abd6ba2 100644
           image->bc_lowmem = 2;
           image->bc_no_raw = no_raw;
 diff --git a/src/panfrost/vulkan/panvk_image.h b/src/panfrost/vulkan/panvk_image.h
-index 992232b5..0432d7aa 100644
+index d87890393327e0f196b190c79f9b9285b7a67d13..1e2e6e2a0b4dae59cb720a6964a53a5c2b0596fb 100644
 --- a/src/panfrost/vulkan/panvk_image.h
 +++ b/src/panfrost/vulkan/panvk_image.h
-@@ -70,7 +70,10 @@ struct panvk_image {
+@@ -65,7 +65,10 @@ struct panvk_image {
      * 2: BC6H/BC7, the exact bc_shadow, only set together with bc_no_raw
      *    or bc_raw_store (csf-v11/201);
      * 3: BC6H UF16, bc_shadow is an ASTC 4x4 HDR image (U-interleaved)
@@ -3675,10 +3679,10 @@ index 992232b5..0432d7aa 100644
      * bc_no_raw: the image can never be read back (no TRANSFER_SRC or
      * HOST_TRANSFER usage), so planes[0] (the raw blocks) gets no memory and
      * is never written: uploads and copies go straight to the shadow. */
-@@ -99,11 +102,13 @@ struct panvk_image {
+@@ -97,11 +100,13 @@ struct panvk_image {
  VK_DEFINE_NONDISP_HANDLE_CASTS(panvk_image, vk.base, VkImage,
                                 VK_OBJECT_TYPE_IMAGE)
- 
+
 -/* The shadow is written by a transcoder (ETC2/EAC or ASTC). */
 +/* The shadow is written by a compute transcoder (ETC2/EAC or ASTC) or the
 + * BC6H block decoder. */
@@ -3689,13 +3693,13 @@ index 992232b5..0432d7aa 100644
 +   return image->bc_lowmem == 1 || image->bc_lowmem == 3 ||
 +          image->bc_lowmem == 4;
  }
- 
+
  struct util_dynarray;
 diff --git a/src/panfrost/vulkan/panvk_vX_cmd_meta.c b/src/panfrost/vulkan/panvk_vX_cmd_meta.c
-index d96a4678..abc57076 100644
+index ca8a558904a85290a3764f38aa1e2327a1705914..7338564dc9c58aed99a5a38f3d0fcd06deb15cee 100644
 --- a/src/panfrost/vulkan/panvk_vX_cmd_meta.c
 +++ b/src/panfrost/vulkan/panvk_vX_cmd_meta.c
-@@ -867,6 +867,7 @@ bc_decode_region(struct panvk_cmd_buffer *cmdbuf, struct panvk_image *img,
+@@ -886,6 +886,7 @@ bc_decode_region(struct panvk_cmd_buffer *cmdbuf, struct panvk_image *img,
  #include "bc/panvk_bc_etc2_spv.h"
  #include "bc/panvk_bc_astc_spv.h"
  #include "bc/panvk_bc_scopy_spv.h"
@@ -3703,10 +3707,10 @@ index d96a4678..abc57076 100644
  #define PANVK_BC_EAC_NO_DATA 1
  #include "bc/panvk_bc_eac_lut.h"
  #include "panvk_priv_bo.h"
-@@ -952,13 +953,31 @@ bc_xcode_wg(uint32_t wg[2])
+@@ -971,13 +972,31 @@ bc_xcode_wg(uint32_t wg[2])
     wg[1] = cached[1];
  }
- 
+
 +/* Shader of a transcoded (panvk_bc_xcoded()) image. */
 +enum bc_xcode_shader {
 +   BC_XCODE_ETC2,   /* BC1-BC5 -> ETC2/EAC, panvk_bc_etc2.comp */
@@ -3738,7 +3742,7 @@ index d96a4678..abc57076 100644
     const enum panvk_meta_object_key_type layout_key =
        PANVK_META_OBJECT_KEY_BC_XCODE_LAYOUT;
     const VkPushConstantRange push_range = {
-@@ -977,12 +996,12 @@ get_bc_xcode_pipeline(struct panvk_device *dev, bool astc, uint32_t mode,
+@@ -996,12 +1015,12 @@ get_bc_xcode_pipeline(struct panvk_device *dev, bool astc, uint32_t mode,
        uint32_t wg[2];
        uint32_t mode;
        uint32_t opts;
@@ -3754,7 +3758,7 @@ index d96a4678..abc57076 100644
     };
     bc_xcode_wg(key.wg);
     VkPipeline cached = vk_meta_lookup_pipeline(&dev->meta, &key, sizeof(key));
-@@ -998,15 +1017,23 @@ get_bc_xcode_pipeline(struct panvk_device *dev, bool astc, uint32_t mode,
+@@ -1017,15 +1036,23 @@ get_bc_xcode_pipeline(struct panvk_device *dev, bool astc, uint32_t mode,
        {.constantID = 3, .offset = offsetof(__typeof__(key), opts), .size = 4},
     };
     const VkSpecializationInfo spec = {
@@ -3781,7 +3785,7 @@ index d96a4678..abc57076 100644
     };
     const VkComputePipelineCreateInfo info = {
        .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
-@@ -1052,7 +1079,7 @@ bc_xcode_region_raw(struct panvk_cmd_buffer *cmdbuf, struct panvk_image *img,
+@@ -1071,7 +1098,7 @@ bc_xcode_region_raw(struct panvk_cmd_buffer *cmdbuf, struct panvk_image *img,
     VkPipelineLayout layout;
     VkPipeline pipeline;
     VkResult result = get_bc_xcode_pipeline(
@@ -3790,7 +3794,7 @@ index d96a4678..abc57076 100644
        &pipeline);
     if (result != VK_SUCCESS) {
        vk_command_buffer_set_error(&cmdbuf->vk, result);
-@@ -1065,7 +1092,7 @@ bc_xcode_region_raw(struct panvk_cmd_buffer *cmdbuf, struct panvk_image *img,
+@@ -1084,7 +1111,7 @@ bc_xcode_region_raw(struct panvk_cmd_buffer *cmdbuf, struct panvk_image *img,
                          subres->baseArrayLayer * dl->array_stride_B;
     const uint32_t bw = DIV_ROUND_UP(w, 4), bh = DIV_ROUND_UP(h, 4);
     uint64_t lut = 0;
@@ -3799,7 +3803,7 @@ index d96a4678..abc57076 100644
        lut = bc_eac_lut_addr(dev, bc_xcode_mode(img->vk.format));
        if (lut == UINT64_MAX) {
           vk_command_buffer_set_error(&cmdbuf->vk,
-@@ -1110,7 +1137,7 @@ bc_xcode_region(struct panvk_cmd_buffer *cmdbuf, struct panvk_image *img,
+@@ -1129,7 +1156,7 @@ bc_xcode_region(struct panvk_cmd_buffer *cmdbuf, struct panvk_image *img,
  /* csf-v11/203: the ETC2/EAC transcoder (not the BC6H ASTC one) writes the
   * raw blocks of an upload itself, so the upload reads its source once and
   * needs no separate raw copy pass. 2D images only (the raw plane address

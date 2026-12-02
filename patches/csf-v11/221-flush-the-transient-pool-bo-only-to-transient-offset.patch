@@ -20,18 +20,22 @@ Knob: PANVK_POOL_FLUSH_FULL=1 restores the full flush.
 Arch: all (common code). Not device-tested.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 ---
  src/panfrost/vulkan/panvk_mempool.c | 28 ++++++++++++++++++++++++----
  1 file changed, 24 insertions(+), 4 deletions(-)
 
 diff --git a/src/panfrost/vulkan/panvk_mempool.c b/src/panfrost/vulkan/panvk_mempool.c
-index 75b243a1..b5a18bf9 100644
+index 8c6a0aae0740b3e704f2b71e6669c670c20f18ec..6f440f3fe4444a3ba26d21125194a685e756e39d 100644
 --- a/src/panfrost/vulkan/panvk_mempool.c
 +++ b/src/panfrost/vulkan/panvk_mempool.c
 @@ -269,11 +269,31 @@ panvk_pool_flush_maps(struct panvk_pool *pool)
     if (!(pool->props.create_flags & PAN_KMOD_BO_FLAG_WB_MMAP))
        return;
- 
+
 -   list_for_each_entry(struct panvk_priv_bo, bo, &pool->bos, node)
 -      panvk_priv_bo_flush(bo, 0, bo->bo->size);
 +   /* csf-v11 221: the transient BO is used only up to transient_offset,
@@ -43,7 +47,7 @@ index 75b243a1..b5a18bf9 100644
 +      const char *e = getenv("PANVK_POOL_FLUSH_FULL");
 +      full = e && e[0] == '1';
 +   }
- 
+
 -   list_for_each_entry(struct panvk_priv_bo, bo, &pool->big_bos, node)
 -      panvk_priv_bo_flush(bo, 0, bo->bo->size);
 +   list_for_each_entry(struct panvk_priv_bo, bo, &pool->bos, node) {
@@ -62,7 +66,7 @@ index 75b243a1..b5a18bf9 100644
 +         panvk_priv_bo_flush(bo, 0, size);
 +   }
  }
- 
+
  void
 -- 
 2.55.0

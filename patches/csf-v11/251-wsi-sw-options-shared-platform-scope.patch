@@ -1,0 +1,67 @@
+Subject: [PATCH] panvk/wsi: expose software WSI options on both platforms
+
+Purpose: Keep the software WSI option helpers visible to panvk_wsi_init in both Android/Bionic and Linux/glibc builds without changing their defaults or the Android-only present-fence option.
+Source/Reference: patches/csf-v11/246-wsi-android-fence-and-x11-sw-cached.patch; clean glibc CI cross-build on the pinned Mesa revision.
+Tested GPU: NOT EXECUTED (host build regression only).
+Tested Kbase UAPI: NOT EXECUTED (no kernel interface changes).
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
+Dependencies: patches/csf-v11/246-wsi-android-fence-and-x11-sw-cached.patch
+Validation test: tests/test_g615_shared_fixes.py::test_sw_wsi_options_compile_with_and_without_android; scripts/build-glibc.sh --profile g615-v11-csf --cross-file meson/linux-aarch64-debian-cross.ini; scripts/validate-binary.sh --abi glibc.
+
+---
+diff --git a/src/panfrost/vulkan/panvk_wsi.c b/src/panfrost/vulkan/panvk_wsi.c
+index 2fc5d7cfe6a1f65ad810a8f30642067193b47147..080a3130f992c8d28e162320811fd9d49681b9e3 100644
+--- a/src/panfrost/vulkan/panvk_wsi.c
++++ b/src/panfrost/vulkan/panvk_wsi.c
+@@ -47,6 +47,22 @@ panvk_can_present_on_device(VkPhysicalDevice pdevice, int fd)
+    return match;
+ }
+ 
++DEBUG_GET_ONCE_BOOL_OPTION(panvk_wsi_sw_cached, "PANVK_WSI_SW_CACHED", true);
++DEBUG_GET_ONCE_BOOL_OPTION(panvk_wsi_sw_defer_reply,
++                           "PANVK_WSI_SW_DEFER_REPLY", true);
++
++static bool
++panvk_wsi_sw_cached_enabled(void)
++{
++   return debug_get_option_panvk_wsi_sw_cached();
++}
++
++static bool
++panvk_wsi_sw_defer_reply_enabled(void)
++{
++   return debug_get_option_panvk_wsi_sw_defer_reply();
++}
++
+ #ifdef VK_USE_PLATFORM_ANDROID_KHR
+ #include <android/native_window.h>
+ #include <android/hardware_buffer.h>
+@@ -260,9 +276,6 @@ panvk_android_swapchain_wait_for_present2(struct wsi_swapchain *swapchain,
+ 
+ DEBUG_GET_ONCE_BOOL_OPTION(panvk_android_present_fence,
+                            "PANVK_ANDROID_PRESENT_FENCE", true);
+-DEBUG_GET_ONCE_BOOL_OPTION(panvk_wsi_sw_cached, "PANVK_WSI_SW_CACHED", true);
+-DEBUG_GET_ONCE_BOOL_OPTION(panvk_wsi_sw_defer_reply,
+-                           "PANVK_WSI_SW_DEFER_REPLY", true);
+ 
+ static bool
+ panvk_android_present_fence_enabled(void)
+@@ -270,18 +283,6 @@ panvk_android_present_fence_enabled(void)
+    return debug_get_option_panvk_android_present_fence();
+ }
+ 
+-static bool
+-panvk_wsi_sw_cached_enabled(void)
+-{
+-   return debug_get_option_panvk_wsi_sw_cached();
+-}
+-
+-static bool
+-panvk_wsi_sw_defer_reply_enabled(void)
+-{
+-   return debug_get_option_panvk_wsi_sw_defer_reply();
+-}
+-
+ static VkResult
+ panvk_android_swapchain_queue_present(
+    struct wsi_swapchain *swapchain,

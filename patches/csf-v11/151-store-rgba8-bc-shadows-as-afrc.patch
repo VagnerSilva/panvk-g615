@@ -47,11 +47,15 @@ the 022 compute/LINEAR baseline:
 
 Tested GPU: Mali-G615 MC6 (0xb8a31030, PAN_ARCH 11)
 Tested Kbase UAPI: 1.21
-Mesa base range: 5a07217f034b3e50d8c7c7794f97a2df1742613b
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Dependencies: csf-v11/150
 Validation test: tests/dxvk/vulkan/bc/bc_decode.c + bc_verify.py
  (16/16 with PANVK_BC_AFRC=0; device checks pass with AFRC),
  device/bc-perf.c BCPERF_SRC/BCPERF_DUMP quality runs
+
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 ---
 diff --git a/src/panfrost/lib/pan_mod.c b/src/panfrost/lib/pan_mod.c
 index 1548b5bc1ed7c329284db3eddbad1e910556fdbd..ff9eca6ca076e8f1fe99167065056b22e87e9fbc 100644
@@ -66,7 +70,7 @@ index 1548b5bc1ed7c329284db3eddbad1e910556fdbd..ff9eca6ca076e8f1fe99167065056b22
        }
     } else {
        /* Align levels to cache-line as a performance improvement for
-@@ -450,7 +450,7 @@ pan_mod_afrc_init_slice_layout(
+@@ -450,6 +450,6 @@ pan_mod_afrc_init_slice_layout(
           layout_constraints ? layout_constraints->offset_B : 0, align_mask + 1);
        slayout->tiled_or_linear.row_stride_B =
           ALIGN_POT(pan_afrc_row_stride(props->format, props->modifier,
@@ -74,9 +78,9 @@ index 1548b5bc1ed7c329284db3eddbad1e910556fdbd..ff9eca6ca076e8f1fe99167065056b22
 +                                       aligned_extent_px.width),
                     align_mask + 1);
     }
- 
+
 diff --git a/src/panfrost/vulkan/panvk_image.c b/src/panfrost/vulkan/panvk_image.c
-index a67b7cc5c3a308cd22a2eeb2e5b654587016239f..0abf821f31248116fb81bdc436c95aa9321e2f5d 100644
+index ee60dfc3caa4a37cfeac09011c81ff4aa258bd3b..155dc28849801b24da7eee55dec2ca5e92ec7777 100644
 --- a/src/panfrost/vulkan/panvk_image.c
 +++ b/src/panfrost/vulkan/panvk_image.c
 @@ -448,7 +448,8 @@ panvk_should_checksum(struct panvk_image *image,
@@ -123,7 +127,7 @@ index a67b7cc5c3a308cd22a2eeb2e5b654587016239f..0abf821f31248116fb81bdc436c95aa9
 +      info->pNext = afrc;
 +   }
  }
- 
+
  static VkResult
 @@ -549,9 +579,10 @@ panvk_image_init_layouts(struct panvk_image *image,
        /* Lay the decoded plane out exactly as the bc_shadow image created in
@@ -131,18 +135,18 @@ index a67b7cc5c3a308cd22a2eeb2e5b654587016239f..0abf821f31248116fb81bdc436c95aa9
        VkImageCreateInfo sci;
 +      VkImageDrmFormatModifierListCreateInfoEXT afrc;
        struct panvk_image tmp = {0};
- 
+
 -      panvk_bc_shadow_info(image, &sci);
 +      panvk_bc_shadow_info(image, &sci, &afrc);
        vk_image_init(&dev->vk, &tmp.vk, &sci);
        VkResult result = panvk_image_init(&tmp, &sci);
        vk_image_finish(&tmp.vk);
-@@ -965,8 +996,9 @@ panvk_CreateImage(VkDevice device, const VkImageCreateInfo *pCreateInfo,
- 
+@@ -970,8 +1001,9 @@ panvk_CreateImage(VkDevice device, const VkImageCreateInfo *pCreateInfo,
+
     if (image->bc_gfx) {
        VkImageCreateInfo sci;
 +      VkImageDrmFormatModifierListCreateInfoEXT afrc;
- 
+
 -      panvk_bc_shadow_info(image, &sci);
 +      panvk_bc_shadow_info(image, &sci, &afrc);
        result = panvk_CreateImage(device, &sci, pAllocator, &image->bc_shadow);

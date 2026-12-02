@@ -1,0 +1,245 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Vagner Silva <vagner@panvk-kbase-android>
+Date: Tue, 1 Dec 2026 22:45:00 -0300
+Subject: [PATCH] panvk/wsi: wait on image fence in Android present and use cached+deferred X11 sw present
+
+Purpose: Remove full-device DeviceWaitIdle stalls in Android surface present (PANVK_ANDROID_PRESENT_FENCE) and uncached reads / synchronous geometry round-trips in X11 SW MIT-SHM present (PANVK_WSI_SW_CACHED, PANVK_WSI_SW_DEFER_REPLY).
+Source/Reference: patches/staging-115/pc/NOTES.md (K1, C2)
+Tested GPU: Mali-G615 MC2 (PAN_ARCH=11, Moto G86)
+Tested Kbase UAPI: MT6878 CSF v11
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
+Dependencies: patches/wsi/016-android-surface-swapchain.patch, patches/csf-v11/001..245
+Validation test: apply-patches.sh --profile g615-v11-csf; Android NDK r27d build + validate-binary.sh PASS
+
+---
+diff --git a/src/panfrost/vulkan/panvk_wsi.c b/src/panfrost/vulkan/panvk_wsi.c
+index ef75f77dc238613aec7016e0c07ebe41639100f5..2fc5d7cfe6a1f65ad810a8f30642067193b47147 100644
+--- a/src/panfrost/vulkan/panvk_wsi.c
++++ b/src/panfrost/vulkan/panvk_wsi.c
+@@ -258,6 +258,30 @@ panvk_android_swapchain_wait_for_present2(struct wsi_swapchain *swapchain,
+    return present_id <= chain->completed_present_id ? VK_SUCCESS : VK_TIMEOUT;
+ }
+ 
++DEBUG_GET_ONCE_BOOL_OPTION(panvk_android_present_fence,
++                           "PANVK_ANDROID_PRESENT_FENCE", true);
++DEBUG_GET_ONCE_BOOL_OPTION(panvk_wsi_sw_cached, "PANVK_WSI_SW_CACHED", true);
++DEBUG_GET_ONCE_BOOL_OPTION(panvk_wsi_sw_defer_reply,
++                           "PANVK_WSI_SW_DEFER_REPLY", true);
++
++static bool
++panvk_android_present_fence_enabled(void)
++{
++   return debug_get_option_panvk_android_present_fence();
++}
++
++static bool
++panvk_wsi_sw_cached_enabled(void)
++{
++   return debug_get_option_panvk_wsi_sw_cached();
++}
++
++static bool
++panvk_wsi_sw_defer_reply_enabled(void)
++{
++   return debug_get_option_panvk_wsi_sw_defer_reply();
++}
++
+ static VkResult
+ panvk_android_swapchain_queue_present(
+    struct wsi_swapchain *swapchain,
+@@ -270,7 +294,14 @@ panvk_android_swapchain_queue_present(
+       return VK_ERROR_OUT_OF_DATE_KHR;
+ 
+    VK_FROM_HANDLE(vk_device, dev, swapchain->device);
+-   dev->dispatch_table.DeviceWaitIdle(swapchain->device);
++   if (panvk_android_present_fence_enabled() && swapchain->fences &&
++       swapchain->fences[image_index] != VK_NULL_HANDLE) {
++      dev->dispatch_table.WaitForFences(swapchain->device, 1,
++                                        &swapchain->fences[image_index],
++                                        VK_TRUE, UINT64_MAX);
++   } else {
++      dev->dispatch_table.DeviceWaitIdle(swapchain->device);
++   }
+ 
+    if (chain->window && chain->images[image_index].ahb) {
+       ANativeWindow_Buffer win_buf;
+@@ -553,6 +584,10 @@ panvk_wsi_init(struct panvk_physical_device *physical_device)
+       !uses_kbase || (kbase_dmabuf && !kbase_raw_dri3);
+    physical_device->wsi_device.can_present_on_device =
+       panvk_can_present_on_device;
++   physical_device->wsi_device.sw_cached =
++      uses_kbase && !kbase_dmabuf && panvk_wsi_sw_cached_enabled();
++   physical_device->wsi_device.sw_defer_reply =
++      uses_kbase && !kbase_dmabuf && panvk_wsi_sw_defer_reply_enabled();
+ 
+    physical_device->vk.wsi_device = &physical_device->wsi_device;
+ 
+diff --git a/src/vulkan/wsi/wsi_common.c b/src/vulkan/wsi/wsi_common.c
+index 0239fc70915f055212099f638071c6a139851ec6..7dde2742f0367405562a45a474cfbbffe2a57bea 100644
+--- a/src/vulkan/wsi/wsi_common.c
++++ b/src/vulkan/wsi/wsi_common.c
+@@ -239,6 +239,7 @@ wsi_device_init(struct wsi_device *wsi,
+    WSI_GET_CB(WaitForFences);
+    WSI_GET_CB(MapMemory);
+    WSI_GET_CB(UnmapMemory);
++   WSI_GET_CB(InvalidateMappedMemoryRanges);
+    if (wsi->has_present_wait)
+       WSI_GET_CB(WaitSemaphores);
+ #undef WSI_GET_CB
+@@ -3118,8 +3119,20 @@ wsi_select_host_memory_type(const struct wsi_device *wsi,
+ {
+    VkMemoryPropertyFlags req_props = VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+ 
+-   if (wsi->sw)
+-      req_props |= VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
++   if (wsi->sw) {
++      int idx = wsi_select_memory_type(
++         wsi, VK_MEMORY_PROPERTY_HOST_COHERENT_BIT |
++                 VK_MEMORY_PROPERTY_HOST_CACHED_BIT,
++         0 /* deny_props */, type_bits);
++      if (idx >= 0)
++         return idx;
++      if (wsi->sw_cached) {
++         idx = wsi_select_memory_type(wsi, VK_MEMORY_PROPERTY_HOST_CACHED_BIT,
++                                      0 /* deny_props */, type_bits);
++         if (idx >= 0)
++            return idx;
++      }
++   }
+ 
+    return wsi_select_memory_type(wsi, req_props, 0 /* deny_props */, type_bits);
+ }
+diff --git a/src/vulkan/wsi/wsi_common.h b/src/vulkan/wsi/wsi_common.h
+index fef8aeef8bfca1e45a80beabaa0c2aea8453a5ca..aee341ca5aec7cdb31c94adf2f533cbccb42aa6f 100644
+--- a/src/vulkan/wsi/wsi_common.h
++++ b/src/vulkan/wsi/wsi_common.h
+@@ -168,6 +168,8 @@ struct wsi_device {
+ 
+ 
+    bool sw;
++   bool sw_cached;
++   bool sw_defer_reply;
+ 
+    /* Set to true if the implementation is ok with linear WSI images. */
+    bool wants_linear;
+@@ -259,6 +261,7 @@ struct wsi_device {
+    WSI_CB(WaitForFences);
+    WSI_CB(MapMemory);
+    WSI_CB(UnmapMemory);
++   WSI_CB(InvalidateMappedMemoryRanges);
+    WSI_CB(WaitSemaphores);
+ #undef WSI_CB
+ 
+diff --git a/src/vulkan/wsi/wsi_common_x11.c b/src/vulkan/wsi/wsi_common_x11.c
+index 9876b8a4a88d233f0aeff2c0b47bfb509d246e52..e71a8baa998cde1e31b50def5621b52759a3f442 100644
+--- a/src/vulkan/wsi/wsi_common_x11.c
++++ b/src/vulkan/wsi/wsi_common_x11.c
+@@ -1288,6 +1288,8 @@ struct x11_image {
+    /* sw present via MIT-SHM AttachFd: memfd copy target for ShmPutImage */
+    void *                                    sw_shm_map;
+    size_t                                    sw_shm_size;
++   xcb_get_geometry_cookie_t                 pending_geom_cookie;
++   bool                                      has_pending_geom;
+    uint64_t                                  present_id;
+    VkPresentModeKHR                          present_mode;
+    xcb_rectangle_t                           rects[MAX_DAMAGE_RECTS];
+@@ -1945,9 +1947,23 @@ x11_present_to_x11_sw(struct x11_swapchain *chain, uint32_t image_index)
+     * With MIT-SHM it goes after the put instead: its reply then proves the server
+     * has read the segment, so the next copy into it cannot race. */
+    xcb_get_geometry_cookie_t geom_cookie = { 0 };
++   VkResult deferred_result = VK_SUCCESS;
+    if (!chain->sw_shm)
+       geom_cookie = xcb_get_geometry(chain->conn, chain->window);
+ 
++   if (chain->base.wsi->sw_cached &&
++       chain->base.wsi->InvalidateMappedMemoryRanges &&
++       image->base.memory != VK_NULL_HANDLE) {
++      const VkMappedMemoryRange range = {
++         .sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE,
++         .memory = image->base.memory,
++         .offset = 0,
++         .size = VK_WHOLE_SIZE,
++      };
++      chain->base.wsi->InvalidateMappedMemoryRanges(chain->base.device, 1,
++                                                    &range);
++   }
++
+    xcb_void_cookie_t cookie;
+    void *myptr = image->base.cpu_map;
+    size_t hdr_len = sizeof(xcb_put_image_request_t);
+@@ -1956,6 +1972,21 @@ x11_present_to_x11_sw(struct x11_swapchain *chain, uint32_t image_index)
+    uint64_t max_req_len = xcb_get_maximum_request_length(chain->conn);
+ 
+    if (chain->sw_shm) {
++      if (image->has_pending_geom) {
++         xcb_generic_error_t *err = NULL;
++         xcb_get_geometry_reply_t *geom =
++            xcb_get_geometry_reply(chain->conn, image->pending_geom_cookie, &err);
++         image->has_pending_geom = false;
++         if (geom) {
++            if (chain->extent.width != geom->width ||
++                chain->extent.height != geom->height)
++               deferred_result = VK_ERROR_OUT_OF_DATE_KHR;
++         } else {
++            deferred_result = VK_ERROR_SURFACE_LOST_KHR;
++         }
++         free(err);
++         free(geom);
++      }
+       /* One CPU copy into the memfd segment; the server reads it directly. */
+       int n = image->rectangle_count;
+       xcb_rectangle_t full = { 0, 0, chain->extent.width, chain->extent.height };
+@@ -2036,22 +2067,27 @@ x11_present_to_x11_sw(struct x11_swapchain *chain, uint32_t image_index)
+ 
+    xcb_flush(chain->conn);
+ 
+-   /* We don't have queued present here.
+-    * Immediately let application acquire again, but query geometry first so
+-    * we can report OUT_OF_DATE on resize. */
+-   xcb_generic_error_t *err;
+-
+-   xcb_get_geometry_reply_t *geom = xcb_get_geometry_reply(chain->conn, geom_cookie, &err);
+-   VkResult result = VK_SUCCESS;
+-   if (geom) {
+-      if (chain->extent.width != geom->width ||
+-          chain->extent.height != geom->height)
+-         result = VK_ERROR_OUT_OF_DATE_KHR;
++   VkResult result = deferred_result;
++   if (chain->sw_shm && chain->base.wsi->sw_defer_reply) {
++      image->pending_geom_cookie = geom_cookie;
++      image->has_pending_geom = true;
+    } else {
+-      result = VK_ERROR_SURFACE_LOST_KHR;
++      /* We don't have queued present here.
++       * Immediately let application acquire again, but query geometry first so
++       * we can report OUT_OF_DATE on resize. */
++      xcb_generic_error_t *err;
++
++      xcb_get_geometry_reply_t *geom = xcb_get_geometry_reply(chain->conn, geom_cookie, &err);
++      if (geom) {
++         if (chain->extent.width != geom->width ||
++             chain->extent.height != geom->height)
++            result = VK_ERROR_OUT_OF_DATE_KHR;
++      } else {
++         result = VK_ERROR_SURFACE_LOST_KHR;
++      }
++      free(err);
++      free(geom);
+    }
+-   free(err);
+-   free(geom);
+ 
+    if (image->present_id) {
+       mtx_lock(&chain->present_progress_mutex);
+@@ -2977,6 +3013,11 @@ x11_image_finish(struct x11_swapchain *chain,
+ #endif
+    }
+ 
++   if (image->has_pending_geom) {
++      xcb_discard_reply(chain->conn, image->pending_geom_cookie.sequence);
++      image->has_pending_geom = false;
++   }
++
+    if (image->sw_shm_map) {
+       cookie = xcb_shm_detach(chain->conn, image->shmseg);
+       xcb_discard_reply(chain->conn, cookie.sequence);

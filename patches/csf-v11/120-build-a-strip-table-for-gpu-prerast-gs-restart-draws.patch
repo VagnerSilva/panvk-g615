@@ -26,15 +26,19 @@ Tested GPU: Mali-G615 MC6 (Poco X6 Pro), large_draw gs_restart_* and CTS
 Tested Kbase UAPI: CSF 1.21 / MediaTek
 Dependencies: csf-v11/094, csf-v11/096, csf-v11/112
 Generated-by: LLM
+
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 ---
 diff --git a/src/panfrost/libpan/draw_helper.cl b/src/panfrost/libpan/draw_helper.cl
-index 9c7bb5a..72907b5 100644
+index 45613693d48e437d93e94b0262337efc7a763985..5dbc27c408c75dfa66226ddd458a662fff696b49 100644
 --- a/src/panfrost/libpan/draw_helper.cl
 +++ b/src/panfrost/libpan/draw_helper.cl
 @@ -552,6 +552,87 @@ panlib_chunk_step(global struct panlib_chunk_draw *c)
     }
  }
- 
+
 +/* Strip table of a GS draw with primitive restart, for the first
 + * min(*count, cap) generated indices: out[j] is the first vertex of the
 + * strip of j, out[cap + j] the primitives of the strips before it and
@@ -120,21 +124,21 @@ index 9c7bb5a..72907b5 100644
   * count - 1 elements from first. Without an index buffer (index_size 0) the
   * element numbers are the indices. Elements past the buffer read as 0.
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-index a921271..77d3465 100644
+index c3c5bcd8aaa493db68a7d9655ee8fbae6ea7ace7..99652970c6fd8657080be4afa3f5069ec37f229a 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-@@ -3923,6 +3923,7 @@ gpu_prerast_gs_run(struct panvk_cmd_buffer *cmdbuf,
+@@ -4378,5 +4378,6 @@ gpu_prerast_gs_run(struct panvk_cmd_buffer *cmdbuf,
     STORE_GS64(stats[3], panvk_pstats_counter_addr(
        pstats, VK_QUERY_PIPELINE_STATISTIC_CLIPPING_PRIMITIVES_BIT, true));
     STORE_GS64(prims_generated, cmdbuf->state.gfx.prims_generated_query.ptr);
 +   STORE_GS64(strips, arena + PANVK_GPU_PRERAST_GS_STRIP_OFFSET);
  #undef STORE_GS32
  #undef STORE_GS64
- 
-@@ -3940,6 +3941,19 @@ gpu_prerast_gs_run(struct panvk_cmd_buffer *cmdbuf,
+
+@@ -4395,6 +4396,19 @@ gpu_prerast_gs_run(struct panvk_cmd_buffer *cmdbuf,
     }
     cs_flush_stores(compute);
- 
+
 +   /* Strip starts and primitive ID bases for the GS invocations, see
 +    * panlib_gs_strip_table(). */
 +   if (source->index.restart_enable) {
@@ -152,7 +156,7 @@ index a921271..77d3465 100644
        .direct.wg_count = {source->vertex.count, source->instance.count,
                            gsi->invocations},
 diff --git a/src/panfrost/vulkan/panvk_gpu_prerast.h b/src/panfrost/vulkan/panvk_gpu_prerast.h
-index 67fe0ca..d7ac2f2 100644
+index 67fe0caab72cd505511991fc87f9b030639bb6bd..d7ac2f278f6f0f0af61ca596943ec8f6df518798 100644
 --- a/src/panfrost/vulkan/panvk_gpu_prerast.h
 +++ b/src/panfrost/vulkan/panvk_gpu_prerast.h
 @@ -219,8 +219,20 @@ struct panvk_gpu_prerast_gs_params {
@@ -162,7 +166,7 @@ index 67fe0ca..d7ac2f2 100644
 +   /* panlib_gs_strip_table() output when primitive restart is on. */
 +   uint64_t strips;
  };
- 
+
 +/* The GS strip table lives in the polygon-mode index region: a GS draw has
 + * no polygon mode pass. Three words per generated index.
 + */
@@ -177,10 +181,10 @@ index 67fe0ca..d7ac2f2 100644
                      sizeof(struct panvk_gpu_prerast_gs_params) <=
                   PANVK_GPU_PRERAST_INDEX_OFFSET,
 diff --git a/src/panfrost/vulkan/panvk_vX_shader.c b/src/panfrost/vulkan/panvk_vX_shader.c
-index 36bf2f5..a752847 100644
+index 722e0a96791c3f10bd90243cfa9a9480f5e13857..42839ae3d66de524571ab3cd422ed5bc0bbee1e8 100644
 --- a/src/panfrost/vulkan/panvk_vX_shader.c
 +++ b/src/panfrost/vulkan/panvk_vX_shader.c
-@@ -1984,31 +1984,32 @@ panvk_gpu_prerast_lower_gs(nir_shader *nir,
+@@ -2077,31 +2077,32 @@ panvk_gpu_prerast_lower_gs(nir_shader *nir,
        nir_local_variable_create(impl, glsl_uint_type(), "gs_seg");
     nir_variable *end_var =
        nir_local_variable_create(impl, glsl_uint_type(), "gs_end");
@@ -233,7 +237,7 @@ index 36bf2f5..a752847 100644
        }
     }
     nir_pop_if(b, NULL);
-@@ -2139,40 +2140,8 @@ panvk_gpu_prerast_lower_gs(nir_shader *nir,
+@@ -2232,40 +2233,8 @@ panvk_gpu_prerast_lower_gs(nir_shader *nir,
        }
        nir_push_else(b, NULL);
        {

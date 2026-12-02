@@ -9,7 +9,7 @@ nir_lower_variable_initializers consumes constant_initializer after emitting
 stores in an entrypoint.
 Tested GPU: Mali-G615 MC2 (moto g86 5G, Android 16).
 Tested Kbase UAPI: CSF 1.21.
-Mesa base range: 13baeb70c066a9f82d2bcfb29f06e4865212affa (27.0.0-devel).
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Dependencies: None.
 Validation test: Recompile libpan triangle tess_gen and fused count_draw from
 unchanged SPIR-V; verify all 80 shared source bytes are initialized in each
@@ -22,6 +22,10 @@ retain shared global initializers until linking leaves a single entrypoint.
 This fixes the initializer lifetime rather than adding tessellator field
 stores or changing TLS sizes.
 
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
+diff --git a/src/panfrost/clc/pan_compile.c b/src/panfrost/clc/pan_compile.c
 --- a/src/panfrost/clc/pan_compile.c
 +++ b/src/panfrost/clc/pan_compile.c
 @@ -133,9 +133,9 @@

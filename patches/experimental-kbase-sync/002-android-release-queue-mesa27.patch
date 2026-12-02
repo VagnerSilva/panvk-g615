@@ -5,7 +5,7 @@ Purpose: EXPERIMENTAL: refresh 002-android-release-queue-mesa27.patch against th
 Source/Reference: Mesa 13baeb70c066a9f82d2bcfb29f06e4865212affa and the retired JM patch inventory.
 Tested GPU: not run for this extracted series (target: Mali-G615).
 Tested Kbase UAPI: not run for this extracted series (target: CSF 1.21).
-Mesa base range: 27.0.0-devel (13baeb70c066a9f82d2bcfb29f06e4865212affa).
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Dependencies: preceding G615 profile patches in scripts/apply-patches.sh.
 Validation test: G615 host regressions, strict replay, Android and glibc builds.
 
@@ -18,12 +18,15 @@ The GPU-wait update uses producer seqno addresses for cross-queue dependencies,
 rejects external sync-file/non-CSF payloads in peek, skips already-retired
 seqnos, and stages per-subqueue wait updates transactionally.
 
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 diff --git a/src/panfrost/vulkan/panvk_physical_device.h b/src/panfrost/vulkan/panvk_physical_device.h
-index de889a4cd711ff9888e8c399b2bad01645f427cd..786799619b6a41d697668b49c69a605ac4767192 100644
+index 51563e36617b34f9fd1e9d5a4aed56563e8fc76b..0bda207c2e0cadc72b34f884fb9ae138a0300163 100644
 --- a/src/panfrost/vulkan/panvk_physical_device.h
 +++ b/src/panfrost/vulkan/panvk_physical_device.h
-@@ -131,6 +131,12 @@
- 
+@@ -124,6 +124,12 @@
+
  bool panvk_kbase_sync_peek(struct vk_sync *sync, void **data,
                             uint64_t targets[PANVK_KBASE_SYNC_TARGET_COUNT]);
 +
@@ -33,23 +36,23 @@ index de889a4cd711ff9888e8c399b2bad01645f427cd..786799619b6a41d697668b49c69a605a
 +   uint64_t target_addrs[PANVK_KBASE_SYNC_TARGET_COUNT]);
 +
  #endif
- 
+
  void panvk_physical_device_finish(struct panvk_physical_device *device);
 diff --git a/src/panfrost/vulkan/panvk_physical_device.c b/src/panfrost/vulkan/panvk_physical_device.c
-index 70b0a92da891435a904f23d8b4dce2619b02bb82..8b24d135a782d6c683cb37b4747e51bc657c37b1 100644
+index c12effc3e247bcbb3260d2ed48b8ae6066f40a4e..b7a061a67f65d4302f8cbbeafba7a30dde5a5830 100644
 --- a/src/panfrost/vulkan/panvk_physical_device.c
 +++ b/src/panfrost/vulkan/panvk_physical_device.c
-@@ -727,6 +727,9 @@
- 
+@@ -673,6 +673,9 @@
+
  static void
  kbase_sync_file_waiter_free(struct kbase_cpu_sync *ks);
 +static VkResult
 +kbase_sync_file_wait_func(void *data, const uint64_t *targets,
 +                          uint64_t abs_timeout_ns);
- 
+
  static void
  kbase_cpu_sync_finish(UNUSED struct vk_device *device, struct vk_sync *sync)
-@@ -824,6 +827,53 @@
+@@ -770,6 +773,53 @@
        memcpy(targets, ks->targets,
               sizeof(uint64_t) * PANVK_KBASE_SYNC_TARGET_COUNT);
        known = ks->pending_data != NULL;
@@ -104,13 +107,13 @@ index 70b0a92da891435a904f23d8b4dce2619b02bb82..8b24d135a782d6c683cb37b4747e51bc
     default:
        known = false;
 diff --git a/src/panfrost/vulkan/csf/panvk_queue.h b/src/panfrost/vulkan/csf/panvk_queue.h
-index 26fc4c72f5ca63035961c39bd93f99c47cff527d..6da111c2d88b01affae451ae2378011b62ecdccc 100644
+index 817690d50c9148e73f8b7deaa0cc283b564f14ba..c0297592b96a1877d71c0372bbd19516e46db465 100644
 --- a/src/panfrost/vulkan/csf/panvk_queue.h
 +++ b/src/panfrost/vulkan/csf/panvk_queue.h
-@@ -120,6 +120,14 @@
+@@ -121,5 +121,13 @@
     } addr;
  };
- 
+
 +#ifdef HAVE_PAN_KMOD_KBASE
 +#define PANVK_KBASE_MAX_GPU_WAITS 6
 +struct panvk_kbase_gpu_wait {
@@ -121,8 +124,8 @@ index 26fc4c72f5ca63035961c39bd93f99c47cff527d..6da111c2d88b01affae451ae2378011b
 +
  struct panvk_gpu_queue {
     struct vk_queue vk;
- 
-@@ -142,7 +150,9 @@
+
+@@ -143,7 +151,9 @@
     } kbase_seqnos;
     uint32_t kbase_tiler_submit_count;
     uint64_t kbase_tiler_work_count;
@@ -134,7 +137,7 @@ index 26fc4c72f5ca63035961c39bd93f99c47cff527d..6da111c2d88b01affae451ae2378011b
      * current heap uses. */
     uint32_t kbase_heap_slot;
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
-index 8ab100f2bd0cbcc4d7e92be9c15c6e9c3f6545d0..a48e72e6077e333d4d8d82e07e54e170dffc8467 100644
+index 0e258c6977983d6164001637755e1384b9097768..b6e690b04204d178acfe4129ce7ecff4168303cc 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
 @@ -481,7 +481,8 @@
@@ -147,10 +150,10 @@ index 8ab100f2bd0cbcc4d7e92be9c15c6e9c3f6545d0..a48e72e6077e333d4d8d82e07e54e170
  {
     struct panvk_device *dev = to_panvk_device(queue->vk.base.device);
     const struct drm_panthor_csif_info *csif_info = panvk_get_csif_props(dev);
-@@ -574,14 +575,14 @@
+@@ -574,13 +575,13 @@
     uint64_t seqno_addr = kbase_subqueue_seqno_dev_addr(queue, subqueue);
     uint64_t target_seqno = subq->kbase.emitted_jobs + 1;
- 
+
 -   for (uint32_t i = 0; wait_seqnos && i < PANVK_SUBQUEUE_COUNT; i++) {
 -      if (!wait_seqnos[i])
 +   for (uint32_t i = 0; waits && i < wait_count; i++) {
@@ -166,7 +169,7 @@ index 8ab100f2bd0cbcc4d7e92be9c15c6e9c3f6545d0..a48e72e6077e333d4d8d82e07e54e170
 +      cs_move64_to(&b, val64, waits[i].seqno - 1);
        cs_sync64_wait(&b, false, MALI_CS_CONDITION_GREATER, val64, addr64);
     }
- 
+
 @@ -1416,7 +1417,7 @@
           kbase_subqueue_emit_job(queue, subqueue, subq->kbase.init_stream_addr,
                                   subq->kbase.init_stream_size,
@@ -176,10 +179,10 @@ index 8ab100f2bd0cbcc4d7e92be9c15c6e9c3f6545d0..a48e72e6077e333d4d8d82e07e54e170
        if (res != VK_SUCCESS)
           return panvk_errorf(dev->vk.physical, VK_ERROR_INITIALIZATION_FAILED,
                               "Failed to initialize subqueue");
-@@ -3142,22 +3143,73 @@
+@@ -3163,22 +3164,73 @@
     //              __func__);
     // }
- 
+
 +   bool has_gpu_work = false;
 +   for (uint32_t i = 0; i < submit->qsubmit_count; i++)
 +      has_gpu_work |= submit->qsubmits[i].stream_size != 0;
@@ -189,7 +192,7 @@ index 8ab100f2bd0cbcc4d7e92be9c15c6e9c3f6545d0..a48e72e6077e333d4d8d82e07e54e170
        uint64_t targets[PANVK_KBASE_SYNC_TARGET_COUNT];
 +      uint64_t target_addrs[PANVK_KBASE_SYNC_TARGET_COUNT];
        void *owner;
- 
+
        if (!kbase_gpu_waits_disabled() && wait->wait_value == 0 &&
 -          panvk_kbase_sync_peek(wait->sync, &owner, targets) &&
 -          (owner == NULL || owner == queue)) {
@@ -256,9 +259,9 @@ index 8ab100f2bd0cbcc4d7e92be9c15c6e9c3f6545d0..a48e72e6077e333d4d8d82e07e54e170
 +            continue;
 +         }
        }
- 
+
        result = vk_sync_wait(&dev->vk, wait->sync, wait->wait_value,
-@@ -3184,10 +3236,12 @@
+@@ -3205,9 +3257,11 @@
                                         qsubmit->stream_size,
                                         qsubmit->latest_flush,
                                         submit->phys_dev->kmod.dev->props.gpu_id,
@@ -267,11 +270,11 @@ index 8ab100f2bd0cbcc4d7e92be9c15c6e9c3f6545d0..a48e72e6077e333d4d8d82e07e54e170
 +                                       queue->kbase_gpu_wait_count[qsubmit->queue_index]);
        if (result != VK_SUCCESS)
           return vk_queue_set_lost(&queue->vk, "kbase: ring emission failed");
- 
+
 +      queue->kbase_gpu_wait_count[qsubmit->queue_index] = 0;
        memset(queue->kbase_gpu_waits[qsubmit->queue_index], 0,
               sizeof(queue->kbase_gpu_waits[0]));
- 
+
 diff --git a/src/panfrost/vulkan/panvk_vX_device.c b/src/panfrost/vulkan/panvk_vX_device.c
 index 9abdab9d13433c9563117edc140d039ac612ce2e..7478ba2f0f48faf8b9f831d754bbb6c6b7f3499b 100644
 --- a/src/panfrost/vulkan/panvk_vX_device.c
@@ -285,6 +288,6 @@ index 9abdab9d13433c9563117edc140d039ac612ce2e..7478ba2f0f48faf8b9f831d754bbb6c6
 +   if (!physical_device->kbase_node_path[0])
 +#endif
 +      device->vk.copy_sync_payloads = vk_drm_syncobj_copy_payloads;
- 
+
     device->kmod.allocator = (struct pan_kmod_allocator){
        .zalloc = panvk_kmod_zalloc,

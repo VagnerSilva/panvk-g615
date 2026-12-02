@@ -21,15 +21,20 @@ unchanged, because each edited condition was already true below v13.
 Draws gpu_prerast cannot lower (multi-draw indirect, a draw larger than
 the arena) still fall back to IDVS on v13+.
 
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 ---
  src/panfrost/vulkan/csf/panvk_gpu_prerast.c | 3 +--
  src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c | 2 +-
  src/panfrost/vulkan/panvk_vX_shader.c       | 2 +-
  3 files changed, 3 insertions(+), 4 deletions(-)
 
+diff --git a/src/panfrost/vulkan/csf/panvk_gpu_prerast.c b/src/panfrost/vulkan/csf/panvk_gpu_prerast.c
+index 38db89b52dee55fd3f2289a26c4d51fa9d107823..0355a77fc5a679a7c6641dd79217487e6dd2796f 100644
 --- a/src/panfrost/vulkan/csf/panvk_gpu_prerast.c
 +++ b/src/panfrost/vulkan/csf/panvk_gpu_prerast.c
-@@ -79,11 +79,10 @@
+@@ -79,11 +79,10 @@ panvk_per_arch(gpu_prerast_can_lower)(
      const bool xfb = cmdbuf->state.gfx.xfb.active &&
                       panvk_gpu_prerast_has_xfb(gs ? &gs->gpu_prerast.xfb
                                                    : &shader->xfb);
@@ -42,25 +47,29 @@ the arena) still fall back to IDVS on v13+.
          !shader->lowered_vs_compiled || !shader->passthrough_vs_compiled ||
          (poly && !shader->polygon_compiled) ||
          (gs && (!gs->gpu_prerast.gs.kernel_compiled ||
+diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
+index 99652970c6fd8657080be4afa3f5069ec37f229a..727681376978bfe60a2f3723c79b90376c69f2b5 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-@@ -5358,6 +5358,6 @@
+@@ -5811,7 +5811,7 @@ gpu_prerast_wanted(const struct panvk_cmd_buffer *cmdbuf,
                     const struct panvk_draw_info *draw)
  {
     return gpu_prerast_needed(cmdbuf, draw) ||
 -          (PAN_ARCH < 13 && !draw->gpu_prerast_generated &&
 +          (!draw->gpu_prerast_generated &&
+            (PAN_ARCH == 11 || !cmdbuf->state.gfx.gs.shader) &&
             cmdbuf->state.gfx.vs.shader->gpu_prerast.has_side_effects);
  }
-
+diff --git a/src/panfrost/vulkan/panvk_vX_shader.c b/src/panfrost/vulkan/panvk_vX_shader.c
+index 42839ae3d66de524571ab3cd422ed5bc0bbee1e8..8523f32a18aadf4cb8b593ec3789111036b1c15d 100644
 --- a/src/panfrost/vulkan/panvk_vX_shader.c
 +++ b/src/panfrost/vulkan/panvk_vX_shader.c
-@@ -3392,7 +3392,7 @@
+@@ -3531,7 +3531,7 @@ panvk_compile_shader(struct panvk_device *dev,
           BITSET_TEST(state->dynamic, MESA_VK_DYNAMIC_RS_POLYGON_MODE);
        const bool want_prerast =
           PANVK_DEBUG(GPU_PRERAST) || info->nir->xfb_info ||
 -         (PAN_ARCH < 13 && info->nir->info.writes_memory) ||
 +         info->nir->info.writes_memory ||
-          (info->next_stage_mask & (VK_SHADER_STAGE_GEOMETRY_BIT |
-                                    VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT)) ||
-          (dev->vk.enabled_features.fillModeNonSolid &&
+          (PAN_ARCH == 11 &&
+           (info->next_stage_mask & (VK_SHADER_STAGE_GEOMETRY_BIT |
+                                    VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT))) ||

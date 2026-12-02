@@ -6,12 +6,15 @@ Purpose: GPU geometry shader lowering through compute and IDVS; biblioklept
 Source/Reference: local fix, work/mesa bdd0c26cc5e
 Tested GPU: Mali-G615 MC6 (0xb8a31030, PAN_ARCH 11)
 Tested Kbase UAPI: 1.21
-Mesa base range: 5a07217f034b3e50d8c7c7794f97a2df1742613b
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Dependencies: csf-v11/041
 Validation test: tests/dxvk/vulkan/geometry 23/23; dEQP-VK.geometry 182 Pass, 6 Fail, 11 NotSupported with PANVK_DEBUG=gs
 
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 diff --git a/src/panfrost/vulkan/csf/panvk_gpu_prerast.c b/src/panfrost/vulkan/csf/panvk_gpu_prerast.c
-index 7b3ad1dca70..f3935db1b1d 100644
+index 7b3ad1dca7019d339366ef96fe3d82bbfe0b7b0c..f3935db1b1d4de989b16a710a735808e70101fc2 100644
 --- a/src/panfrost/vulkan/csf/panvk_gpu_prerast.c
 +++ b/src/panfrost/vulkan/csf/panvk_gpu_prerast.c
 @@ -72,11 +72,16 @@ panvk_per_arch(gpu_prerast_can_lower)(
@@ -43,7 +46,7 @@ index 7b3ad1dca70..f3935db1b1d 100644
 +                    panvk_gpu_prerast_gs_cap_slots(&gs->gpu_prerast.gs))
 +          return false;
      }
- 
+
 +   if (gs) {
 +      switch (draw->prim) {
 +      case MESA_PRIM_POINTS:
@@ -66,95 +69,56 @@ index 7b3ad1dca70..f3935db1b1d 100644
     case MESA_PRIM_POINTS:
     case MESA_PRIM_LINES:
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-index 07bad5f29eb..d33bee77f7e 100644
+index 6756d562eff349192fc8f919a76229a2a2ad43cb..177dc724bfd63bcaa97655b934bdc244166f95ce 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-@@ -460,12 +460,24 @@ prepare_vs_desc(struct panvk_cmd_buffer *cmdbuf,
-    return VK_SUCCESS;
+@@ -590,6 +590,18 @@ get_hw_vs_desc_state(struct panvk_cmd_buffer *cmdbuf)
+    }
  }
- 
+
 +static const struct panvk_shader_variant *
 +raster_vs_variant(const struct panvk_cmd_buffer *cmdbuf, bool generated)
 +{
-+   const struct panvk_shader *gs = cmdbuf->state.gfx.gs.shader;
-+   if (gs)
-+      return &gs->variants[PANVK_GS_VARIANT_PASSTHROUGH];
++   if (PAN_ARCH == 11 && cmdbuf->state.gfx.gs.shader)
++      return get_hw_vs(cmdbuf);
 +
 +   return generated
 +      ? panvk_shader_gpu_prerast_variant(cmdbuf->state.gfx.vs.shader,
 +                                         PANVK_VS_VARIANT_GPU_PASSTHROUGH)
-+      : panvk_shader_hw_variant(cmdbuf->state.gfx.vs.shader);
++      : get_hw_vs(cmdbuf);
 +}
 +
  static void
  emit_varying_descs(const struct panvk_cmd_buffer *cmdbuf,
                     struct mali_attribute_packed *descs)
- {
--   const struct panvk_shader_variant *vs =
--      panvk_shader_hw_variant(cmdbuf->state.gfx.vs.shader);
-+   const struct panvk_shader_variant *vs = raster_vs_variant(cmdbuf, false);
-    const struct panvk_shader_variant *fs =
-       panvk_shader_only_variant(get_fs(cmdbuf));
- 
-@@ -754,8 +766,7 @@ static VkResult
- update_tls(struct panvk_cmd_buffer *cmdbuf)
- {
-    struct panvk_tls_state *state = &cmdbuf->state.tls;
--   const struct panvk_shader_variant *vs =
--      panvk_shader_hw_variant(cmdbuf->state.gfx.vs.shader);
-+   const struct panvk_shader_variant *vs = raster_vs_variant(cmdbuf, false);
-    const struct panvk_shader_variant *fs =
-       panvk_shader_only_variant(get_fs(cmdbuf));
-    struct cs_builder *b =
-@@ -1037,8 +1048,7 @@ prepare_tiler_primitive_size(struct panvk_cmd_buffer *cmdbuf,
-     */
- #if PAN_ARCH < 13
-    case MESA_PRIM_POINTS: {
--      const struct panvk_shader_variant *vs =
--         panvk_shader_hw_variant(cmdbuf->state.gfx.vs.shader);
-+      const struct panvk_shader_variant *vs = raster_vs_variant(cmdbuf, false);
- 
-       if (vs->info.vs.writes_point_size)
-          return;
-@@ -2757,8 +2767,7 @@ static void
- set_tiler_idvs_flags(struct cs_builder *b, struct panvk_cmd_buffer *cmdbuf,
-                      const struct panvk_draw_info *draw)
- {
--   const struct panvk_shader_variant *vs =
--      panvk_shader_hw_variant(cmdbuf->state.gfx.vs.shader);
-+   const struct panvk_shader_variant *vs = raster_vs_variant(cmdbuf, false);
-    const struct panvk_shader_variant *fs =
-       panvk_shader_only_variant(get_fs(cmdbuf));
-    const struct vk_dynamic_graphics_state *dyns =
-@@ -2840,10 +2849,8 @@ static VkResult
+@@ -3119,10 +3131,8 @@ static VkResult
  prepare_draw(struct panvk_cmd_buffer *cmdbuf,
               const struct panvk_draw_info *draw)
  {
--   const struct panvk_shader_variant *vs = draw->gpu_prerast_generated
+-   const struct panvk_shader_variant *hw_vs = draw->gpu_prerast_generated
 -      ? panvk_shader_gpu_prerast_variant(cmdbuf->state.gfx.vs.shader,
 -                                         PANVK_VS_VARIANT_GPU_PASSTHROUGH)
--      : panvk_shader_hw_variant(cmdbuf->state.gfx.vs.shader);
-+   const struct panvk_shader_variant *vs =
+-      : get_hw_vs(cmdbuf);
++   const struct panvk_shader_variant *hw_vs =
 +      raster_vs_variant(cmdbuf, draw->gpu_prerast_generated);
     const struct panvk_shader_variant *fs =
        panvk_shader_only_variant(get_fs(cmdbuf));
-    ASSERTED bool idvs = vs->info.vs.idvs;
-@@ -3299,10 +3306,8 @@ launch_indirect_draw(struct panvk_cmd_buffer *cmdbuf,
+    ASSERTED bool idvs = hw_vs->info.vs.idvs;
+@@ -3791,9 +3801,7 @@ launch_indirect_draw(struct panvk_cmd_buffer *cmdbuf,
  {
     const struct cs_tracing_ctx *tracing_ctx =
        &cmdbuf->state.cs[PANVK_SUBQUEUE_VERTEX_TILER].tracing;
 -   const struct panvk_shader_variant *vs = draw->gpu_prerast_generated
 -      ? panvk_shader_gpu_prerast_variant(cmdbuf->state.gfx.vs.shader,
 -                                         PANVK_VS_VARIANT_GPU_PASSTHROUGH)
--      : panvk_shader_hw_variant(cmdbuf->state.gfx.vs.shader);
+-      : get_hw_vs(cmdbuf);
 +   const struct panvk_shader_variant *vs =
 +      raster_vs_variant(cmdbuf, draw->gpu_prerast_generated);
     struct cs_builder *b =
        panvk_get_cs_builder(cmdbuf, PANVK_SUBQUEUE_VERTEX_TILER);
- 
-@@ -3505,10 +3510,11 @@ gpu_prerast_release_arena(struct panvk_cmd_buffer *cmdbuf, uint64_t arena)
+@@ -3997,10 +4005,11 @@ gpu_prerast_release_arena(struct panvk_cmd_buffer *cmdbuf, uint64_t arena)
  }
- 
+
  static void
 -gpu_prerast_launch_cs(struct panvk_cmd_buffer *cmdbuf,
 -                      const struct panvk_shader_variant *cs,
@@ -168,20 +132,20 @@ index 07bad5f29eb..d33bee77f7e 100644
  {
     /* Same TLS pointer copy as cmd_dispatch(): the global TLS descriptor is
      * only filled at EndCommandBuffer, so copy its pointer on the GPU.
-@@ -3527,14 +3533,171 @@ gpu_prerast_launch_cs(struct panvk_cmd_buffer *cmdbuf,
+@@ -4019,14 +4028,141 @@ gpu_prerast_launch_cs(struct panvk_cmd_buffer *cmdbuf,
     compute_state_set_dirty(cmdbuf, DESC_STATE);
     compute_state_set_dirty(cmdbuf, PUSH_UNIFORMS);
- 
+
 -   panvk_per_arch(cmd_dispatch_shader)(cmdbuf, cs, &cmdbuf->state.gfx.vs.desc,
 -                                       push_uniforms, tsd, info);
 +   panvk_per_arch(cmd_dispatch_shader)(cmdbuf, cs, desc, push_uniforms, tsd,
 +                                       info);
- 
+
     compute_state_set_dirty(cmdbuf, CS);
     compute_state_set_dirty(cmdbuf, DESC_STATE);
     compute_state_set_dirty(cmdbuf, PUSH_UNIFORMS);
  }
- 
+
 +static void
 +gpu_prerast_launch_cs(struct panvk_cmd_buffer *cmdbuf,
 +                      const struct panvk_shader_variant *cs,
@@ -190,37 +154,6 @@ index 07bad5f29eb..d33bee77f7e 100644
 +{
 +   gpu_prerast_launch_cs_desc(cmdbuf, cs, &cmdbuf->state.gfx.vs.desc,
 +                              push_uniforms, tsd, info);
-+}
-+
-+static VkResult
-+prepare_gs_desc(struct panvk_cmd_buffer *cmdbuf, const struct panvk_shader *gs)
-+{
-+   const struct panvk_shader_desc_info *info = &gs->desc_info;
-+   struct panvk_shader_desc_state *gs_desc = &cmdbuf->state.gfx.gs.desc;
-+   struct panvk_descriptor_state *desc_state = &cmdbuf->state.gfx.desc_state;
-+   const uint32_t desc_count = info->dyn_bufs.count + 1;
-+   VkResult result = panvk_per_arch(cmd_prepare_push_descs)(
-+      cmdbuf, desc_state, info->used_set_mask);
-+   if (result != VK_SUCCESS)
-+      return result;
-+   struct pan_ptr driver_set = panvk_cmd_alloc_dev_mem(
-+      cmdbuf, desc, desc_count * PANVK_DESCRIPTOR_SIZE, PANVK_DESCRIPTOR_SIZE);
-+   struct panvk_opaque_desc *descs = driver_set.cpu;
-+
-+   if (!driver_set.gpu)
-+      return VK_ERROR_OUT_OF_DEVICE_MEMORY;
-+
-+   pan_cast_and_pack(&descs[0], SAMPLER, cfg) {
-+      cfg.clamp_integer_array_indices = false;
-+   }
-+   panvk_per_arch(cmd_fill_dyn_bufs)(desc_state, info,
-+                                     (struct mali_buffer_packed *)(&descs[1]));
-+
-+   gs_desc->driver_set.dev_addr = driver_set.gpu;
-+   gs_desc->driver_set.size = desc_count * PANVK_DESCRIPTOR_SIZE;
-+
-+   return panvk_per_arch(cmd_prepare_shader_res_table)(cmdbuf, desc_state, info,
-+                                                       gs_desc, 1);
 +}
 +
 +static bool
@@ -246,7 +179,8 @@ index 07bad5f29eb..d33bee77f7e 100644
 +   const uint64_t gs_draw = arena + PANVK_GPU_PRERAST_GS_DRAW_OFFSET;
 +   const uint64_t gs_dispatch = arena + PANVK_GPU_PRERAST_GS_DISPATCH_OFFSET;
 +
-+   if (prepare_gs_desc(cmdbuf, gs) != VK_SUCCESS)
++   if (prepare_poly_shader_desc(cmdbuf, gs, &cmdbuf->state.gfx.gs.desc) !=
++       VK_SUCCESS)
 +      return false;
 +
 +   struct pan_compute_dim dim = {source->vertex.count, source->instance.count,
@@ -342,7 +276,7 @@ index 07bad5f29eb..d33bee77f7e 100644
  static bool
  gpu_prerast_draw(struct panvk_cmd_buffer *cmdbuf,
                   const struct panvk_draw_info *source)
-@@ -3569,8 +3732,10 @@ gpu_prerast_draw(struct panvk_cmd_buffer *cmdbuf,
+@@ -4061,8 +4197,10 @@ gpu_prerast_draw(struct panvk_cmd_buffer *cmdbuf,
     uint64_t generated_draw = arena + PANVK_GPU_PRERAST_DRAW_OFFSET;
     uint64_t poly_indices = arena + PANVK_GPU_PRERAST_POLY_INDEX_OFFSET;
     uint64_t poly_draw = arena + PANVK_GPU_PRERAST_POLY_DRAW_OFFSET;
@@ -354,10 +288,10 @@ index 07bad5f29eb..d33bee77f7e 100644
     struct cs_builder *compute =
        panvk_get_cs_builder(cmdbuf, PANVK_SUBQUEUE_COMPUTE);
     struct cs_index addr = cs_scratch_reg64(compute, 0);
-@@ -3756,6 +3921,12 @@ gpu_prerast_draw(struct panvk_cmd_buffer *cmdbuf,
+@@ -4248,6 +4386,12 @@ gpu_prerast_draw(struct panvk_cmd_buffer *cmdbuf,
        gpu_prerast_launch_cs(cmdbuf, polygon, poly_push.gpu, tsd, &dispatch);
     }
- 
+
 +   if (gs && !gpu_prerast_gs_run(cmdbuf, source, arena, records, indices)) {
 +      gpu_prerast_wait_compute(cmdbuf);
 +      gpu_prerast_release_arena(cmdbuf, arena);
@@ -365,9 +299,9 @@ index 07bad5f29eb..d33bee77f7e 100644
 +   }
 +
     gpu_prerast_wait_compute(cmdbuf);
- 
+
     struct panvk_draw_info generated = *source;
-@@ -3785,6 +3956,29 @@ gpu_prerast_draw(struct panvk_cmd_buffer *cmdbuf,
+@@ -4277,5 +4421,28 @@ gpu_prerast_draw(struct panvk_cmd_buffer *cmdbuf,
        generated.instance.base = 0;
        generated.instance.count = 1;
        generated.indirect.buffer_dev_addr = poly_draw;
@@ -396,26 +330,26 @@ index 07bad5f29eb..d33bee77f7e 100644
 +         arena + PANVK_GPU_PRERAST_GS_RECORD_OFFSET;
     }
      generated.gpu_prerast_generated = true;
- 
-@@ -3800,16 +3994,26 @@ gpu_prerast_draw(struct panvk_cmd_buffer *cmdbuf,
- static void
+@@ -4292,10 +4459,8 @@ static void
  panvk_cmd_draw(struct panvk_cmd_buffer *cmdbuf, struct panvk_draw_info draw)
  {
+    struct panvk_device *dev = to_panvk_device(cmdbuf->vk.base.device);
 -   const struct panvk_shader_variant *vs = draw.gpu_prerast_generated
 -      ? panvk_shader_gpu_prerast_variant(cmdbuf->state.gfx.vs.shader,
 -                                         PANVK_VS_VARIANT_GPU_PASSTHROUGH)
--      : panvk_shader_hw_variant(cmdbuf->state.gfx.vs.shader);
+-      : get_hw_vs(cmdbuf);
 +   const struct panvk_shader_variant *vs =
 +      raster_vs_variant(cmdbuf, draw.gpu_prerast_generated);
     VkResult result;
- 
-    /* If there's no vertex shader, we can skip the draw. */
+
+    /* If there's no hardware vertex shader, then nothing is going to generate
+@@ -4305,6 +4470,18 @@ panvk_cmd_draw(struct panvk_cmd_buffer *cmdbuf, struct panvk_draw_info draw)
     if (!panvk_priv_mem_check_alloc(vs->spd))
        return;
- 
-+   if (cmdbuf->state.gfx.gs.shader && !draw.gpu_prerast_generated &&
-+       draw.indirect.buffer_dev_addr && draw.indirect.draw_count > 1 &&
-+       !draw.indirect.count_buffer_dev_addr) {
+
++   if (PAN_ARCH == 11 && cmdbuf->state.gfx.gs.shader &&
++       !draw.gpu_prerast_generated && draw.indirect.buffer_dev_addr &&
++       draw.indirect.draw_count > 1 && !draw.indirect.count_buffer_dev_addr) {
 +      struct panvk_draw_info one = draw;
 +      one.indirect.draw_count = 1;
 +      for (uint32_t i = 0; i < draw.indirect.draw_count; i++) {
@@ -428,57 +362,49 @@ index 07bad5f29eb..d33bee77f7e 100644
     /* Needs to be done before get_fs() is called because it depends on
      * fs.required being initialized. */
     cmdbuf->state.gfx.fs.required =
-@@ -3833,7 +4037,8 @@ panvk_cmd_draw(struct panvk_cmd_buffer *cmdbuf, struct panvk_draw_info draw)
+@@ -4335,9 +4512,11 @@ panvk_cmd_draw(struct panvk_cmd_buffer *cmdbuf, struct panvk_draw_info draw)
     if (result != VK_SUCCESS)
        return;
- 
+
+-   result = prepare_poly(cmdbuf, &draw);
+-   if (result != VK_SUCCESS)
+-      return;
++   if (PAN_ARCH != 11) {
++      result = prepare_poly(cmdbuf, &draw);
++      if (result != VK_SUCCESS)
++         return;
++   }
+
+    result = prepare_blend(cmdbuf);
+    if (result != VK_SUCCESS)
+@@ -4345,7 +4524,9 @@ panvk_cmd_draw(struct panvk_cmd_buffer *cmdbuf, struct panvk_draw_info draw)
+
+    panvk_per_arch(cmd_prepare_draw_sysvals)(cmdbuf, &draw, fs);
+
 -   if (!draw.gpu_prerast_generated && gpu_prerast_draw(cmdbuf, &draw))
 +   if (!draw.gpu_prerast_generated &&
-+       (gpu_prerast_draw(cmdbuf, &draw) || cmdbuf->state.gfx.gs.shader))
++       (gpu_prerast_draw(cmdbuf, &draw) ||
++        (PAN_ARCH == 11 && cmdbuf->state.gfx.gs.shader)))
        return;
- 
+
     /* For indirect draws, we need to patch the descriptors we just emitted */
-diff --git a/src/panfrost/vulkan/panvk_cmd_draw.h b/src/panfrost/vulkan/panvk_cmd_draw.h
-index 9c6dface42e..decd078c366 100644
---- a/src/panfrost/vulkan/panvk_cmd_draw.h
-+++ b/src/panfrost/vulkan/panvk_cmd_draw.h
-@@ -200,6 +200,13 @@ struct panvk_cmd_graphics_state {
- #endif
-    } vs;
- 
-+#if PAN_ARCH >= 10
-+   struct {
-+      const struct panvk_shader *shader;
-+      struct panvk_shader_desc_state desc;
-+   } gs;
-+#endif
-+
-    struct {
-       struct panvk_attrib_buf bufs[MAX_VBS];
-       unsigned count;
-diff --git a/src/panfrost/vulkan/panvk_cmd_meta.h b/src/panfrost/vulkan/panvk_cmd_meta.h
-index a896f7df665..3018e105348 100644
---- a/src/panfrost/vulkan/panvk_cmd_meta.h
-+++ b/src/panfrost/vulkan/panvk_cmd_meta.h
-@@ -62,6 +62,10 @@ struct panvk_cmd_meta_graphics_save_ctx {
-       struct panvk_shader_desc_state desc;
-    } vs;
- 
-+#if PAN_ARCH >= 10
-+   const struct panvk_shader *gs;
-+#endif
-+
-    struct panvk_occlusion_query_state occlusion_query;
-    bool cond_render_enabled;
-    bool cond_render_inherited;
+@@ -4355,7 +4536,7 @@ panvk_cmd_draw(struct panvk_cmd_buffer *cmdbuf, struct panvk_draw_info draw)
+    const struct panvk_shader *gs = cmdbuf->state.gfx.gs.shader;
+    assert(cmdbuf->state.gfx.tcs.shader == NULL);
+
+-   if (gs) {
++   if (PAN_ARCH != 11 && gs) {
+       /* The polygon pipeline requires restarts to be unrolled first */
+       if (draw.index.restart_enable)
+          draw = unroll_restart(cmdbuf, draw);
 diff --git a/src/panfrost/vulkan/panvk_gpu_prerast.h b/src/panfrost/vulkan/panvk_gpu_prerast.h
-index cdb68416c80..a5c67b1ee5a 100644
+index cdb68416c80f55d264cec649ef73815431952cd8..a5c67b1ee5a2023c14df92d54392922a099f51e8 100644
 --- a/src/panfrost/vulkan/panvk_gpu_prerast.h
 +++ b/src/panfrost/vulkan/panvk_gpu_prerast.h
 @@ -12,15 +12,24 @@
  #include "util/macros.h"
  #include "vulkan/vulkan_core.h"
- 
+
 -#define PANVK_GPU_PRERAST_ABI_VERSION 2
 +#define PANVK_GPU_PRERAST_ABI_VERSION 3
  #define PANVK_GPU_PRERAST_MAX_EXECUTION_BYTES (256ull * 1024 * 1024)
@@ -505,7 +431,7 @@ index cdb68416c80..a5c67b1ee5a 100644
 @@ -96,8 +105,22 @@ struct panvk_gpu_prerast_io {
     struct pan_varying_layout varyings;
  };
- 
+
 +struct panvk_gpu_prerast_gs_info {
 +   uint64_t outputs_written;
 +   uint32_t record_stride;
@@ -528,7 +454,7 @@ index cdb68416c80..a5c67b1ee5a 100644
 @@ -105,6 +128,41 @@ struct panvk_gpu_prerast_shader {
     bool has_side_effects;
  };
- 
+
 +struct panvk_gpu_prerast_gs_params {
 +   uint64_t vs_records;
 +   uint64_t vs_outputs;
@@ -577,19 +503,18 @@ index cdb68416c80..a5c67b1ee5a 100644
        : 0;
     return MIN2(cap, PANVK_GPU_PRERAST_MAX_INVOCATIONS);
 diff --git a/src/panfrost/vulkan/panvk_instance.c b/src/panfrost/vulkan/panvk_instance.c
-index c0d1b3c2ccd..e20a15a6920 100644
+index 2af6e1bbc94551a1b29010debdd63aa0cebb746c..2d857b1f4b299e34fef638c7751a9baad2b9357d 100644
 --- a/src/panfrost/vulkan/panvk_instance.c
 +++ b/src/panfrost/vulkan/panvk_instance.c
-@@ -63,6 +63,7 @@ static const struct debug_control panvk_debug_options[] = {
+@@ -63,5 +63,6 @@ static const struct debug_control panvk_debug_options[] = {
     {"kbase_diag", PANVK_DEBUG_KBASE_DIAG},
     {"gpu_prerast", PANVK_DEBUG_GPU_PRERAST},
     {"no_bc_emul", PANVK_DEBUG_NO_BC_EMUL},
 +   {"gs", PANVK_DEBUG_GS},
     {NULL, 0},
  };
- 
 diff --git a/src/panfrost/vulkan/panvk_instance.h b/src/panfrost/vulkan/panvk_instance.h
-index 8474961fdf6..267028a9e0c 100644
+index 8474961fdf6b325a2d8047a34adf5c7b3aee3f88..267028a9e0c0ab078bfc93bd35181feef57e0d98 100644
 --- a/src/panfrost/vulkan/panvk_instance.h
 +++ b/src/panfrost/vulkan/panvk_instance.h
 @@ -38,6 +38,7 @@ enum panvk_debug_flags {
@@ -598,82 +523,67 @@ index 8474961fdf6..267028a9e0c 100644
     PANVK_DEBUG_NO_BC_EMUL = 1 << 22,
 +   PANVK_DEBUG_GS = 1 << 23,
  };
- 
+
  extern uint64_t panvk_debug;
 diff --git a/src/panfrost/vulkan/panvk_shader.h b/src/panfrost/vulkan/panvk_shader.h
-index 3610fa3f3bd..cb37c93553e 100644
+index 5f74cb6addd07afd19011389f65df06334631798..85a99389498deca1f0aa380d977d48be02f83510 100644
 --- a/src/panfrost/vulkan/panvk_shader.h
 +++ b/src/panfrost/vulkan/panvk_shader.h
-@@ -458,6 +458,14 @@ enum panvk_vs_variant {
-    PANVK_VS_VARIANTS,
- };
- 
+@@ -502,5 +502,10 @@ enum panvk_gs_variant {
+    /* Pre-GS compute shader */
+    PANVK_GS_VARIANT_PRE,
+
 +#if PAN_ARCH >= 10
-+enum panvk_gs_variant {
 +   PANVK_GS_VARIANT_PASSTHROUGH,
 +   PANVK_GS_VARIANT_KERNEL,
-+   PANVK_GS_VARIANTS,
-+};
 +#endif
 +
- struct panvk_shader {
-    struct vk_shader vk;
- 
-@@ -475,6 +483,10 @@ panvk_shader_num_variants(mesa_shader_stage stage)
+    PANVK_GS_VARIANTS,
+ };
+@@ -545,6 +550,10 @@ static const char *panvk_gs_variant_name[] = {
+    [PANVK_GS_VARIANT_MAIN] = "Main",
+    [PANVK_GS_VARIANT_COUNT] = "Count",
+    [PANVK_GS_VARIANT_PRE] = "Pre-GS",
++#if PAN_ARCH >= 10
++   [PANVK_GS_VARIANT_PASSTHROUGH] = "GS_PASSTHROUGH",
++   [PANVK_GS_VARIANT_KERNEL] = "GS_KERNEL",
++#endif
+ };
+
+ static const char *
+@@ -616,7 +625,11 @@ panvk_rast_gs_variant(const struct panvk_shader *shader)
  {
-    if (stage == MESA_SHADER_VERTEX)
-       return PANVK_VS_VARIANTS;
-+#if PAN_ARCH >= 10
-+   if (stage == MESA_SHADER_GEOMETRY)
-+      return PANVK_GS_VARIANTS;
+    assert(shader);
+    assert(shader->vk.stage == MESA_SHADER_GEOMETRY);
++#if PAN_ARCH == 11
++   return &shader->variants[PANVK_GS_VARIANT_PASSTHROUGH];
++#else
+    return &shader->variants[PANVK_GS_VARIANT_RAST];
 +#endif
- 
-    return 1;
  }
-@@ -500,6 +512,11 @@ panvk_shader_variant_name(const struct panvk_shader *shader,
-       return panvk_vs_shader_variant_name[i];
-    }
- 
-+#if PAN_ARCH >= 10
-+   if (shader->vk.stage == MESA_SHADER_GEOMETRY)
-+      return i == PANVK_GS_VARIANT_KERNEL ? "GS_KERNEL" : "GS_PASSTHROUGH";
-+#endif
-+
-    assert(panvk_shader_num_variants(shader->vk.stage) == 1);
- 
-    return NULL;
+
+ static const struct panvk_shader_variant *
 diff --git a/src/panfrost/vulkan/panvk_vX_cmd_meta.c b/src/panfrost/vulkan/panvk_vX_cmd_meta.c
-index 37c1356e3af..28f2b4ee837 100644
+index 0d779efb1289d030d9c87c861d2453d993e45406..85ce9478fe9ebbce4e4629ec0c2b3d5bfcc5dd4a 100644
 --- a/src/panfrost/vulkan/panvk_vX_cmd_meta.c
 +++ b/src/panfrost/vulkan/panvk_vX_cmd_meta.c
-@@ -179,6 +179,10 @@ meta_gfx_start(struct panvk_cmd_buffer *cmdbuf,
-    save_ctx->vs.shader = cmdbuf->state.gfx.vs.shader;
+@@ -183,6 +183,9 @@ meta_gfx_start(struct panvk_cmd_buffer *cmdbuf,
     save_ctx->vs.desc = cmdbuf->state.gfx.vs.desc;
-    save_ctx->vb0 = cmdbuf->state.gfx.vb.bufs[0];
-+#if PAN_ARCH >= 10
-+   save_ctx->gs = cmdbuf->state.gfx.gs.shader;
+    save_ctx->gs.shader = cmdbuf->state.gfx.gs.shader;
+    save_ctx->gs.desc = cmdbuf->state.gfx.gs.desc;
++#if PAN_ARCH == 11
 +   cmdbuf->state.gfx.gs.shader = NULL;
 +#endif
- 
-    save_ctx->dyn_state.all = cmdbuf->vk.dynamic_graphics_state;
-    save_ctx->dyn_state.vi = cmdbuf->state.gfx.dynamic.vi;
-@@ -245,6 +249,9 @@ meta_gfx_end(struct panvk_cmd_buffer *cmdbuf,
-    cmdbuf->state.gfx.vs.shader = save_ctx->vs.shader;
-    cmdbuf->state.gfx.vs.desc = save_ctx->vs.desc;
-    cmdbuf->state.gfx.vb.bufs[0] = save_ctx->vb0;
-+#if PAN_ARCH >= 10
-+   cmdbuf->state.gfx.gs.shader = save_ctx->gs;
-+#endif
- 
- #if PAN_ARCH < 9
-    cmdbuf->state.gfx.vs.attribs = 0;
+    save_ctx->tes.shader = cmdbuf->state.gfx.tes.shader;
+    save_ctx->tes.desc = cmdbuf->state.gfx.tes.desc;
+    save_ctx->tcs.shader = cmdbuf->state.gfx.tcs.shader;
 diff --git a/src/panfrost/vulkan/panvk_vX_device.c b/src/panfrost/vulkan/panvk_vX_device.c
-index d1df4297f6d..75a92e3dbd6 100644
+index 04983531d0201152fe079d0cf77023ff96ef89da..a91f9c8fc4ecc65cffbceebfce8e7db645dff4f1 100644
 --- a/src/panfrost/vulkan/panvk_vX_device.c
 +++ b/src/panfrost/vulkan/panvk_vX_device.c
 @@ -680,7 +680,8 @@ panvk_per_arch(create_device)(struct panvk_physical_device *physical_device,
     panvk_device_init_mempools(device);
- 
+
  #if PAN_ARCH >= 10
 -   if (PANVK_DEBUG(GPU_PRERAST) || device->vk.enabled_features.fillModeNonSolid) {
 +   if (PANVK_DEBUG(GPU_PRERAST) || device->vk.enabled_features.fillModeNonSolid ||
@@ -681,32 +591,21 @@ index d1df4297f6d..75a92e3dbd6 100644
        device->gpu_prerast_arena = panvk_pool_alloc_mem(
           &device->mempools.rw,
           (struct panvk_pool_alloc_info){
-diff --git a/src/panfrost/vulkan/panvk_vX_nir_lower_descriptors.c b/src/panfrost/vulkan/panvk_vX_nir_lower_descriptors.c
-index a5327ac9978..54c293ecbcd 100644
---- a/src/panfrost/vulkan/panvk_vX_nir_lower_descriptors.c
-+++ b/src/panfrost/vulkan/panvk_vX_nir_lower_descriptors.c
-@@ -1228,6 +1228,7 @@ create_copy_table(nir_shader *nir, struct lower_desc_ctx *ctx)
-       dummy_sampler_idx = desc_info->num_varying_attr_descs;
-       break;
-    case MESA_SHADER_COMPUTE:
-+   case MESA_SHADER_GEOMETRY:
-       dummy_sampler_idx = 0;
-       break;
-    default:
 diff --git a/src/panfrost/vulkan/panvk_vX_physical_device.c b/src/panfrost/vulkan/panvk_vX_physical_device.c
-index a4d7019e359..81b33336141 100644
+index f07a2aaf14350daf3ca7472009f38091694a9017..eea1b7eb536ca31b82e2ad6ddc46779e0d1ca00e 100644
 --- a/src/panfrost/vulkan/panvk_vX_physical_device.c
 +++ b/src/panfrost/vulkan/panvk_vX_physical_device.c
-@@ -315,7 +315,7 @@ panvk_per_arch(get_physical_device_features)(
+@@ -316,7 +316,8 @@ panvk_per_arch(get_physical_device_features)(
        .fullDrawIndexUint32 = true,
        .imageCubeArray = true,
        .independentBlend = true,
--      .geometryShader = false,
-+      .geometryShader = PAN_ARCH >= 10 && PANVK_DEBUG(GS),
+-      .geometryShader = instance->drirc.misc.enable_gs_xfb,
++      .geometryShader = PAN_ARCH == 11 ? PANVK_DEBUG(GS) :
++                                        instance->drirc.misc.enable_gs_xfb,
        .tessellationShader = false,
        .sampleRateShading = true,
        .dualSrcBlend = true,
-@@ -955,12 +955,11 @@ panvk_per_arch(get_physical_device_properties)(
+@@ -963,12 +964,11 @@ panvk_per_arch(get_physical_device_properties)(
        .maxTessellationControlTotalOutputComponents = 0,
        .maxTessellationEvaluationInputComponents = 0,
        .maxTessellationEvaluationOutputComponents = 0,
@@ -725,10 +624,10 @@ index a4d7019e359..81b33336141 100644
        .maxFragmentInputComponents = 128,
        /* 8 render targets. */
 diff --git a/src/panfrost/vulkan/panvk_vX_shader.c b/src/panfrost/vulkan/panvk_vX_shader.c
-index 4da671a62b8..ef935b3d4a1 100644
+index 79a8359ba4212ba1101822d1c825b60fc2ad11ad..f6ed9bb3a964a345d22a0cd1eea7e038bd3cb875 100644
 --- a/src/panfrost/vulkan/panvk_vX_shader.c
 +++ b/src/panfrost/vulkan/panvk_vX_shader.c
-@@ -1198,6 +1198,560 @@ panvk_gpu_prerast_polygon_nir(const nir_shader_compiler_options *options,
+@@ -1291,6 +1291,560 @@ panvk_gpu_prerast_polygon_nir(const nir_shader_compiler_options *options,
     return b.shader;
  }
  #undef PRERAST_PARAM
@@ -1287,17 +1186,18 @@ index 4da671a62b8..ef935b3d4a1 100644
 +}
 +#undef GS_PARAM
  #endif
- 
+
  static void
-@@ -2156,6 +2710,7 @@ panvk_compile_shader(struct panvk_device *dev,
-       /* Lowered/passthrough variants only exist on the gpu_prerast path. */
+@@ -2295,6 +2849,8 @@ panvk_compile_shader(struct panvk_device *dev,
+       struct panvk_gpu_prerast_out_types out_types = {0};
        const bool want_prerast =
           PANVK_DEBUG(GPU_PRERAST) ||
-+         (info->next_stage_mask & VK_SHADER_STAGE_GEOMETRY_BIT) ||
++         (PAN_ARCH == 11 &&
++          (info->next_stage_mask & VK_SHADER_STAGE_GEOMETRY_BIT)) ||
           (state && state->rs &&
            state->rs->polygon_mode != VK_POLYGON_MODE_FILL);
-       const enum panvk_vs_variant last_variant =
-@@ -2253,8 +2808,10 @@ panvk_compile_shader(struct panvk_device *dev,
+ #endif
+@@ -2393,8 +2949,10 @@ panvk_compile_shader(struct panvk_device *dev,
                  */
                 shader->gpu_prerast.io.outputs_written =
                    nir->info.outputs_written;
@@ -1310,11 +1210,21 @@ index 4da671a62b8..ef935b3d4a1 100644
                 nir_shader_intrinsics_pass(nir,
                                            panvk_gpu_prerast_collect_out_type,
                                            nir_metadata_all, &out_types);
-@@ -2341,6 +2898,75 @@ panvk_compile_shader(struct panvk_device *dev,
+@@ -2494,6 +3052,7 @@ panvk_compile_shader(struct panvk_device *dev,
        break;
     }
- 
-+#if PAN_ARCH >= 10
+
++#if PAN_ARCH != 11
+    case MESA_SHADER_GEOMETRY: {
+       /* TODO: Multiview */
+       assert(inputs.view_mask == 0);
+@@ -2583,6 +3142,76 @@ panvk_compile_shader(struct panvk_device *dev,
+
+       break;
+    }
++#endif
++
++#if PAN_ARCH == 11
 +   case MESA_SHADER_GEOMETRY: {
 +      struct panvk_gpu_prerast_gs_info *gs = &shader->gpu_prerast.gs;
 +      struct panvk_gpu_prerast_out_types out_types = {0};
@@ -1324,7 +1234,7 @@ index 4da671a62b8..ef935b3d4a1 100644
 +      shader->gpu_prerast.has_side_effects = nir->info.writes_memory;
 +
 +      panvk_lower_nir(dev, nir, info->set_layout_count, info->set_layouts,
-+                      info->robustness, state, &shader->desc_info, false);
++                      info->robustness, state, &shader->desc_info);
 +      nir_assign_io_var_locations(nir, nir_var_shader_out);
 +      panvk_lower_nir_io(nir);
 +      NIR_PASS(_, nir, nir_opt_constant_folding);
@@ -1347,10 +1257,10 @@ index 4da671a62b8..ef935b3d4a1 100644
 +         info->nir->options, gs, &out_types);
 +      struct panvk_shader_desc_info pt_desc_info = {0};
 +      panvk_lower_nir(dev, pt_nir, info->set_layout_count, info->set_layouts,
-+                      info->robustness, state, &pt_desc_info, false);
++                      info->robustness, state, &pt_desc_info);
 +      NIR_PASS(_, pt_nir, nir_opt_constant_folding);
 +      struct pan_varying_layout pt_layout;
-+      pan_varying_collect_formats(&pt_layout, pt_nir, inputs.arch);
++      pan_varying_collect_formats(&pt_layout, pt_nir, inputs.arch, false);
 +      pan_build_varying_layout_compact(&pt_layout, pt_nir, inputs.arch);
 +      struct pan_compile_inputs pt_inputs = inputs;
 +      pt_inputs.varying_layout = &pt_layout;
@@ -1382,28 +1292,18 @@ index 4da671a62b8..ef935b3d4a1 100644
 +      break;
 +   }
 +#endif
-+
+
     case MESA_SHADER_FRAGMENT: {
        struct panvk_shader_variant *variant =
-          (struct panvk_shader_variant *)panvk_shader_only_variant(shader);
-@@ -3370,6 +3996,20 @@ panvk_cmd_bind_shader(struct panvk_cmd_buffer *cmd, const mesa_shader_stage stag
-          gfx_state_set_dirty(cmd, FS_PUSH_UNIFORMS);
-       }
-       break;
-+#if PAN_ARCH >= 10
-+   case MESA_SHADER_GEOMETRY:
-+      if (cmd->state.gfx.gs.shader != shader) {
-+         cmd->state.gfx.gs.shader = shader;
+@@ -3614,6 +4243,11 @@ panvk_cmd_bind_shader(struct panvk_cmd_buffer *cmd, const mesa_shader_stage stag
+          cmd->state.gfx.gs.shader = shader;
+          gfx_state_set_dirty(cmd, GS);
+          gfx_state_set_dirty(cmd, GS_PUSH_UNIFORMS);
++#if PAN_ARCH == 11
 +         gfx_state_set_dirty(cmd, VS);
 +         gfx_state_set_dirty(cmd, VS_PUSH_UNIFORMS);
 +         gfx_state_set_dirty(cmd, FS);
-+      }
-+      break;
 +#endif
-+   case MESA_SHADER_TESS_CTRL:
-+   case MESA_SHADER_TESS_EVAL:
-+      assert(shader == NULL);
-+      break;
-    default:
-       assert(!"Unsupported stage");
+       }
        break;
+    case MESA_SHADER_FRAGMENT:

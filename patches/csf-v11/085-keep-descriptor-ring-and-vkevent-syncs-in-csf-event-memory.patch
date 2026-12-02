@@ -7,18 +7,21 @@ Purpose: Move the render descriptor ringbuf sync and VkEvent sync words into CSF
 Source/Reference: local, work/mesa-event-memory dx-event-memory a2aac42d5fb
 Tested GPU: Mali-G615 MC6 (0xb8a31030, PAN_ARCH 11)
 Tested Kbase UAPI: 1.21
-Mesa base range: 5a07217f034b3e50d8c7c7794f97a2df1742613b
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Dependencies: csf-v11/084
 Validation test: host tests/csf-event-memory-layout.c reads the worktree sources (ringbuf sync @192 in a 256-byte syncobjs BO, no overlap, VkEvent per-subqueue with the rw_nc fallback, out-of-line pan_kmod_cs_event_signal, kbase dispatches KBASE_IOCTL_CS_EVENT_SIGNAL nr 44, panfrost/panthor leave the op NULL); NDK r30 aarch64 objects kbase_kmod.c.o pan_kmod.c.o panvk_v11 event/gpu_queue/cmd_draw built in /tmp/panvk-085-android, event object references pan_kmod_cs_event_signal; no device CTS
 
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 diff --git a/src/panfrost/lib/kmod/kbase_kmod.c b/src/panfrost/lib/kmod/kbase_kmod.c
-index fd56f145478..66eafbd2a38 100644
+index e917c19aa304f0b3f67d5a6a7102731ed5e89d87..245eeff20804912f6db55d7a9353f5032bfcab6f 100644
 --- a/src/panfrost/lib/kmod/kbase_kmod.c
 +++ b/src/panfrost/lib/kmod/kbase_kmod.c
 @@ -1958,6 +1958,23 @@ kbase_kmod_bo_wait(struct pan_kmod_bo *bo, int64_t timeout_ns,
     return true;
  }
- 
+
 +/* KBASE_IOCTL_CS_EVENT_SIGNAL is _IO (mali_kbase_ioctl.h, same as
 + * kbase_csf_uapi.h:302) and carries no payload, so it cannot go through
 + * pan_kmod_ioctl(). The kernel re-walks CSF event memory and resumes any
@@ -48,13 +51,13 @@ index fd56f145478..66eafbd2a38 100644
     .bo_make_evictable      = kbase_kmod_bo_make_evictable,
     .bo_make_unevictable    = kbase_kmod_bo_make_unevictable,
 diff --git a/src/panfrost/lib/kmod/pan_kmod.c b/src/panfrost/lib/kmod/pan_kmod.c
-index 1e6ca23c833..277df8cf637 100644
+index db6d9b494a87fb918ae1a262049e77a4ff0cee6a..e82f05468243051d26006e0e2f6dc97d9d74dc8a 100644
 --- a/src/panfrost/lib/kmod/pan_kmod.c
 +++ b/src/panfrost/lib/kmod/pan_kmod.c
 @@ -229,6 +229,15 @@ pan_kmod_flush_bo_map_syncs_locked(struct pan_kmod_dev *dev)
     util_dynarray_clear(&dev->pending_bo_syncs.array);
  }
- 
+
 +int
 +pan_kmod_cs_event_signal(struct pan_kmod_dev *dev)
 +{
@@ -68,13 +71,13 @@ index 1e6ca23c833..277df8cf637 100644
  pan_kmod_flush_bo_map_syncs(struct pan_kmod_dev *dev)
  {
 diff --git a/src/panfrost/lib/kmod/pan_kmod.h b/src/panfrost/lib/kmod/pan_kmod.h
-index cdcaba9c5a2..250750fe710 100644
+index ebe611ea6b413b2e6f33da3b54004f3153048b1a..722bb5e034bbee1a6a2bb739f6e7fc12550bc213 100644
 --- a/src/panfrost/lib/kmod/pan_kmod.h
 +++ b/src/panfrost/lib/kmod/pan_kmod.h
 @@ -506,6 +506,12 @@ struct pan_kmod_ops {
     /* Flush the pending BO map syncs. */
     int (*flush_bo_map_syncs)(struct pan_kmod_dev *dev);
- 
+
 +   /* Tell the kernel a CPU-side CSF event word changed, so a CSG evicted
 +    * while waiting on it gets re-evaluated. Optional: NULL on backends that
 +    * share one CSG and do not need the notification. Returns 0 or -1.
@@ -85,9 +88,9 @@ index cdcaba9c5a2..250750fe710 100644
     bool (*bo_wait)(struct pan_kmod_bo *bo, int64_t timeout_ns,
                     bool for_read_only_access);
 @@ -787,6 +793,15 @@ void pan_kmod_queue_bo_map_sync(struct pan_kmod_bo *bo, uint64_t bo_offset,
- 
+
  void pan_kmod_flush_bo_map_syncs(struct pan_kmod_dev *dev);
- 
+
 +/* Notify the kernel that a CPU write to CSF event memory may have satisfied
 + * a SYNC_WAIT. Returns 0 when the backend has nothing to do or the signal
 + * was delivered, -1 when the backend reports a failure.
@@ -101,12 +104,12 @@ index cdcaba9c5a2..250750fe710 100644
  pan_kmod_set_bo_label(struct pan_kmod_dev *dev, struct pan_kmod_bo *bo, const char *label)
  {
 diff --git a/src/panfrost/vulkan/csf/panvk_cmd_buffer.h b/src/panfrost/vulkan/csf/panvk_cmd_buffer.h
-index 9cb9bdd840b..362058ccc48 100644
+index 47bd9edfbdaefc93acc0846db93049fa1af5611d..5815940eb30a25bb8a0b3285245e87f55a6a8bf3 100644
 --- a/src/panfrost/vulkan/csf/panvk_cmd_buffer.h
 +++ b/src/panfrost/vulkan/csf/panvk_cmd_buffer.h
 @@ -59,13 +59,14 @@ struct panvk_cs_sync64 {
  };
- 
+
  /* The queue syncobjs BO holds a panvk_cs_sync64 per subqueue, then the
 - * panvk_cs_sync32 ready/free handshake of the gpu_prerast tessellation loops.
 - * That BO is CSF event memory on kbase, which kbase needs to re-evaluate the
@@ -120,15 +123,15 @@ index 9cb9bdd840b..362058ccc48 100644
 -#define PANVK_QUEUE_SYNCOBJS_SIZE          192
 +#define PANVK_QUEUE_DESC_RINGBUF_SYNC_OFFSET 192
 +#define PANVK_QUEUE_SYNCOBJS_SIZE          256
- 
+
  enum panvk_kbase_progress_marker {
     PANVK_KBASE_PROGRESS_CMDBUF_START = 0x001,
 diff --git a/src/panfrost/vulkan/csf/panvk_event.h b/src/panfrost/vulkan/csf/panvk_event.h
-index d99eee49893..f58673d1c2c 100644
+index d99eee49893abbcf91f9ba423602c2e3f8ee29f2..f58673d1c2c64ae47291d2056376d1bf379bd42c 100644
 --- a/src/panfrost/vulkan/csf/panvk_event.h
 +++ b/src/panfrost/vulkan/csf/panvk_event.h
-@@ -19,7 +19,10 @@ struct panvk_event {
- 
+@@ -19,6 +19,9 @@ struct panvk_event {
+
     /* v10 is lacking IAND/IOR instructions, which forces us to have one syncobj
      * per-subqueue instead of one syncobj on which subqueues would only
 -    * set/clear their bit. */
@@ -138,26 +141,26 @@ index d99eee49893..f58673d1c2c 100644
 +    * Elsewhere it is a suballocation of the rw_nc pool. */
     struct panvk_priv_mem syncobjs;
  };
- 
+
 diff --git a/src/panfrost/vulkan/csf/panvk_queue.h b/src/panfrost/vulkan/csf/panvk_queue.h
-index 0f2a8e843e2..37e87c2c6cd 100644
+index 8828d0809f428251ceafcaf447343865a1767367..407c67e7e21677646a7554e30d8b66acb373de4b 100644
 --- a/src/panfrost/vulkan/csf/panvk_queue.h
 +++ b/src/panfrost/vulkan/csf/panvk_queue.h
-@@ -107,7 +107,6 @@ struct panvk_subqueue {
+@@ -108,7 +108,6 @@ struct panvk_subqueue {
  };
- 
+
  struct panvk_desc_ringbuf {
 -   struct panvk_priv_mem syncobj;
     struct pan_kmod_bo *bo;
     uint64_t size;
     struct {
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-index 7b40ea4fd06..a01c9eaf863 100644
+index f5fe3583e0a8ceb115cb95c5abbba06007f74d7f..75d546789b1e70420e0dacb3e0294c381d742415 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-@@ -1227,7 +1227,8 @@ calc_render_descs_size(struct panvk_cmd_buffer *cmdbuf)
+@@ -1514,7 +1514,8 @@ calc_render_descs_size(struct panvk_cmd_buffer *cmdbuf)
  }
- 
+
  static void
 -cs_render_desc_ringbuf_reserve(struct cs_builder *b, uint32_t size)
 +cs_render_desc_ringbuf_reserve(struct panvk_cmd_buffer *cmdbuf,
@@ -165,10 +168,10 @@ index 7b40ea4fd06..a01c9eaf863 100644
  {
     /* Make sure we don't allocate more than the ringbuf size. */
     assert(size <= RENDER_DESC_RINGBUF_SIZE);
-@@ -1246,9 +1247,11 @@ cs_render_desc_ringbuf_reserve(struct cs_builder *b, uint32_t size)
+@@ -1533,8 +1534,10 @@ cs_render_desc_ringbuf_reserve(struct cs_builder *b, uint32_t size)
     cs_move32_to(b, sz_reg, size - 1);
     cs_sync32_wait(b, false, MALI_CS_CONDITION_GREATER, sz_reg, ringbuf_sync);
- 
+
 -   /* Decrement the syncobj to reflect the fact we're reserving memory. */
 +   /* Decrement the syncobj to reflect the fact we're reserving memory.
 +    * Same subqueue as the release, but on kbase the word is CSF event
@@ -178,18 +181,18 @@ index 7b40ea4fd06..a01c9eaf863 100644
 +   cs_sync32_add(b, false, panvk_cs_signal_scope(cmdbuf), sz_reg, ringbuf_sync,
                   cs_now());
  }
- 
-@@ -1427,7 +1430,7 @@ get_tiler_desc(struct panvk_cmd_buffer *cmdbuf)
+
+@@ -1714,7 +1717,7 @@ get_tiler_desc(struct panvk_cmd_buffer *cmdbuf)
     if (simul_use) {
        uint32_t descs_sz = calc_render_descs_size(cmdbuf);
- 
+
 -      cs_render_desc_ringbuf_reserve(b, descs_sz);
 +      cs_render_desc_ringbuf_reserve(cmdbuf, b, descs_sz);
- 
+
        /* Reserve ringbuf mem. */
        cs_update_vt_ctx(b) {
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_event.c b/src/panfrost/vulkan/csf/panvk_vX_event.c
-index eaba53d55e9..90da0e827a3 100644
+index eaba53d55e9f87aecf4f3fbc1c29f9e5c56868d1..227f7424517969a175a4e23a8b00b80c76db2cf8 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_event.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_event.c
 @@ -8,9 +8,68 @@
@@ -200,9 +203,9 @@ index eaba53d55e9..90da0e827a3 100644
 +#include "panvk_priv_bo.h"
 +
 +#include "kmod/pan_kmod.h"
- 
+
  #include "vk_log.h"
- 
+
 +static bool
 +panvk_device_uses_kbase(const struct panvk_device *dev)
 +{
@@ -264,7 +267,7 @@ index eaba53d55e9..90da0e827a3 100644
 @@ -28,7 +87,26 @@ panvk_per_arch(CreateEvent)(VkDevice _device,
        .alignment = 64,
     };
- 
+
 -   event->syncobjs = panvk_pool_alloc_mem(&device->mempools.rw_nc, info);
 +#ifdef HAVE_PAN_KMOD_KBASE
 +   if (panvk_device_uses_kbase(device)) {
@@ -296,7 +299,7 @@ index eaba53d55e9..90da0e827a3 100644
 +   /* Reset state. A failed signal here still leaves a valid event; the next
 +    * SetEvent reports it. */
 +   (void)panvk_event_publish(device, event);
- 
+
     *pEvent = panvk_event_to_handle(event);
     return VK_SUCCESS;
 @@ -61,8 +142,30 @@ panvk_per_arch(DestroyEvent)(VkDevice _device, VkEvent _event,
@@ -305,7 +308,7 @@ index eaba53d55e9..90da0e827a3 100644
  {
 +   VK_FROM_HANDLE(panvk_device, device, _device);
     VK_FROM_HANDLE(panvk_event, event, _event);
- 
+
 +#ifdef HAVE_PAN_KMOD_KBASE
 +   /* CSF event memory is not WB_MMAP, so the readback macro would neither
 +    * invalidate nor see a fresh GPU write. Drop the lines first. */
@@ -336,7 +339,7 @@ index eaba53d55e9..90da0e827a3 100644
  {
 +   VK_FROM_HANDLE(panvk_device, device, _device);
     VK_FROM_HANDLE(panvk_event, event, _event);
- 
+
     panvk_priv_mem_write_array(event->syncobjs, 0, struct panvk_cs_sync32,
 @@ -84,6 +188,8 @@ panvk_per_arch(SetEvent)(VkDevice _device, VkEvent _event)
        for (uint32_t i = 0; i < PANVK_SUBQUEUE_COUNT; i++)
@@ -344,7 +347,7 @@ index eaba53d55e9..90da0e827a3 100644
     }
 +   if (!panvk_event_publish(device, event))
 +      return panvk_error(device, VK_ERROR_DEVICE_LOST);
- 
+
     return VK_SUCCESS;
  }
 @@ -91,12 +197,15 @@ panvk_per_arch(SetEvent)(VkDevice _device, VkEvent _event)
@@ -353,30 +356,30 @@ index eaba53d55e9..90da0e827a3 100644
  {
 +   VK_FROM_HANDLE(panvk_device, device, _device);
     VK_FROM_HANDLE(panvk_event, event, _event);
- 
+
     panvk_priv_mem_write_array(event->syncobjs, 0, struct panvk_cs_sync32,
                                PANVK_SUBQUEUE_COUNT, syncobjs) {
        memset(syncobjs, 0, sizeof(*syncobjs) * PANVK_SUBQUEUE_COUNT);
     }
 +   if (!panvk_event_publish(device, event))
 +      return panvk_error(device, VK_ERROR_DEVICE_LOST);
- 
+
     return VK_SUCCESS;
  }
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
-index 27190b7e6fa..837bd30dcfe 100644
+index e966352b24035f4d25073496444c6d179afa4351..ebe7d1b5671e8a2e22cc20a9c749ac62e5186384 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
 @@ -1135,8 +1135,6 @@ finish_render_desc_ringbuf(struct panvk_gpu_queue *queue)
     const bool tracing_enabled = PANVK_DEBUG(TRACE);
     struct panvk_desc_ringbuf *ringbuf = &queue->render_desc_ringbuf;
- 
+
 -   panvk_pool_free_mem(&ringbuf->syncobj);
 -
     if (dev->debug.decode_ctx && ringbuf->addr.dev) {
        pandecode_inject_free(dev->debug.decode_ctx, ringbuf->addr.dev,
                              ringbuf->size);
-@@ -1318,29 +1316,10 @@ ringbuf_mapped:
+@@ -1318,28 +1316,9 @@ ringbuf_mapped:
           pandecode_inject_mmap(dev->debug.decode_ctx,
                                 ringbuf->addr.dev + ringbuf->size,
                                 ringbuf->addr.host, ringbuf->size, NULL);
@@ -403,14 +406,14 @@ index 27190b7e6fa..837bd30dcfe 100644
 -                           sizeof(struct panvk_cs_sync32));
 -#endif
 +    }
- 
+
 +   /* The ringbuf sync lives in the queue syncobjs BO, which is CSF event
 +    * memory on kbase. init_queue() wrote its initial seqno. */
     return VK_SUCCESS;
  }
- 
+
 @@ -1686,8 +1665,8 @@ init_subqueue(struct panvk_gpu_queue *queue, enum panvk_subqueue_id subqueue)
- 
+
           /* Initialize the ringbuf */
           cs_ctx->render.desc_ringbuf = (struct panvk_cs_desc_ringbuf){
 -            .syncobj =
@@ -420,7 +423,7 @@ index 27190b7e6fa..837bd30dcfe 100644
              .ptr = queue->render_desc_ringbuf.addr.dev,
              .pos = 0,
           };
-@@ -1883,6 +1862,14 @@ init_queue(struct panvk_gpu_queue *queue)
+@@ -1885,6 +1864,14 @@ init_queue(struct panvk_gpu_queue *queue)
     static_assert(sizeof(struct panvk_cs_sync64) * PANVK_SUBQUEUE_COUNT <=
                      PANVK_QUEUE_TESS_READY_SYNC_OFFSET,
                   "subqueue syncobjs overlap the tess syncs");
@@ -435,7 +438,7 @@ index 27190b7e6fa..837bd30dcfe 100644
     struct panvk_pool_alloc_info alloc_info = {
        .size = PANVK_QUEUE_SYNCOBJS_SIZE,
        .alignment = 64,
-@@ -1920,6 +1907,12 @@ init_queue(struct panvk_gpu_queue *queue)
+@@ -1922,6 +1909,12 @@ init_queue(struct panvk_gpu_queue *queue)
                          struct panvk_cs_sync32, sync) {
        *sync = (struct panvk_cs_sync32){.seqno = 1};
     }
@@ -445,10 +448,10 @@ index 27190b7e6fa..837bd30dcfe 100644
 +                        struct panvk_cs_sync32, sync) {
 +      *sync = (struct panvk_cs_sync32){.seqno = RENDER_DESC_RINGBUF_SIZE};
 +   }
- 
+
  #ifdef HAVE_PAN_KMOD_KBASE
     if (gpu_queue_uses_kbase(dev)) {
-@@ -1928,7 +1921,7 @@ init_queue(struct panvk_gpu_queue *queue)
+@@ -1930,6 +1923,6 @@ init_queue(struct panvk_gpu_queue *queue)
                                PANVK_QUEUE_TESS_READY_SYNC_OFFSET);
        result = kbase_init_seqnos(queue);
        if (result != VK_SUCCESS)
@@ -456,4 +459,4 @@ index 27190b7e6fa..837bd30dcfe 100644
 +         goto err_cleanup_queue;
     }
  #endif
- 
+

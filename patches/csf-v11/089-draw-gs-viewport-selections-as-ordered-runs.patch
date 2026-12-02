@@ -16,6 +16,10 @@ since its depth clamp lives in the viewport register. Adds a host test
 for the run builder.
 
 Generated-by: LLM
+
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 ---
  src/panfrost/libpan/draw_helper.cl          |   3 +
  src/panfrost/libpan/draw_helper_vp.h        |  54 +++
@@ -30,10 +34,10 @@ Generated-by: LLM
  create mode 100644 src/panfrost/libpan/vp_runs.cl
 
 diff --git a/src/panfrost/libpan/draw_helper.cl b/src/panfrost/libpan/draw_helper.cl
-index 9f5185142da..a0510b628f6 100644
+index 1c2cc81658b042c19ad1604cca43f12d1040587c..b2b41c754516e97564495d84c9d91918de61b454 100644
 --- a/src/panfrost/libpan/draw_helper.cl
 +++ b/src/panfrost/libpan/draw_helper.cl
-@@ -11,7 +11,8 @@
+@@ -11,6 +11,7 @@
  #include "poly/cl/restart.h"
  #include "poly/cl/tessellator.h"
  #include "draw_helper.h"
@@ -41,19 +45,18 @@ index 9f5185142da..a0510b628f6 100644
  #include "tess_draw.h"
  #include "libpan_xfb.h"
  #include "poly/geometry.h"
- 
-@@ -595,6 +596,8 @@ panlib_xfb_byte_count_draw(constant uint32_t *counter, uint32_t counter_offset,
-    draw[2] = 0;
+@@ -596,6 +597,8 @@ panlib_xfb_byte_count_draw(constant uint32_t *counter, uint32_t counter_offset,
     draw[3] = first_instance;
  }
-+
+
 +#include "vp_runs.cl"
- 
++
  #elif PAN_ARCH < 9
- 
+
+ struct panlib_draw_info {
 diff --git a/src/panfrost/libpan/draw_helper_vp.h b/src/panfrost/libpan/draw_helper_vp.h
 new file mode 100644
-index 00000000000..b155e73ca89
+index 0000000000000000000000000000000000000000..b155e73ca89b094a80e88dc0d59785cd9d769933
 --- /dev/null
 +++ b/src/panfrost/libpan/draw_helper_vp.h
 @@ -0,0 +1,54 @@
@@ -113,7 +116,7 @@ index 00000000000..b155e73ca89
 +}
 diff --git a/src/panfrost/libpan/tests/vp_runs.c b/src/panfrost/libpan/tests/vp_runs.c
 new file mode 100644
-index 00000000000..f17c9c78181
+index 0000000000000000000000000000000000000000..f17c9c7818132beb38e82447af5cd785dafbb689
 --- /dev/null
 +++ b/src/panfrost/libpan/tests/vp_runs.c
 @@ -0,0 +1,346 @@
@@ -465,7 +468,7 @@ index 00000000000..f17c9c78181
 +}
 diff --git a/src/panfrost/libpan/vp_runs.cl b/src/panfrost/libpan/vp_runs.cl
 new file mode 100644
-index 00000000000..74753673464
+index 0000000000000000000000000000000000000000..74753673464bdaac3746702107cfd1eaf6522e8a
 --- /dev/null
 +++ b/src/panfrost/libpan/vp_runs.cl
 @@ -0,0 +1,192 @@
@@ -662,21 +665,20 @@ index 00000000000..74753673464
 +}
 +#endif
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-index 0e9bc667b35..2f06e59a365 100644
+index bef3958bad44c1937a2e2a688259ed053c8a69a9..c29ff641a7ec5fc7f244e9c0434b4658f5872ad8 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-@@ -45,7 +45,8 @@
+@@ -45,6 +45,7 @@
  #include "pan_props.h"
  #include "pan_samples.h"
  #include "pan_shader.h"
 +#include "libpan/draw_helper_vp.h"
- 
+
  #include "util/bitscan.h"
  #include "vk_android.h"
- #include "vk_format.h"
-@@ -895,8 +896,8 @@ panvk_full_fb_box(const struct panvk_cmd_buffer *cmdbuf,
+@@ -1182,7 +1183,7 @@ panvk_full_fb_box(const struct panvk_cmd_buffer *cmdbuf,
  }
- 
+
  static void
 -panvk_prerast_depth_union(const struct panvk_cmd_buffer *cmdbuf,
 -                          float *z_min, float *z_max)
@@ -684,9 +686,8 @@ index 0e9bc667b35..2f06e59a365 100644
 +                           unsigned index, float *z_min, float *z_max)
  {
     const struct vk_viewport_state *vp = &cmdbuf->vk.dynamic_graphics_state.vp;
- 
-@@ -908,25 +909,30 @@ panvk_prerast_depth_union(const struct panvk_cmd_buffer *cmdbuf,
- 
+@@ -1195,24 +1196,29 @@ panvk_prerast_depth_union(const struct panvk_cmd_buffer *cmdbuf,
+
     const struct vk_rasterization_state *rs =
        &cmdbuf->vk.dynamic_graphics_state.rs;
 +   float sz, oz;
@@ -704,7 +705,7 @@ index 0e9bc667b35..2f06e59a365 100644
 +{
 +   const struct vk_viewport_state *vp = &cmdbuf->vk.dynamic_graphics_state.vp;
     unsigned n = vp->viewport_count ? vp->viewport_count : 1;
- 
+
     n = MIN2(n, ARRAY_SIZE(vp->viewports));
 -   for (unsigned i = 0; i < n; i++) {
 -      float sz, oz;
@@ -731,11 +732,10 @@ index 0e9bc667b35..2f06e59a365 100644
 +      *z_max = MAX2(*z_max, hi);
     }
  }
- 
-@@ -1035,9 +1041,7 @@ prepare_vp(struct panvk_cmd_buffer *cmdbuf)
+@@ -1322,9 +1328,7 @@ prepare_vp(struct panvk_cmd_buffer *cmdbuf)
              cfg.max_x = CLAMP(maxx, 0, UINT16_MAX);
              cfg.max_y = CLAMP(maxy, 0, UINT16_MAX);
- 
+
 -            panvk_depth_range(&cmdbuf->state.gfx,
 -                              &cmdbuf->vk.dynamic_graphics_state.vp,
 -                              &z_min, &z_max);
@@ -743,7 +743,7 @@ index 0e9bc667b35..2f06e59a365 100644
           }
           cfg.min_depth = z_min;
           cfg.max_depth = z_max;
-@@ -1132,9 +1136,7 @@ prepare_vp(struct panvk_cmd_buffer *cmdbuf)
+@@ -1419,9 +1423,7 @@ prepare_vp(struct panvk_cmd_buffer *cmdbuf)
        if (indexed)
           panvk_prerast_depth_union(cmdbuf, &z_min, &z_max);
        else
@@ -754,8 +754,8 @@ index 0e9bc667b35..2f06e59a365 100644
        cs_move32_to(b, cs_sr_reg32(b, IDVS, LOW_DEPTH_CLAMP), fui(z_min));
        cs_move32_to(b, cs_sr_reg32(b, IDVS, HIGH_DEPTH_CLAMP), fui(z_max));
     }
-@@ -3256,10 +3258,12 @@ launch_draw(struct panvk_cmd_buffer *cmdbuf,
- 
+@@ -3747,10 +3749,12 @@ launch_draw(struct panvk_cmd_buffer *cmdbuf,
+
     cs_update_vt_ctx(b) {
        cs_move32_to(b, cs_sr_reg32(b, IDVS, GLOBAL_ATTRIBUTE_OFFSET), 0);
 -      cs_move32_to(b, cs_sr_reg32(b, IDVS, INDEX_COUNT), draw->vertex.count);
@@ -769,8 +769,8 @@ index 0e9bc667b35..2f06e59a365 100644
        cs_move32_to(b, cs_sr_reg32(b, IDVS, VERTEX_OFFSET), draw->vertex.base);
        /* NIR expects zero-based instance ID, but even if it did have an
         * intrinsic to load the absolute instance ID, we'd want to keep it
-@@ -3625,9 +3629,12 @@ launch_indirect_draw(struct panvk_cmd_buffer *cmdbuf,
- 
+@@ -4116,9 +4120,12 @@ launch_indirect_draw(struct panvk_cmd_buffer *cmdbuf,
+
  static void panvk_cmd_draw(struct panvk_cmd_buffer *cmdbuf,
                             struct panvk_draw_info draw);
 +static void launch_draw(struct panvk_cmd_buffer *cmdbuf,
@@ -780,19 +780,19 @@ index 0e9bc667b35..2f06e59a365 100644
 -   uint64_t arena, enum panvk_gpu_prerast_poly_mode poly_mode);
 +   uint64_t arena, enum panvk_gpu_prerast_poly_mode poly_mode,
 +   const struct panlib_vp_runs_launch_args *vp_launch);
- 
+
  static void
  gpu_prerast_wait_compute(struct panvk_cmd_buffer *cmdbuf)
-@@ -4289,16 +4296,97 @@ gpu_prerast_draw(struct panvk_cmd_buffer *cmdbuf,
+@@ -4747,16 +4754,97 @@ gpu_prerast_draw(struct panvk_cmd_buffer *cmdbuf,
        gpu_prerast_xfb(cmdbuf, source, arena, PANLIB_BARRIER_CSF_SYNC);
- 
+
     gpu_prerast_wait_compute(cmdbuf);
 -   gpu_prerast_draw_generated(cmdbuf, source, arena, poly_mode);
 +   gpu_prerast_draw_generated(cmdbuf, source, arena, poly_mode, NULL);
     gpu_prerast_release_arena(cmdbuf, arena);
     return true;
  }
- 
+
 +/* One IDVS draw per viewport run, in the order the helper emitted them.
 + * The clamp table is walked by subtracting 8 from its address until the
 + * viewport count hits zero: v11 cannot add a shifted index to a base.
@@ -883,10 +883,10 @@ index 0e9bc667b35..2f06e59a365 100644
  {
     const struct panvk_shader *gs = cmdbuf->state.gfx.gs.shader;
     uint64_t indices = arena + PANVK_GPU_PRERAST_INDEX_OFFSET;
-@@ -4359,6 +4447,137 @@ gpu_prerast_draw_generated(struct panvk_cmd_buffer *cmdbuf,
+@@ -4817,6 +4905,137 @@ gpu_prerast_draw_generated(struct panvk_cmd_buffer *cmdbuf,
     }
      generated.gpu_prerast_generated = true;
- 
+
 +#if PAN_ARCH >= 12
 +    /* v12 packs the depth clamp into the viewport register. A run split
 +     * there would change the index buffer and still clamp to viewport 0.
@@ -1021,7 +1021,7 @@ index 0e9bc667b35..2f06e59a365 100644
      gfx_state_set_dirty(cmdbuf, VS);
      gfx_state_set_dirty(cmdbuf, VS_PUSH_UNIFORMS);
      panvk_cmd_draw(cmdbuf, generated);
-@@ -4489,9 +4708,74 @@ gpu_prerast_cond_render_pass(struct panvk_cmd_buffer *cmdbuf,
+@@ -4946,9 +5165,74 @@ gpu_prerast_cond_render_pass(struct panvk_cmd_buffer *cmdbuf,
   * iteration. The vertex/tiler iteration then draws that range. Nothing is
   * dropped: the loop runs until every patch and index is drawn.
   */
@@ -1097,7 +1097,7 @@ index 0e9bc667b35..2f06e59a365 100644
  {
     struct panvk_device *dev = to_panvk_device(cmdbuf->vk.base.device);
     const struct vk_dynamic_graphics_state *dyns =
-@@ -4864,10 +5148,45 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
+@@ -5321,10 +5605,45 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
                 prerast_arena + PANVK_GPU_PRERAST_INDEX_OFFSET,
                 TD(gs_prim_base), PANVK_CSF_BARRIER_WAIT);
           }
@@ -1144,7 +1144,7 @@ index 0e9bc667b35..2f06e59a365 100644
           cmdbuf->state.gfx.vs.shader = vs;
           gfx_state_set_dirty(cmdbuf, VS);
           gfx_state_set_dirty(cmdbuf, VS_PUSH_UNIFORMS);
-@@ -4904,7 +5223,7 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
+@@ -5361,7 +5680,7 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
           cs_if(vt, MALI_CS_CONDITION_NEQUAL, pred) {
              if (nested)
                 gpu_prerast_draw_generated(cmdbuf, &raster, prerast_arena,
@@ -1153,10 +1153,10 @@ index 0e9bc667b35..2f06e59a365 100644
              else
                 panvk_cmd_draw(cmdbuf, raster);
           }
-@@ -5130,7 +5449,14 @@ panvk_cmd_draw(struct panvk_cmd_buffer *cmdbuf, struct panvk_draw_info draw)
-       return;
- 
-    if (!draw.gpu_prerast_generated && draw.prim == MESA_PRIM_PATCHES) {
+@@ -5596,6 +5915,13 @@ panvk_cmd_draw(struct panvk_cmd_buffer *cmdbuf, struct panvk_draw_info draw)
+
+    if (PAN_ARCH == 11 && !draw.gpu_prerast_generated &&
+        draw.prim == MESA_PRIM_PATCHES) {
 -      gpu_prerast_tess(cmdbuf, &draw);
 +      struct panlib_vp_runs_launch_args vp_args;
 +      uint64_t prerast = panvk_priv_mem_dev_addr(
@@ -1168,13 +1168,12 @@ index 0e9bc667b35..2f06e59a365 100644
 +      gpu_prerast_tess(cmdbuf, &draw, vp);
        return;
     }
- 
 diff --git a/src/panfrost/vulkan/panvk_cmd_draw.h b/src/panfrost/vulkan/panvk_cmd_draw.h
-index 5baa459a753..b5438b83ae0 100644
+index a728a70d18229d09362bc79cf5b5651977b3c9d5..d819c7020ebcaf5027510fc499e23a0e29604c3c 100644
 --- a/src/panfrost/vulkan/panvk_cmd_draw.h
 +++ b/src/panfrost/vulkan/panvk_cmd_draw.h
-@@ -522,6 +522,8 @@ struct panvk_draw_info {
- 
+@@ -592,6 +592,8 @@ struct panvk_draw_info {
+
     enum mesa_prim prim;
     bool gpu_prerast_generated;
 +   /* INDEX_COUNT and INDEX_OFFSET were loaded from a GPU run header. */
@@ -1183,17 +1182,15 @@ index 5baa459a753..b5438b83ae0 100644
     bool pstats_counted;
     /* The primitives generated query was updated by the tessellation kernels. */
 diff --git a/src/panfrost/vulkan/panvk_gpu_prerast.h b/src/panfrost/vulkan/panvk_gpu_prerast.h
-index da3b68a0332..1eeeda04553 100644
+index da3b68a0332d1e4363932f4e40fcd34330df4ec1..1eeeda0455337e91f7956a2395b57e73f5fd0b8f 100644
 --- a/src/panfrost/vulkan/panvk_gpu_prerast.h
 +++ b/src/panfrost/vulkan/panvk_gpu_prerast.h
 @@ -15,7 +15,7 @@
  #include "util/macros.h"
  #include "vulkan/vulkan_core.h"
- 
+
 -#define PANVK_GPU_PRERAST_ABI_VERSION 7
 +#define PANVK_GPU_PRERAST_ABI_VERSION 9
  #define PANVK_GPU_PRERAST_MAX_EXECUTION_BYTES (256ull * 1024 * 1024)
  #define PANVK_GPU_PRERAST_VS_REGION_END (32ull * 1024 * 1024)
  #define PANVK_GPU_PRERAST_GS_INDEX_OFFSET PANVK_GPU_PRERAST_VS_REGION_END
--- 
-2.55.0

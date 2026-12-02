@@ -11,9 +11,12 @@ Source/Reference: https://github.com/wonderkast02/panvk-g720-kbase-csf
  (src/panfrost/vulkan/panvk_vX_device.c).
 Tested GPU: Poco X6 Pro / G615.
 Tested Kbase UAPI: CSF 1.21.
-Mesa base range: 27.0.0-devel (pinned 13baeb70c066).
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Dependencies: 006 (helper).
 Validation test: Gate E compute with buffer access.
+
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
 
 diff --git a/src/panfrost/vulkan/panvk_vX_device.c b/src/panfrost/vulkan/panvk_vX_device.c
 --- a/src/panfrost/vulkan/panvk_vX_device.c

@@ -1,0 +1,106 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Vagner Silva <vagner@panvk-kbase-android>
+Date: Tue, 1 Dec 2026 18:10:00 -0300
+Subject: [PATCH] panvk/csf: avoid redundant cmd_get_frame_shaders calls in get_fb_descs
+
+Purpose: Eliminate redundant panvk_per_arch(cmd_get_frame_shaders) calls
+(and their vk_meta_lookup_object + simple_mtx_lock overhead) across
+incremental-rendering passes and layers in get_fb_descs().
+Source/Reference: local profiling on Moto G86 Mali-G615 MC2 (simpleperf)
+Tested GPU: Mali-G615 MC2 (PAN_ARCH=11, Moto G86)
+Tested Kbase UAPI: MT6878 r44 CSF v11
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
+Dependencies: patches/csf-v11/001..242
+Validation test: build-android / apply-patches --profile g615-v11-csf (pending device FPS re-test)
+
+In get_fb_descs(), cmd_get_frame_shaders() does not depend on layer_idx,
+yet it was called inside the per-layer loop for every IR pass. Moreover:
+- PANVK_IR_FIRST_PASS uses the same fb.load as the normal pass with
+  resolve disabled (modes[2] = MALI_PRE_POST_FRAME_SHADER_MODE_NEVER).
+- PANVK_IR_MIDDLE_PASS and PANVK_IR_LAST_PASS (when no resolve shader is
+  active) share the exact same fb.spill.load frame shaders.
+
+Move frame shader resolution outside the layer loop and reuse normal and
+spill frame shaders when equivalent.
+
+---
+diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
+index dcc9ea88b393dd206928f49ea00d9a770d319b75..4ed43f3529e55afd96ed2a61176d7f7adaf979f1 100644
+--- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
+@@ -2233,6 +2233,9 @@ get_fb_descs(struct panvk_cmd_buffer *cmdbuf)
+    if (result != VK_SUCCESS)
+       return result;
+ 
++   const struct pan_fb_frame_shaders normal_frame_shaders =
++      fbd_info.frame_shaders;
++
+ #if PAN_ARCH >= 14
+    const unsigned fb_sz = ALIGN_POT(sizeof(struct panvk_fb_layer_state), 64);
+ #else
+@@ -2283,6 +2286,9 @@ get_fb_descs(struct panvk_cmd_buffer *cmdbuf)
+    struct cs_builder *b = panvk_get_cs_builder(cmdbuf, PANVK_SUBQUEUE_FRAGMENT);
+    invalidate_unselected_crc_rts(b, &fbd_info);
+ 
++   struct pan_fb_frame_shaders ir_spill_frame_shaders = { 0 };
++   bool has_ir_spill_frame_shaders = false;
++
+    for (uint32_t ir_pass = 0; ir_pass < PANVK_IR_PASS_COUNT; ir_pass++) {
+       struct pan_ptr ir_fbds =
+          panvk_cmd_alloc_dev_mem(cmdbuf, desc, fbds_sz, fbds_alignment);
+@@ -2305,22 +2311,44 @@ get_fb_descs(struct panvk_cmd_buffer *cmdbuf)
+ 
+       ir_store = &ir_store_without_crc;
+ #endif
++      fbd_info.load = ir_pass == PANVK_IR_FIRST_PASS
++                         ? &render->fb.load
++                         : &render->fb.spill.load;
++      fbd_info.store = ir_store;
++
++      if (ir_pass == PANVK_IR_FIRST_PASS) {
++         fbd_info.frame_shaders = normal_frame_shaders;
++         fbd_info.frame_shaders.modes[2] = MALI_PRE_POST_FRAME_SHADER_MODE_NEVER;
++         if (fbd_info.frame_shaders.modes[0] ==
++                MALI_PRE_POST_FRAME_SHADER_MODE_NEVER &&
++             fbd_info.frame_shaders.modes[1] ==
++                MALI_PRE_POST_FRAME_SHADER_MODE_NEVER)
++            fbd_info.frame_shaders.dcd_pointer = 0;
++      } else if (ir_pass == PANVK_IR_MIDDLE_PASS ||
++                 normal_frame_shaders.modes[2] ==
++                    MALI_PRE_POST_FRAME_SHADER_MODE_NEVER) {
++         if (!has_ir_spill_frame_shaders) {
++            result = panvk_per_arch(cmd_get_frame_shaders)(
++               cmdbuf, fbd_info.fb, fbd_info.load, NULL,
++               &ir_spill_frame_shaders);
++            if (result != VK_SUCCESS)
++               return result;
++            has_ir_spill_frame_shaders = true;
++         }
++         fbd_info.frame_shaders = ir_spill_frame_shaders;
++      } else {
++         result = panvk_per_arch(cmd_get_frame_shaders)(
++            cmdbuf, fbd_info.fb, fbd_info.load, &render->fb.resolve,
++            &fbd_info.frame_shaders);
++         if (result != VK_SUCCESS)
++            return result;
++      }
++
+       for (uint32_t i = 0; i < enabled_layer_count; i++) {
+          uint32_t layer_idx = multiview ? u_bit_scan(&ir_view_mask_temp) : i;
+ 
+          fbd_info.layer = layer_idx;
+          tiler_ctx = get_tiler_context(cmdbuf, layer_idx);
+-         fbd_info.load = ir_pass == PANVK_IR_FIRST_PASS
+-                            ? &render->fb.load
+-                            : &render->fb.spill.load;
+-         fbd_info.store = ir_store;
+-
+-         VkResult result = panvk_per_arch(cmd_get_frame_shaders)(
+-            cmdbuf, fbd_info.fb, fbd_info.load,
+-            ir_pass == PANVK_IR_LAST_PASS ? &render->fb.resolve : NULL,
+-            &fbd_info.frame_shaders);
+-         if (result != VK_SUCCESS)
+-            return result;
+ 
+          const struct pan_ptr fbd = pan_ptr_offset(ir_fbds, fbd_sz * i);
+          const struct pan_fb_descs fb_descs = {

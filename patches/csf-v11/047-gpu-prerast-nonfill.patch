@@ -6,12 +6,15 @@ Purpose: Use the GPU prerast path for polygon line and point modes; biblioklept
 Source/Reference: local fix, work/mesa bff7a7889fa
 Tested GPU: Mali-G615 MC6 (0xb8a31030, PAN_ARCH 11)
 Tested Kbase UAPI: 1.21
-Mesa base range: 5a07217f034b3e50d8c7c7794f97a2df1742613b
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Dependencies: csf-v11/046
 Validation test: integrated build NINJA_RC=0; geometry smoke 23/23 without PANVK_DEBUG (not isolated per patch)
 
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 diff --git a/src/panfrost/vulkan/csf/panvk_gpu_prerast.c b/src/panfrost/vulkan/csf/panvk_gpu_prerast.c
-index e6d331ae72d..dedd94314d3 100644
+index e6d331ae72d0f3b7bf70c5811dfe09b521b484c0..dedd94314d33945bb73c153cf7d5dea1c71d4bf4 100644
 --- a/src/panfrost/vulkan/csf/panvk_gpu_prerast.c
 +++ b/src/panfrost/vulkan/csf/panvk_gpu_prerast.c
 @@ -77,7 +77,7 @@ panvk_per_arch(gpu_prerast_can_lower)(
@@ -24,13 +27,13 @@ index e6d331ae72d..dedd94314d3 100644
          (poly && !shader->polygon_compiled) ||
          (gs && (!gs->gpu_prerast.gs.kernel_compiled ||
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-index 0a60ca173ed..bf45f148686 100644
+index 9588f67dbab879fd39aad9387ba8cdfdca154710..ed1ee0b0b034bb6b7320bd9ab13d2fbc115da7b3 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-@@ -3835,6 +3835,15 @@ gpu_prerast_draw(struct panvk_cmd_buffer *cmdbuf,
+@@ -4300,6 +4300,15 @@ gpu_prerast_draw(struct panvk_cmd_buffer *cmdbuf,
        cs_store32(compute, value, draw_params, 16);
     }
- 
+
 +   /* The polygon kernel fills this in, but it is not run for draws past the
 +    * indirect count. */
 +   if (poly_mode != PANVK_GPU_PRERAST_POLY_NONE) {
@@ -43,37 +46,39 @@ index 0a60ca173ed..bf45f148686 100644
     struct pan_ptr push;
     const struct panvk_shader_variant *lowered = panvk_shader_gpu_prerast_variant(
        shader, PANVK_VS_VARIANT_GPU_LOWERED);
-@@ -4033,7 +4042,10 @@ static bool
+@@ -4497,8 +4506,10 @@ static bool
  gpu_prerast_needed(const struct panvk_cmd_buffer *cmdbuf,
                     const struct panvk_draw_info *draw)
  {
--   return !draw->gpu_prerast_generated && cmdbuf->state.gfx.gs.shader;
+-   return PAN_ARCH == 11 && !draw->gpu_prerast_generated &&
+-          cmdbuf->state.gfx.gs.shader;
 +   return !draw->gpu_prerast_generated &&
-+          (cmdbuf->state.gfx.gs.shader ||
++          ((PAN_ARCH == 11 && cmdbuf->state.gfx.gs.shader) ||
 +           panvk_per_arch(gpu_prerast_poly_mode)(cmdbuf, draw) !=
 +              PANVK_GPU_PRERAST_POLY_NONE);
  }
- 
- /* Returns true if the draw was split into draws that fit the arena. */
+
+ static bool
 diff --git a/src/panfrost/vulkan/panvk_vX_shader.c b/src/panfrost/vulkan/panvk_vX_shader.c
-index 760d0bd0e58..ade8419b26f 100644
+index a8ccfb0cc05fd7510918aefed95e0827409ecad7..229748ec8e3ce27fe86fce8537b16c8883e64278 100644
 --- a/src/panfrost/vulkan/panvk_vX_shader.c
 +++ b/src/panfrost/vulkan/panvk_vX_shader.c
-@@ -2715,11 +2715,15 @@ panvk_compile_shader(struct panvk_device *dev,
-    case MESA_SHADER_VERTEX: {
+@@ -2855,12 +2855,16 @@ panvk_compile_shader(struct panvk_device *dev,
+       STATIC_ASSERT(PANVK_VS_VARIANT_SW == 1);
  #if PAN_ARCH >= 10
-       /* Lowered/passthrough variants only exist on the gpu_prerast path. */
+       struct panvk_gpu_prerast_out_types out_types = {0};
 +      const bool dyn_polygon_mode =
 +         !state || !state->rs ||
 +         BITSET_TEST(state->dynamic, MESA_VK_DYNAMIC_RS_POLYGON_MODE);
        const bool want_prerast =
           PANVK_DEBUG(GPU_PRERAST) ||
-          (info->next_stage_mask & VK_SHADER_STAGE_GEOMETRY_BIT) ||
+          (PAN_ARCH == 11 &&
+           (info->next_stage_mask & VK_SHADER_STAGE_GEOMETRY_BIT)) ||
 -         (state && state->rs &&
 -          state->rs->polygon_mode != VK_POLYGON_MODE_FILL);
 +         (dev->vk.enabled_features.fillModeNonSolid &&
 +          (dyn_polygon_mode ||
 +           state->rs->polygon_mode != VK_POLYGON_MODE_FILL));
+ #endif
        const enum panvk_vs_variant last_variant =
-          want_prerast ? PANVK_VS_VARIANT_GPU_PASSTHROUGH : PANVK_VS_VARIANT_HW;
-       struct panvk_gpu_prerast_out_types out_types = {0};
+ #if PAN_ARCH >= 10

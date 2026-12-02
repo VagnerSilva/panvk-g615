@@ -84,6 +84,9 @@ Use [`tests/README.md`](tests/README.md) for bounded device tests. Existing rele
 
 ## Building
 
+For behavior-preserving Mesa rebases, see the
+[migration guide and validated 2026-11-30 baseline](docs/MESA-MIGRATION.md).
+
 Run the following only in a disposable workspace: `fetch-mesa.sh` can reset its Mesa checkout.
 
 ```sh
@@ -96,8 +99,8 @@ mkdir -p dist/android-g615-v11-csf
 ./scripts/validate-binary.sh --abi android dist/android-g615-v11-csf/libvulkan_panfrost.so
 ```
 
-The Android build enables Mesa's experimental Kraid compiler with
-`-Dpanfrost-rust=true`. In addition to the Android NDK, it requires Meson 1.7+
+Both Android and glibc builds enable Mesa's experimental Kraid compiler with
+`-Dpanfrost-rust=true`. In addition to the Android NDK, the Android build requires Meson 1.7+
 and Rust 1.85+ with the Android target (`rustup target add
 aarch64-linux-android`), a compatible `bindgen` (0.71.1 or newer; Mesa rejects
 0.72.0, 0.73.0, and 0.73.1), and Mesa's Rust dependencies. The cross file
@@ -105,11 +108,11 @@ selects the Android Rust target; Meson uses the NDK C compiler as its linker.
 If an existing build directory was configured before the cross-file change,
 use a new `BDIR` so Meson reads the updated cross file.
 
-On Android G615 builds, Kraid is selected by default. Set
+On Android and glibc G615 builds, Kraid is selected by default. Set
 `PAN_USE_KRAID=0` in the environment of the process loading the driver to opt
 out; `PAN_USE_KRAID=1` (or `all`) explicitly selects Kraid for all shader
 stages. The existing stage selectors (`cs`, `fs`, `vs`, `internal`) remain
-available. Non-Android builds remain opt-in. `KRAID_DEBUG=print` enables shader
+available. `KRAID_DEBUG=print` enables shader
 diagnostics. See
 [`docs/BUILD-POCO-X6-PRO.md`](docs/BUILD-POCO-X6-PRO.md) for build setup and
 [`tests/README.md`](tests/README.md) for device validation.

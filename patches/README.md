@@ -15,6 +15,9 @@ Validation test: ...
 Directories:
 
 - `common/` — upstream-safe fixes, build fixes, logging.
+  Patch 021 replaces Android 017's platform-specific Kraid default with
+  the pinned Mesa all-stage default shared by Android and glibc, retaining
+  `PAN_USE_KRAID=0`, `1`/`all` and stage selectors.
 - `android/` — Bionic/NDK build, Android WSI, gralloc/AHB interop.
 - `kbase-common/` — pan_kmod/Kbase abstraction used by the G615 CSF build.
 - `csf/` — CSF queue/group/register/bind/kick lifecycle (all CSF).
@@ -48,6 +51,29 @@ addition to the G615 product ID. The six replacement patches follow their
 late v11 prerequisites: Kbase/model APIs (235), varying architecture (236),
 EXEC/JIT and ION (237), build/discovery policy (238), XCB symbols (239), and
 the shared draw-chunk instance cap (240).
+
+The rebase to Mesa `651a12d357cefc7ee30f53f6bed0422d51202040` preserves
+the main series through 241: no patch or feature is added or retired.
+In particular, 049 retains its blocking query wait, 207/225 retain the BC
+lazy/raw policy, and 230/232 retain sparse TLS backing and matching TSD strides.
+Adaptations account for upstream shader variants, descriptor helpers, moved
+utrace allocation and the public memory-budget API. Patch 236 preserves the
+original exclusion of compute-lowered variants from varying-layout collection.
+Historical test results in patch headers are not validation of the new base.
+
+### Patch 251: shared software WSI option scope
+
+Patch 246 placed `PANVK_WSI_SW_CACHED` and `PANVK_WSI_SW_DEFER_REPLY` helpers
+inside the Android-only block even though the shared `panvk_wsi_init` calls
+them on glibc. Patch 251 moves only those definitions into the common scope.
+Defaults and runtime selection are unchanged; `PANVK_ANDROID_PRESENT_FENCE`
+remains Android-only. Patch 246 is preserved.
+
+`test_sw_wsi_options_compile_with_and_without_android` preprocesses the
+applied source with and without `VK_USE_PLATFORM_ANDROID_KHR` and compiles
+the resulting option helpers and their callers. The glibc build must also
+run with X11 and Wayland enabled, not `--headless`. Neither this regression
+nor a glibc build validates Android compilation or device presentation.
 
 Patch 241 enables private BO accounting in the default memory budget and
 subtracts a configurable reserve before using 85% of the remaining available

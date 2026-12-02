@@ -15,6 +15,10 @@ uses through primitive_index_override. Run draws have restart off. TES
 already outputs its patch ID and is unchanged. Host test extended.
 
 Generated-by: LLM
+
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 ---
 diff --git a/src/panfrost/libpan/draw_helper_vp.h b/src/panfrost/libpan/draw_helper_vp.h
 --- a/src/panfrost/libpan/draw_helper_vp.h
@@ -81,7 +85,7 @@ diff --git a/src/panfrost/libpan/tests/vp_runs.c b/src/panfrost/libpan/tests/vp_
 +                       8, out, &buf.h, 1, 0, 1, 0xffff);
 +      CHECK(!buf.h.overflow && out[0] == (20 | 0xffffu << 16) && out[1] == 21);
     }
- 
+
     free(rec);
 diff --git a/src/panfrost/libpan/vp_runs.cl b/src/panfrost/libpan/vp_runs.cl
 --- a/src/panfrost/libpan/vp_runs.cl
@@ -121,7 +125,7 @@ diff --git a/src/panfrost/libpan/vp_runs.cl b/src/panfrost/libpan/vp_runs.cl
 +   return vp_emit(out_indices, runs, nidx, nrun, index_cap, run_cap, vp, k,
 +                  vtx);
  }
- 
+
  /* instances > 1 repeats the index list once per instance, instance k reading
 @@ -110,7 +123,8 @@
                   uint32_t index_capacity, uint32_t run_capacity,
@@ -141,13 +145,13 @@ diff --git a/src/panfrost/libpan/vp_runs.cl b/src/panfrost/libpan/vp_runs.cl
 +    * prim_base is the first primitive of a CPU-split chunk (one instance).
 +    */
 +   uint32_t pid = prim_base;
- 
+
     if (rec64 > UINT32_MAX - 1)
        overflow = true;
 @@ -163,11 +181,12 @@
        uint32_t prims =
           u_decomposed_prims_for_vertices((enum mesa_prim)prim, (int)len);
- 
+
 -      for (uint32_t p = 0; p < prims && !overflow; p++) {
 +      for (uint32_t p = 0; p < prims && !overflow; p++, pid++) {
           overflow = !vp_prim(in_indices, records, record_stride, vp_slot,
@@ -167,7 +171,7 @@ diff --git a/src/panfrost/libpan/vp_runs.cl b/src/panfrost/libpan/vp_runs.cl
 +                    index_capacity, run_capacity, out_indices, header, 1, 0,
 +                    0, 0);
  }
- 
+
  #ifndef PANLIB_VP_HOST
 @@ -204,7 +224,8 @@
                       uint32_t record_stride, uint32_t viewport_count,
@@ -190,16 +194,16 @@ diff --git a/src/panfrost/libpan/vp_runs.cl b/src/panfrost/libpan/vp_runs.cl
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
-@@ -4707,6 +4707,8 @@
+@@ -5161,6 +5161,8 @@
     const struct panvk_shader *gs = cmdbuf->state.gfx.gs.shader;
     const struct panvk_shader *vps =
        panvk_prerast_viewport_shader(&cmdbuf->state.gfx);
 +   const struct panvk_shader_variant *fs =
 +      panvk_shader_only_variant(get_fs(cmdbuf));
- 
+
     if (!vps)
        return false;
-@@ -4818,6 +4820,13 @@
+@@ -5272,6 +5274,13 @@
        .index_capacity = out_count,
        .run_capacity = run_capacity,
        .per_instance = per_instance,
@@ -224,7 +228,7 @@ diff --git a/src/panfrost/vulkan/panvk_vX_shader.c b/src/panfrost/vulkan/panvk_v
  #include "poly/nir/poly_nir.h"
  #include "libpoly.h"
  #endif
-@@ -1209,7 +1210,15 @@
+@@ -1302,7 +1303,15 @@
        nir_iadd_imm(&b, params,
                     offsetof(struct panvk_gpu_prerast_params, vertex_count)),
        .align_mul = 4);
@@ -241,10 +245,10 @@ diff --git a/src/panfrost/vulkan/panvk_vX_shader.c b/src/panfrost/vulkan/panvk_v
                                nir_imul(&b, nir_load_instance_id(&b), verts));
     nir_def *record =
        nir_iadd(&b, base, nir_imul(&b, nir_u2u64(&b, linear), stride));
-@@ -1256,9 +1265,18 @@
+@@ -1349,9 +1358,18 @@
                         .io_semantics = {.location = location, .num_slots = 1});
     }
- 
+
 +   if (add_prim_id) {
 +      nir_store_output(
 +         &b, nir_ushr_imm(&b, nir_load_vertex_id(&b), PANLIB_VP_PRIM_ID_SHIFT),

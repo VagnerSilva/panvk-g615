@@ -71,6 +71,13 @@ for the separate manual publication and hardware evidence requirements.
 
 ## glibc series identity
 
+All glibc build modes (local cross-build, native AArch64 and device chroot)
+enable Kraid with `-Dpanfrost-rust=true` and select it by default, like Android.
+Set `PAN_USE_KRAID=0` in the process loading the ICD to opt out; `1`/`all`
+and the stage selectors `cs`, `fs`, `vs`, `internal` remain available.
+Native and chroot builds also require Mesa-compatible Rust and bindgen.
+This configuration change is not device-runtime validation.
+
 The default glibc build retains `dist/glibc-<profile>/`, as required by
 existing packaging scripts. Kbase sync 002-005 is included by default following
 the user-approved promotion on 2026-11-24:

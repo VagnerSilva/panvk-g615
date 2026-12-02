@@ -1,0 +1,86 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Vagner Silva <vagner@panvk-kbase-android>
+Date: Tue, 1 Dec 2026 23:25:00 -0300
+Subject: [PATCH] pan/kraid: sink post-lower NIR loads and prefer live-use chain locality in schedule
+
+Purpose: Reduce Kraid register pressure without TLS spilling by sinking lowered UBO/input loads closer to uses (PANVK_KRAID_NIR_SINK) and preferring already-live operand chains on schedule tie-breaks.
+Source/Reference: Moto G86 Mali-G615 MC2 GPU saturation audit (1047 MHz, 64.6% FS in 33-64 regs)
+Tested GPU: Mali-G615 MC2 (PAN_ARCH=11, Moto G86)
+Tested Kbase UAPI: MT6878 CSF v11
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
+Dependencies: patches/csf-v11/001..247
+Validation test: apply-patches.sh --profile g615-v11-csf; Android NDK r27d build + validate-binary.sh PASS
+
+---
+diff --git a/src/panfrost/compiler/bifrost/bifrost_nir.c b/src/panfrost/compiler/bifrost/bifrost_nir.c
+index b3893c0642527c6f71e455531569274ab5f4966d..c0b3f179887be329fec736452ddd09bb7a65af68 100644
+--- a/src/panfrost/compiler/bifrost/bifrost_nir.c
++++ b/src/panfrost/compiler/bifrost/bifrost_nir.c
+@@ -987,6 +987,8 @@ static bool pan_nir_lower_buf_image_access(nir_shader *nir, unsigned arch);
+ static bool bi_should_idvs(nir_shader *nir, const struct pan_compile_inputs *inputs);
+ static bool bifrost_nir_lower_vs_atomics(nir_shader *nir);
+ 
++DEBUG_GET_ONCE_BOOL_OPTION(pan_kraid_nir_sink, "PANVK_KRAID_NIR_SINK", true);
++
+ void
+ bifrost_postprocess_nir(nir_shader *nir,
+                         const struct pan_compile_inputs *inputs,
+@@ -1277,6 +1279,13 @@ bifrost_postprocess_nir(nir_shader *nir,
+    NIR_PASS(_, nir, nir_lower_phis_to_scalar, bi_vectorize_filter, &gpu_arch);
+ 
+    bi_optimize_loop(nir, gpu_arch, false /* allow_copies */);
++
++   if (bi_use_kraid(nir, gpu_arch) && debug_get_option_pan_kraid_nir_sink()) {
++      NIR_PASS(_, nir, nir_opt_sink,
++               nir_move_const_undef | nir_move_copies |
++                  nir_move_comparisons | nir_move_load_ubo |
++                  nir_move_load_input);
++   }
+ }
+ 
+ static bool
+diff --git a/src/panfrost/compiler/kraid/schedule.rs b/src/panfrost/compiler/kraid/schedule.rs
+index 86ef0991dd884348b8f6d46cffaa33aaad5ba043..a102a9566d58f7d1d3cb19b024e1ea10fbac2378 100644
+--- a/src/panfrost/compiler/kraid/schedule.rs
++++ b/src/panfrost/compiler/kraid/schedule.rs
+@@ -239,9 +239,11 @@ fn pressure_schedule_block(
+         let mut best_ip = usize::MAX;
+         let mut best_pressure = i32::MAX;
+         let mut best_killed = 0_u32;
++        let mut best_live_uses = 0_u32;
+         for ip in deps.ready() {
+             let mut rel_pressure = 0_i32;
+             let mut killed = 0_u32;
++            let mut live_uses = 0_u32;
+             for ssa in b.instrs[ip].iter_ssa_defs() {
+                 if live.contains(ssa) {
+                     let bytes = u32::from(ssa.bytes());
+@@ -251,17 +253,25 @@ fn pressure_schedule_block(
+             }
+             seen_uses.clear();
+             for ssa in b.instrs[ip].iter_ssa_uses() {
+-                if !live.contains(ssa) && !seen_uses.contains(ssa) {
++                if !seen_uses.contains(ssa) {
+                     seen_uses.push(*ssa);
+-                    rel_pressure += i32::from(ssa.bytes());
++                    if live.contains(ssa) {
++                        live_uses += u32::from(ssa.bytes());
++                    } else {
++                        rel_pressure += i32::from(ssa.bytes());
++                    }
+                 }
+             }
+             if rel_pressure < best_pressure
+-                || (rel_pressure == best_pressure && killed >= best_killed)
++                || (rel_pressure == best_pressure
++                    && (killed > best_killed
++                        || (killed == best_killed
++                            && live_uses >= best_live_uses)))
+             {
+                 best_ip = ip;
+                 best_pressure = rel_pressure;
+                 best_killed = killed;
++                best_live_uses = live_uses;
+             }
+         }
+ 

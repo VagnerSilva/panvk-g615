@@ -19,16 +19,19 @@ Source/Reference: G615 bring-up forensics (ioctl trace: 3x aliased
  no fault).
 Tested GPU: Poco X6 Pro / G615 (Gate G).
 Tested Kbase UAPI: CSF 1.21.
-Mesa base range: 27.0.0-devel (pinned 13baeb70c066).
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Dependencies: 004 (kbase_node_path).
 Validation test: Gate G (single IMPORT per AHB, GPU clear lands).
+
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
 
 diff --git a/src/panfrost/vulkan/panvk_device_memory.c b/src/panfrost/vulkan/panvk_device_memory.c
 --- a/src/panfrost/vulkan/panvk_device_memory.c
 +++ b/src/panfrost/vulkan/panvk_device_memory.c
-@@ -464,5 +464,37 @@
+@@ -490,5 +490,37 @@
     assert(handleType == VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT);
- 
+
 +#if defined(HAVE_PAN_KMOD_KBASE)
 +   /* On kbase, a full transient import per query is not free: repeated
 +    * import/free cycles of one dma-buf alias to a single GPU VA, and the

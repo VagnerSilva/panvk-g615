@@ -6,16 +6,19 @@ Purpose: TBD; biblioklept
 Source/Reference: TBD, work/mesa ccdb936d91e
 Tested GPU: Mali-G615 MC6 (0xb8a31030, PAN_ARCH 11)
 Tested Kbase UAPI: 1.21
-Mesa base range: 5a07217f034b3e50d8c7c7794f97a2df1742613b
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Dependencies: csf-v11/057
 Validation test: TBD
 
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c
-index ebfc59edda3..3a6534b4b76 100644
+index 6d71670ef4c1cea41ebd42db84e104e3e7a60bdf..992c1fef419ce7a0a79783ee7c8df6d7824e25d9 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_buffer.c
-@@ -596,11 +596,16 @@ panvk_per_arch(add_cs_deps)(struct panvk_cmd_buffer *cmdbuf,
- 
+@@ -613,10 +613,15 @@ panvk_per_arch(add_cs_deps)(struct panvk_cmd_buffer *cmdbuf,
+
     for (uint32_t i = 0; i < in->bufferMemoryBarrierCount; i++) {
        const VkBufferMemoryBarrier2 *barrier = &in->pBufferMemoryBarriers[i];
 +      VK_FROM_HANDLE(panvk_buffer, buffer, barrier->buffer);
@@ -23,11 +26,11 @@ index ebfc59edda3..3a6534b4b76 100644
        struct panvk_sync_scope dst = {barrier->dstStageMask, barrier->dstAccessMask};
        normalize_dependency(&src, &dst, barrier->srcQueueFamilyIndex,
                             barrier->dstQueueFamilyIndex);
- 
+
 +      if (!(buffer->vk.usage & VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT))
 +         dst.access &= ~(VK_ACCESS_2_SHADER_READ_BIT |
 +                         VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
 +
        collect_cs_deps(cmdbuf, in, src, dst, out);
     }
- 
+

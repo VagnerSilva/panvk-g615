@@ -6,15 +6,18 @@ Purpose: Expose VK_EXT_transform_feedback, geometryStreams and the transform fee
 Source/Reference: local, dx9-xfb 6c3c88b174a, work/mesa-dxint 846989a5081
 Tested GPU: Mali-G615 MC6 (0xb8a31030, PAN_ARCH 11)
 Tested Kbase UAPI: 1.21
-Mesa base range: 5a07217f034b3e50d8c7c7794f97a2df1742613b
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Dependencies: csf-v11/067
 Validation test: CTS dEQP-VK.transform_feedback.* 133695 cases 15793 Pass 0 Fail; conditional_rendering 922 Pass 0 Fail
 
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 diff --git a/src/panfrost/vulkan/panvk_vX_physical_device.c b/src/panfrost/vulkan/panvk_vX_physical_device.c
-index 99d432549b1..993c02b6e85 100644
+index 43ac4effb0f9238c9060977fd6542e2f8806407b..d38232a059aed2ebeb17848411d242fb12fa6e00 100644
 --- a/src/panfrost/vulkan/panvk_vX_physical_device.c
 +++ b/src/panfrost/vulkan/panvk_vX_physical_device.c
-@@ -211,6 +211,7 @@ panvk_per_arch(get_physical_device_extensions)(
+@@ -212,6 +212,7 @@ panvk_per_arch(get_physical_device_extensions)(
        .EXT_scalar_block_layout = true,
        .EXT_separate_stencil_usage = true,
        .EXT_shader_atomic_float = true,
@@ -22,10 +25,10 @@ index 99d432549b1..993c02b6e85 100644
        .EXT_shader_demote_to_helper_invocation = true,
        .EXT_shader_image_atomic_int64 = PAN_ARCH >= 9,
        .EXT_shader_module_identifier = true,
-@@ -629,6 +630,10 @@ panvk_per_arch(get_physical_device_features)(
+@@ -632,6 +633,10 @@ panvk_per_arch(get_physical_device_features)(
        .provokingVertexLast = true,
        .transformFeedbackPreservesProvokingVertex = false,
- 
+
 +      /* VK_EXT_transform_feedback */
 +      .transformFeedback = PAN_ARCH >= 10,
 +      .geometryStreams = PAN_ARCH >= 10 && !PANVK_DEBUG(NO_GS),
@@ -33,10 +36,10 @@ index 99d432549b1..993c02b6e85 100644
        /* v7 doesn't support AFBC(BGR). We need to tweak the texture swizzle to
         * make it work, which forces us to apply the same swizzle on the border
         * color, meaning we need to know the format when preparing the border
-@@ -1325,6 +1330,18 @@ panvk_per_arch(get_physical_device_properties)(
+@@ -1334,6 +1339,18 @@ panvk_per_arch(get_physical_device_properties)(
        .provokingVertexModePerPipeline = false,
        .transformFeedbackPreservesTriangleFanProvokingVertex = false,
- 
+
 +      /* VK_EXT_transform_feedback */
 +      .maxTransformFeedbackStreams = PAN_ARCH >= 10 ? 4 : 0,
 +      .maxTransformFeedbackBuffers = PAN_ARCH >= 10 ? 4 : 0,

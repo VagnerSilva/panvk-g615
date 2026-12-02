@@ -12,12 +12,15 @@ tile buffer sizes and rates, which describe one core.
 G510 (TGRX, product major 3) is not added: its arch minor is unseen
 and pan_model matches the full (major, minor, product) id.
 
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 ---
  src/panfrost/model/pan_model.c | 3 +++
  1 file changed, 3 insertions(+)
 
 diff --git a/src/panfrost/model/pan_model.c b/src/panfrost/model/pan_model.c
-index f46d98b91ee..677713ca29d 100644
+index d9bdd285989e76b33db39560b69aec170d26ace3..e607ce532757771f7f3d5c9711532727cc71ba0d 100644
 --- a/src/panfrost/model/pan_model.c
 +++ b/src/panfrost/model/pan_model.c
 @@ -92,6 +92,9 @@ const struct pan_model pan_model_list[] = {

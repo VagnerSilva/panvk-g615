@@ -40,6 +40,10 @@ this): BC1 random 20.19 -> 20.19, gradient 41.17 -> 40.46; BC3
 33.22/40.37 -> 35.39/42.47.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 ---
  src/panfrost/vulkan/bc/panvk_bc_eac_lut.h     |   160 +
  .../vulkan/bc/panvk_bc_eac_lut_data.h         | 12299 ++++++++++++++++
@@ -58,7 +62,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 
 diff --git a/src/panfrost/vulkan/bc/panvk_bc_eac_lut.h b/src/panfrost/vulkan/bc/panvk_bc_eac_lut.h
 new file mode 100644
-index 00000000..608dd225
+index 0000000000000000000000000000000000000000..608dd225772ec24d8fb201c5014916a031c01204
 --- /dev/null
 +++ b/src/panfrost/vulkan/bc/panvk_bc_eac_lut.h
 @@ -0,0 +1,160 @@
@@ -224,7 +228,7 @@ index 00000000..608dd225
 +#endif
 diff --git a/src/panfrost/vulkan/bc/panvk_bc_eac_lut_data.h b/src/panfrost/vulkan/bc/panvk_bc_eac_lut_data.h
 new file mode 100644
-index 00000000..0a5009eb
+index 0000000000000000000000000000000000000000..0a5009ebf488979c4fa3160b2f31ff1b5c38134e
 --- /dev/null
 +++ b/src/panfrost/vulkan/bc/panvk_bc_eac_lut_data.h
 @@ -0,0 +1,12299 @@
@@ -12529,7 +12533,7 @@ index 00000000..0a5009eb
 +};
 diff --git a/src/panfrost/vulkan/bc/panvk_bc_eac_lutgen.c b/src/panfrost/vulkan/bc/panvk_bc_eac_lutgen.c
 new file mode 100644
-index 00000000..f23b9621
+index 0000000000000000000000000000000000000000..f23b96212c557b0ce7f10a6c9f1eb6504a9cff80
 --- /dev/null
 +++ b/src/panfrost/vulkan/bc/panvk_bc_eac_lutgen.c
 @@ -0,0 +1,105 @@
@@ -12639,7 +12643,7 @@ index 00000000..f23b9621
 +   return 0;
 +}
 diff --git a/src/panfrost/vulkan/bc/panvk_bc_etc2.comp b/src/panfrost/vulkan/bc/panvk_bc_etc2.comp
-index 50714034..f9a1d872 100644
+index 507140349b4a1c5eb6dfb56525077ac82338b1a1..f9a1d872871b9d0c3a15ef71d3ed6bc51058f0b9 100644
 --- a/src/panfrost/vulkan/bc/panvk_bc_etc2.comp
 +++ b/src/panfrost/vulkan/bc/panvk_bc_etc2.comp
 @@ -93,6 +93,7 @@ layout(push_constant) uniform Registers
@@ -12648,7 +12652,7 @@ index 50714034..f9a1d872 100644
      uint raw_slice_B;
 +    uvec2 lut;        /* csf-v11/206: EAC table of the mode's kind */
  } registers;
- 
+
  #define I(x) int(x)
 @@ -119,6 +120,16 @@ layout(push_constant) uniform Registers
  #define OPT_HMODE  0x20000u /* try the ETC2 H mode */
@@ -12665,7 +12669,7 @@ index 50714034..f9a1d872 100644
 +#define H_SKIP_ERR 1024
 +#endif
  /* Bits 20-21: EAC (table, multiplier) candidates tried per channel - 1. */
- 
+
  #define BIG_ERR 0x7fffffff
 @@ -1013,7 +1024,8 @@ etc2_encode_rgb(bool punch_fmt, uint opts)
     /* H and planar have no transparent texels. */
@@ -12680,7 +12684,7 @@ index 50714034..f9a1d872 100644
 @@ -1426,6 +1438,45 @@ eac_rgtc(uint a0w, uint a1w, bool snorm, int kind, uint opts)
     eac_emit(eac_encode_pal(kind, opts));
  }
- 
+
 +/* csf-v11/206: EAC from the endpoint pair table (panvk_bc_eac_lut.h): one
 + * load gives the EAC header and the palette entry -> EAC index map, then
 + * the 16 BC indices are remapped into the EAC index order. No palette
@@ -12758,7 +12762,7 @@ index 50714034..f9a1d872 100644
           g_out3 = g_w1;
        }
 diff --git a/src/panfrost/vulkan/bc/panvk_bc_etc2_spv.h b/src/panfrost/vulkan/bc/panvk_bc_etc2_spv.h
-index 17956710..8bc2deab 100644
+index 179567100274f3b8c66512ba499321cb40865265..8bc2deab26afc5c0ec924d84fd5a948dfdb68764 100644
 --- a/src/panfrost/vulkan/bc/panvk_bc_etc2_spv.h
 +++ b/src/panfrost/vulkan/bc/panvk_bc_etc2_spv.h
 @@ -1,11 +1,11 @@
@@ -22399,7 +22403,7 @@ index 17956710..8bc2deab 100644
 +	0x0000015a,0x000200fe,0x000018a0,0x00010038
  };
 diff --git a/src/panfrost/vulkan/panvk_device.h b/src/panfrost/vulkan/panvk_device.h
-index 5bde9dd2..1ff7d5a4 100644
+index 39eeb3ed9a7fe6e0afff09f4538081c237513f8c..8697735583652eede3a2014e9d1841587064573f 100644
 --- a/src/panfrost/vulkan/panvk_device.h
 +++ b/src/panfrost/vulkan/panvk_device.h
 @@ -89,6 +89,9 @@ struct panvk_device {
@@ -22410,13 +22414,13 @@ index 5bde9dd2..1ff7d5a4 100644
 +       * per kind, created at the first transcode that needs one. */
 +      struct panvk_priv_bo *eac_lut[3];
     } bc;
- 
+
     /* BC raw store (csf-v11/201), under the lock in panvk_image.c: the
 diff --git a/src/panfrost/vulkan/panvk_image.c b/src/panfrost/vulkan/panvk_image.c
-index af89690e..7ebed15d 100644
+index fba856068502ac242412ac3fee33b886086c376b..0835fd5e2135149012249b2e2f01236e5fc5f088 100644
 --- a/src/panfrost/vulkan/panvk_image.c
 +++ b/src/panfrost/vulkan/panvk_image.c
-@@ -1832,6 +1832,15 @@ panvk_BindImageMemory2(VkDevice device, uint32_t bindInfoCount,
+@@ -1832,5 +1832,14 @@ panvk_BindImageMemory2(VkDevice device, uint32_t bindInfoCount,
  #include <unistd.h>
  #include "util/detect_os.h"
  #include "util/u_android_app_dir.h"
@@ -22431,30 +22435,30 @@ index af89690e..7ebed15d 100644
 +}
  #include "util/u_queue.h"
  #include "panvk_priv_bo.h"
- 
+
 diff --git a/src/panfrost/vulkan/panvk_image.h b/src/panfrost/vulkan/panvk_image.h
-index 057996c3..a52770cf 100644
+index e2eee00f2d708437305c8b474c914ef6953fc0eb..639acd2f79db1df9cce96ccdb3a865440c63857d 100644
 --- a/src/panfrost/vulkan/panvk_image.h
 +++ b/src/panfrost/vulkan/panvk_image.h
-@@ -119,6 +119,10 @@ void panvk_bc_raw_release(struct util_dynarray *refs);
+@@ -117,6 +117,10 @@ void panvk_bc_raw_release(struct util_dynarray *refs);
  struct panvk_device;
  void panvk_bc_raw_device_finish(struct panvk_device *dev);
- 
+
 +/* csf-v11/206: expand the EAC endpoint pair table of kind (0 alpha, 1 R11,
 + * 2 signed R11) into out[2 * 65536] (bc/panvk_bc_eac_lut.h). */
 +void panvk_bc_eac_expand_table(int kind, uint32_t *out);
 +
- 
+
  static inline bool
  panvk_format_is_bc(VkFormat format)
 diff --git a/src/panfrost/vulkan/panvk_physical_device.c b/src/panfrost/vulkan/panvk_physical_device.c
-index 8ae78430..9716d8f0 100644
+index 35e5648e0d3256488773d150df6a6dad71f577cf..eed04ab76884e6825a3cfacda9bbe6e203f19ae3 100644
 --- a/src/panfrost/vulkan/panvk_physical_device.c
 +++ b/src/panfrost/vulkan/panvk_physical_device.c
-@@ -1946,12 +1946,16 @@ panvk_bc_lowmem_enabled(const struct panvk_physical_device *device)
+@@ -1892,12 +1892,16 @@ panvk_bc_lowmem_enabled(const struct panvk_physical_device *device)
     return true;
  }
- 
+
 -/* PANVK_BC_LM_OPTS (default 0x30000): 0x10000 try the ETC2 planar mode,
 - * 0x20000 try the ETC2 H mode, 0x40000 try both ETC1 flips (otherwise
 - * picked by a half-block heuristic), 0x80000 search all 8 ETC1 tables
@@ -22474,8 +22478,8 @@ index 8ae78430..9716d8f0 100644
  uint32_t
  panvk_bc_lm_opts(void)
  {
-@@ -1959,7 +1963,9 @@ panvk_bc_lm_opts(void)
- 
+@@ -1905,7 +1909,9 @@ panvk_bc_lm_opts(void)
+
     if (opts < 0) {
        const char *s = os_get_option("PANVK_BC_LM_OPTS");
 -      opts = s ? (int64_t)(strtoul(s, NULL, 0) & 0xffffffffu) : 0x30000;
@@ -22486,10 +22490,10 @@ index 8ae78430..9716d8f0 100644
     return opts;
  }
 diff --git a/src/panfrost/vulkan/panvk_vX_cmd_meta.c b/src/panfrost/vulkan/panvk_vX_cmd_meta.c
-index f78a3733..1f40dba8 100644
+index aca4eb882bcb8721e774b04a3d2b260f45af470b..a3fb52a31ae1ad4eecd529589474dab924f26c41 100644
 --- a/src/panfrost/vulkan/panvk_vX_cmd_meta.c
 +++ b/src/panfrost/vulkan/panvk_vX_cmd_meta.c
-@@ -866,6 +866,9 @@ bc_decode_region(struct panvk_cmd_buffer *cmdbuf, struct panvk_image *img,
+@@ -885,6 +885,9 @@ bc_decode_region(struct panvk_cmd_buffer *cmdbuf, struct panvk_image *img,
   * here rather than at the top to keep the later series' hunks in place. */
  #include "bc/panvk_bc_etc2_spv.h"
  #include "bc/panvk_bc_astc_spv.h"
@@ -22499,25 +22503,25 @@ index f78a3733..1f40dba8 100644
  #include "panvk_cmd_alloc.h"
  #include "util/os_misc.h"
  #include "vk_enum_to_str.h"
-@@ -887,6 +890,8 @@ struct panvk_bc_xcode_push {
+@@ -906,6 +909,8 @@ struct panvk_bc_xcode_push {
     uint32_t raw[2];
     uint32_t raw_row_B;
     uint32_t raw_slice_B;
 +   /* csf-v11/206: EAC endpoint pair table of the mode's kind. */
 +   uint32_t lut[2];
  };
- 
+
  /* XC_* in panvk_bc_etc2.comp. */
-@@ -1016,6 +1021,8 @@ get_bc_xcode_pipeline(struct panvk_device *dev, bool astc, uint32_t mode,
+@@ -1035,6 +1040,8 @@ get_bc_xcode_pipeline(struct panvk_device *dev, bool astc, uint32_t mode,
                                            sizeof(key), pipeline_out);
  }
- 
+
 +static uint64_t bc_eac_lut_addr(struct panvk_device *dev, uint32_t mode);
 +
  /* Transcode the BC blocks of one region at src into the ETC2/EAC shadow of
   * transcoded (panvk_bc_xcoded()) image. Must run between meta_compute_start() and
   * meta_compute_end(). */
-@@ -1054,7 +1061,17 @@ bc_xcode_region_raw(struct panvk_cmd_buffer *cmdbuf, struct panvk_image *img,
+@@ -1073,7 +1080,17 @@ bc_xcode_region_raw(struct panvk_cmd_buffer *cmdbuf, struct panvk_image *img,
     const uint64_t dst = img->bc_decoded.plane.base + ds->offset_B +
                          subres->baseArrayLayer * dl->array_stride_B;
     const uint32_t bw = DIV_ROUND_UP(w, 4), bh = DIV_ROUND_UP(h, 4);
@@ -22535,10 +22539,10 @@ index f78a3733..1f40dba8 100644
        .src = {(uint32_t)src->addr, (uint32_t)(src->addr >> 32)},
        .dst = {(uint32_t)dst, (uint32_t)(dst >> 32)},
        .src_row_B = src->row_B,
-@@ -1127,6 +1144,39 @@ enum bc_timing_path {
+@@ -1146,5 +1163,38 @@ enum bc_timing_path {
  /* Guards panvk_device::bc (device-wide BC emulation state). */
  static simple_mtx_t bc_dev_lock = SIMPLE_MTX_INITIALIZER;
- 
+
 +/* csf-v11/206: device address of the expanded EAC endpoint pair table for
 + * a transcode mode (0: the mode reads none, UINT64_MAX: out of memory).
 + * Each kind (alpha, R11, signed R11) is expanded on the CPU (~65536 x 64
@@ -22574,8 +22578,8 @@ index f78a3733..1f40dba8 100644
 +
  #if PAN_ARCH >= 10
  #define BC_TIMING_SLOTS 4096
- 
-@@ -1272,6 +1322,10 @@ panvk_per_arch(device_bc_finish)(struct panvk_device *dev)
+
+@@ -1291,6 +1341,10 @@ panvk_per_arch(device_bc_finish)(struct panvk_device *dev)
                                                dev->bc.timing_pool, NULL);
        dev->bc.timing_pool = VK_NULL_HANDLE;
     }

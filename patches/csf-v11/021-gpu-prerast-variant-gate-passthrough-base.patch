@@ -14,17 +14,20 @@ Purpose: 018 compiled GPU_LOWERED + GPU_PASSTHROUGH for every VS on v10+,
 Source/Reference: Mesa pan_nir_lower_vs_outputs.c at 5a07217f034b3e50d8c7c7794f97a2df1742613b
 Tested GPU: Mali-G615 MC6 (0xb8a31030, PAN_ARCH 11)
 Tested Kbase UAPI: 1.21
-Mesa base range: 5a07217f034b3e50d8c7c7794f97a2df1742613b
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Dependencies: csf-v11/018, csf-v11/020
 Validation test: tests/dxvk/vulkan/bc/bc_decode.c (BLIT_PROBE=1|2),
  tests/dxvk/vulkan/gpu_prerast_slice.c (IDVS 13/13, gpu_prerast 13/13)
 
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 diff --git a/src/panfrost/vulkan/panvk_vX_shader.c b/src/panfrost/vulkan/panvk_vX_shader.c
-index 0e6ffa2f4f6..58a5484b2a8 100644
+index 745b55aff56be40c76f559908d9af4ac7d13fcab..7fd3c4ee916a3b8b3e821f21121d5b3acbae15c5 100644
 --- a/src/panfrost/vulkan/panvk_vX_shader.c
 +++ b/src/panfrost/vulkan/panvk_vX_shader.c
-@@ -702,7 +702,8 @@ panvk_gpu_prerast_collect_out_type(nir_builder *b, nir_intrinsic_instr *intr,
- 
+@@ -795,7 +795,8 @@ panvk_gpu_prerast_collect_out_type(nir_builder *b, nir_intrinsic_instr *intr,
+
  static nir_shader *
  panvk_gpu_prerast_passthrough_nir(const nir_shader *source, uint64_t outputs,
 -                                  const struct panvk_gpu_prerast_out_types *t)
@@ -33,9 +36,9 @@ index 0e6ffa2f4f6..58a5484b2a8 100644
  {
     nir_builder b = nir_builder_init_simple_shader(
        MESA_SHADER_VERTEX, source->options, "panvk_gpu_prerast_passthrough");
-@@ -725,12 +726,26 @@ panvk_gpu_prerast_passthrough_nir(const nir_shader *source, uint64_t outputs,
+@@ -818,12 +819,26 @@ panvk_gpu_prerast_passthrough_nir(const nir_shader *source, uint64_t outputs,
      nir_def *record = nir_iadd(&b, base, nir_imul(&b, nir_u2u64(&b, linear), stride));
- 
+
      u_foreach_bit64(location, outputs) {
 +       /* store_output base is the HW varying-layout slot index, not the
 +        * varying location. */
@@ -61,19 +64,17 @@ index 0e6ffa2f4f6..58a5484b2a8 100644
                          .write_mask = 0xf,
                          .src_type = type,
                          .io_semantics = { .location = location, .num_slots = 1 });
-@@ -1738,7 +1753,10 @@ panvk_compile_shader(struct panvk_device *dev,
-    switch (info->stage) {
-    case MESA_SHADER_VERTEX: {
+@@ -1881,7 +1896,8 @@ panvk_compile_shader(struct panvk_device *dev,
+ #endif
+       const enum panvk_vs_variant last_variant =
  #if PAN_ARCH >= 10
--      const enum panvk_vs_variant last_variant = PANVK_VS_VARIANT_GPU_PASSTHROUGH;
-+      /* Lowered/passthrough variants only exist on the gpu_prerast path. */
-+      const enum panvk_vs_variant last_variant =
-+         PANVK_DEBUG(GPU_PRERAST) ? PANVK_VS_VARIANT_GPU_PASSTHROUGH
-+                                  : PANVK_VS_VARIANT_HW;
-       struct panvk_gpu_prerast_out_types out_types = {0};
+-         PANVK_VS_VARIANT_GPU_PASSTHROUGH;
++         PANVK_DEBUG(GPU_PRERAST) ? PANVK_VS_VARIANT_GPU_PASSTHROUGH :
++         needs_compute_vs ? PANVK_VS_VARIANT_SW : PANVK_VS_VARIANT_HW;
  #else
-       const enum panvk_vs_variant last_variant = PANVK_VS_VARIANT_HW;
-@@ -1755,7 +1773,8 @@ panvk_compile_shader(struct panvk_device *dev,
+          needs_compute_vs ? PANVK_VS_VARIANT_SW : PANVK_VS_VARIANT_HW;
+ #endif
+@@ -1903,7 +1919,8 @@ panvk_compile_shader(struct panvk_device *dev,
                                ? panvk_gpu_prerast_passthrough_nir(
                                     info->nir,
                                     shader->gpu_prerast.io.outputs_written,
@@ -81,5 +82,5 @@ index 0e6ffa2f4f6..58a5484b2a8 100644
 +                                   &out_types,
 +                                   &shader->gpu_prerast.io.varyings)
                                : nir_shader_clone(NULL, info->nir);
- #else
-          const bool clone_nir = (v != last_variant);
+          gpu_lower = v == PANVK_VS_VARIANT_GPU_LOWERED;
+          if (gpu_lower) {

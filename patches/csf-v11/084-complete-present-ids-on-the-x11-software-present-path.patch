@@ -7,18 +7,21 @@ Purpose: Advance the swapchain present id on the X11 software (xcb_put_image) pr
 Source/Reference: local, work/mesa-wsi dx-wsi 1451e2d99cc
 Tested GPU: Mali-G615 MC6 (0xb8a31030, PAN_ARCH 11)
 Tested Kbase UAPI: 1.21
-Mesa base range: 5a07217f034b3e50d8c7c7794f97a2df1742613b
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
 Dependencies: csf-v11/083
 Validation test: Termux:X11 on device: vkWaitForPresentKHR returned VK_ERROR_DEVICE_LOST for every id before, VK_SUCCESS (VK_ERROR_OUT_OF_DATE_KHR across a window resize) after, over Xlib and XCB surfaces
 
+Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
+Rebase validation: historical results retain their original scope; hardware not revalidated.
+
 diff --git a/src/vulkan/wsi/wsi_common_x11.c b/src/vulkan/wsi/wsi_common_x11.c
-index 0960ec2f63a..c9d35d31b42 100644
+index ad5d73e0ce9fcc4defae30330b93edca49961ace..3eef869fc9a846e651d809d0cbc1ca09c0860c26 100644
 --- a/src/vulkan/wsi/wsi_common_x11.c
 +++ b/src/vulkan/wsi/wsi_common_x11.c
 @@ -1998,6 +1998,15 @@ x11_present_to_x11_sw(struct x11_swapchain *chain, uint32_t image_index)
     free(err);
     free(geom);
- 
+
 +   if (image->present_id) {
 +      mtx_lock(&chain->present_progress_mutex);
 +      if (image->present_id > chain->present_id) {
