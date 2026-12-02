@@ -31,6 +31,15 @@
 - `dxvk/` — DXVK-only profile, Vulkan semantic, and DXVK Native validation.
   Kept separate from historical combined `dxvk-vkd3d/` evidence.
 
+## Host packaging regressions
+
+Run `python3 -m unittest discover -s tests -p 'test_package_*.py'`.
+Valid synthetic driver identities use `mesaVersion` and `mesaCommit` from
+[`sources.lock`](../sources.lock), so approved Mesa pin updates do not leave
+stale success fixtures. Negative cases still reject missing identities and
+mismatched Mesa versions or commits. Packaging subprocess failures include
+captured stdout and stderr in the test assertion.
+
 ## Render descriptor ring stress
 
 `dxvk/vulkan/submit_stress/submit_stress.c` accepts a final command-buffer mode:
