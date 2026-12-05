@@ -45,7 +45,7 @@ The remaining 38 `jm-v9`/`jm-v7` patches have also been retired. Their
 dependencies extracted into 235-240 and the evidence for dropping each
 legacy implementation. Other architecture families are not selected.
 
-The G615-only series contains 199 patches by default, including sync
+The G615-only series contains 210 patches by default, including sync
 002-005, 007 and 008. PanVK builds only v11 and checks the actual Kbase CSF context in
 addition to the G615 product ID. The six replacement patches follow their
 late v11 prerequisites: Kbase/model APIs (235), varying architecture (236),
@@ -74,6 +74,67 @@ applied source with and without `VK_USE_PLATFORM_ANDROID_KHR` and compiles
 the resulting option helpers and their callers. The glibc build must also
 run with X11 and Wayland enabled, not `--headless`. Neither this regression
 nor a glibc build validates Android compilation or device presentation.
+
+### Patch 252: BC precision defaults
+
+BC emulation now defaults to decoded shadows without ETC2/EAC recompression
+or AFRC storage. Previously, `PANVK_BC_MODE=exact` alone still allowed lossy
+AFRC shadows. `PANVK_BC_MODE=lowmem` explicitly restores the lossy transcoder;
+`PANVK_BC_AFRC=16`, `24` or `32` explicitly enables lossy RGBA8 shadow storage
+where supported. Leave both options unset, or use `PANVK_BC_MODE=exact` and
+`PANVK_BC_AFRC=0`, for the corrected defaults. Restart the loading process
+after changing these options.
+
+The controls are independent: `exact` disables BC recompression, but does
+not guarantee lossless storage if AFRC is explicitly enabled. AFRC is not
+used on transcoded lowmem shadows. AFRC accepts only complete numeric values
+`0`, `16`, `24` and `32`, including equivalent base-0 forms such as `0x10`.
+Leading/trailing whitespace, empty, malformed, negative, overflowing and
+unsupported values warn and disable AFRC; they never wrap to another
+coding-unit size. The option is validated once on the first decoded-shadow
+query using Mesa's thread-safe `util_call_once`.
+The result is immutable for the process, including an invalid/off result;
+warnings are emitted once, not per image. Later environment changes require
+a process restart. `util_call_once` provides the cheap atomic fast path after
+the first initialization, so later shadow queries do not call C11 `call_once`.
+
+This changes defaults, not feature exposure or decoding algorithms. Decoded
+shadows can increase memory use; BC6H compact-format choices and existing
+raw-copy policies are unchanged. Earlier patch headers remain historical.
+
+The BC regressions in `tests/test_g615_shared_fixes.py` compile and execute
+the actual applied mode-selection, AFRC parsing and shadow-layout helpers,
+BC4/BC5 compact-format mappings, and modifier preference selection with
+controlled eligibility. Each AFRC string runs in an isolated child process
+with sixteen threads concurrently querying shadows. They verify one option
+read/validation and at most one warning, cached behavior after an environment
+change, CU 16/24/32, invalid input, hardware and cube guards, and
+AFBC/tiled/linear fallback without AFRC. They do not exercise
+GPU decoding or full image allocation/alignment. Device acceptance still
+requires the supplied BC1/BC3
+checks and `bc_decode.c` dumps verified by `bc_verify.py`, without relaxing
+error tolerances. Recheck memory pressure separately before release.
+
+The supplied BC252 retest identifies the previously generated ICD but ends
+before BC checks. It does not establish BC fidelity or validate this revised
+parser.
+
+Run the host regression against an authorized disposable tree with the
+complete series applied:
+
+```sh
+PANVK_MESA_SOURCE=/path/to/disposable/applied-mesa \
+  python3 -B -m unittest discover -s tests -p 'test_g615_shared_fixes.py'
+```
+
+The dump verifier now rejects empty, incomplete, extra, non-float4 and
+non-finite readbacks instead of reporting zero error. Its error units,
+sRGB conversion and fidelity tolerances are unchanged. With the verifier's
+Pillow dependency installed, run its host regressions:
+
+```sh
+python3 -B -m unittest discover -s tests/dxvk/vulkan/bc -p 'test_bc_verify.py'
+```
 
 Patch 241 enables private BO accounting in the default memory budget and
 subtracts a configurable reserve before using 85% of the remaining available

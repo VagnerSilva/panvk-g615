@@ -17,13 +17,331 @@ def run_c(source):
         code.write_text(source)
         result = subprocess.run(
             [os.environ.get("CC", "cc"), "-std=gnu11", "-Wall", "-Werror",
+             "-pthread", "-DHAVE_PTHREAD", "-DHAVE_THRD_CREATE",
+             "-DHAVE_STRUCT_TIMESPEC",
+             "-I", str(MESA / "src"), "-I", str(MESA / "include"),
              str(code), "-o", str(binary)], capture_output=True, text=True)
         if result.returncode:
             raise AssertionError(result.stdout + result.stderr)
-        subprocess.run([str(binary)], check=True)
+        subprocess.run([str(binary)], check=True, timeout=30)
 
 
 class G615SharedFixTests(unittest.TestCase):
+    def test_bc_lowmem_requires_explicit_opt_in(self):
+        source = (MESA / "src/panfrost/vulkan/panvk_physical_device.c").read_text()
+        start = source.index("static int panvk_bc_mode_lowmem = -1;")
+        end = source.index("\n/* PANVK_BC_LM_OPTS", start)
+        run_c(r"""
+#include <assert.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <string.h>
+#ifndef ARRAY_SIZE
+#define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
+#endif
+#define BITFIELD_BIT(i) (1u << (i))
+enum pipe_format {
+   PIPE_FORMAT_ETC2_RGB8, PIPE_FORMAT_ETC2_SRGB8,
+   PIPE_FORMAT_ETC2_RGB8A1, PIPE_FORMAT_ETC2_SRGB8A1,
+   PIPE_FORMAT_ETC2_RGBA8, PIPE_FORMAT_ETC2_SRGBA8,
+   PIPE_FORMAT_ETC2_R11_UNORM, PIPE_FORMAT_ETC2_R11_SNORM,
+   PIPE_FORMAT_ETC2_RG11_UNORM, PIPE_FORMAT_ETC2_RG11_SNORM,
+};
+struct pan_format { bool hw; unsigned texfeat_bit; };
+struct test_props { unsigned gpu_id; uint32_t compressed; };
+struct panvk_physical_device {
+   struct { struct { struct test_props props; } *dev; } kmod;
+   struct { struct pan_format all[10]; } formats;
+};
+static const char *mode;
+static unsigned warnings;
+static bool emulation = true, debug_compute, debug_no_gs;
+static const char *os_get_option(const char *name)
+{
+   assert(!strcmp(name, "PANVK_BC_MODE"));
+   return mode;
+}
+#define mesa_logw(...) (++warnings)
+#define PANVK_DEBUG(name) debug_##name
+#define debug_BC_COMPUTE debug_compute
+#define debug_NO_GS debug_no_gs
+static unsigned pan_arch(unsigned gpu_id) { return gpu_id; }
+static bool panvk_bc_emul_enabled(const struct panvk_physical_device *device)
+{
+   return emulation;
+}
+static uint32_t pan_query_compressed_formats(const struct test_props *props)
+{
+   return props->compressed;
+}
+""" + source[start:end] + r"""
+int main(void)
+{
+   struct panvk_physical_device device = {0};
+   typeof(*device.kmod.dev) kmod = {
+      .props = { .gpu_id = 11, .compressed = 0x3ff },
+   };
+   device.kmod.dev = &kmod;
+   for (unsigned i = 0; i < 10; i++)
+      device.formats.all[i] = (struct pan_format){true, i};
+
+   const char *modes[] = {NULL, "exact", "lowmem", "invalid", ""};
+   for (unsigned i = 0; i < ARRAY_SIZE(modes); i++) {
+      mode = modes[i];
+      warnings = 0;
+      panvk_bc_mode_lowmem = -1;
+      assert(panvk_bc_lowmem_enabled(&device) == (i == 2));
+      assert(warnings == (i >= 3));
+   }
+
+   mode = "lowmem";
+   panvk_bc_mode_lowmem = -1;
+   assert(panvk_bc_lowmem_enabled(&device));
+   kmod.props.gpu_id = 9;
+   assert(!panvk_bc_lowmem_enabled(&device));
+   kmod.props.gpu_id = 11;
+   emulation = false;
+   assert(!panvk_bc_lowmem_enabled(&device));
+   emulation = true;
+   debug_compute = true;
+   assert(!panvk_bc_lowmem_enabled(&device));
+   debug_compute = false;
+   debug_no_gs = true;
+   assert(!panvk_bc_lowmem_enabled(&device));
+   debug_no_gs = false;
+   for (unsigned i = 0; i < 10; i++) {
+      device.formats.all[i].hw = false;
+      assert(!panvk_bc_lowmem_enabled(&device));
+      device.formats.all[i].hw = true;
+      kmod.props.compressed = 0x3ff & ~BITFIELD_BIT(i);
+      assert(!panvk_bc_lowmem_enabled(&device));
+      kmod.props.compressed = 0x3ff;
+   }
+   kmod.props.compressed = 0x3ff;
+   assert(panvk_bc_lowmem_enabled(&device));
+   return 0;
+}
+""")
+
+    def test_bc_shadow_afrc_requires_explicit_opt_in(self):
+        source = (MESA / "src/panfrost/vulkan/panvk_image.c").read_text()
+        start = source.index("static void\npanvk_bc_shadow_info(")
+        parser_start = source.find("static unsigned\npanvk_bc_afrc_cu(")
+        if parser_start >= 0:
+            start = parser_start
+        cache_start = source.find("static unsigned panvk_bc_afrc_value;")
+        if cache_start >= 0:
+            start = cache_start
+        end = source.index("\nstatic VkResult", start)
+        debug_source = (MESA / "src/util/u_debug.c").read_text()
+        debug_start = debug_source.index("int64_t\ndebug_parse_num_option(")
+        debug_end = debug_source.index("\nint64_t\ndebug_get_num_option(", debug_start)
+        format_source = (MESA / "src/panfrost/lib/pan_format.h").read_text()
+        modifiers_start = format_source.index("#define PAN_SUPPORTED_MODIFIERS(")
+        modifiers_end = format_source.index("\nstatic inline bool", modifiers_start)
+        image_header = (MESA / "src/panfrost/vulkan/panvk_image.h").read_text()
+        compact_format = re.search(
+            r"static inline VkFormat\s+panvk_bc_compact_format\(.*?\n\}",
+            image_header, re.DOTALL,
+        ).group()
+        selection_start = source.index("static uint64_t\npanvk_image_get_mod_from_list(")
+        selection_end = source.index("\nstatic uint64_t\npanvk_image_get_mod(", selection_start)
+        headers = (
+            f'#include "{MESA}/include/vulkan/vulkan_core.h"\n'
+            f'#include "{MESA}/include/drm-uapi/drm_fourcc.h"\n'
+            f'#include "{MESA}/src/util/u_call_once.h"\n'
+        )
+        run_c(headers + r"""
+#include <assert.h>
+#include <stdbool.h>
+#include <ctype.h>
+#include <errno.h>
+#include <stdatomic.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/wait.h>
+#include <threads.h>
+#include <unistd.h>
+#ifndef ARRAY_SIZE
+#define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
+#endif
+""" + format_source[modifiers_start:modifiers_end] +
+              debug_source[debug_start:debug_end] + compact_format + r"""
+struct test_props { bool afrc; };
+struct panvk_physical_device {
+   struct { struct { struct test_props props; } *dev; } kmod;
+};
+struct panvk_image {
+   struct {
+      struct { struct { void *physical; } *device; } base;
+      VkFormat format;
+      VkImageCreateFlags create_flags;
+      VkExtent3D extent;
+      uint32_t mip_levels, array_layers;
+   } vk;
+   VkFormat bc_format;
+   bool xcoded;
+};
+struct pan_image_usage { unsigned fallback; };
+static const char *afrc_option;
+static atomic_uint warnings, option_reads, ready;
+static atomic_bool go;
+static unsigned expected_cu;
+static struct panvk_image template;
+const char *os_get_option(const char *name)
+{
+   assert(!strcmp(name, "PANVK_BC_AFRC"));
+   atomic_fetch_add(&option_reads, 1);
+   return afrc_option;
+}
+int64_t debug_get_num_option(const char *name, int64_t fallback)
+{
+   return debug_parse_num_option(os_get_option(name), fallback);
+}
+#define mesa_logw(...) atomic_fetch_add(&warnings, 1)
+static struct panvk_physical_device *to_panvk_physical_device(void *physical)
+{
+   return physical;
+}
+static bool pan_query_afrc(const struct test_props *props) { return props->afrc; }
+static bool panvk_bc_xcoded(const struct panvk_image *image) { return image->xcoded; }
+static bool drm_find_modifier(uint64_t mod, const uint64_t *mods, uint32_t count)
+{
+   for (uint32_t i = 0; i < count; i++)
+      if (mods[i] == mod) return true;
+   return false;
+}
+static bool panvk_image_can_use_mod(struct panvk_image *image,
+                                   const struct pan_image_usage *usage,
+                                   uint64_t mod, bool optimal_only)
+{
+   if (drm_is_afrc(mod) || mod == DRM_FORMAT_MOD_LINEAR) return true;
+   if (drm_is_afbc(mod)) return usage->fallback == 0;
+   return usage->fallback < 2;
+}
+""" + source[selection_start:selection_end] + source[start:end] + r"""
+static int check_shadows(void *data)
+{
+   struct panvk_image image = template;
+   atomic_fetch_add(&ready, 1);
+   while (!atomic_load(&go)) thrd_yield();
+   VkImageCreateInfo info;
+   VkImageDrmFormatModifierListCreateInfoEXT afrc = {0};
+   const VkFormat formats[] = {
+      VK_FORMAT_BC1_RGB_UNORM_BLOCK, VK_FORMAT_BC1_RGB_SRGB_BLOCK,
+      VK_FORMAT_BC1_RGBA_UNORM_BLOCK, VK_FORMAT_BC1_RGBA_SRGB_BLOCK,
+      VK_FORMAT_BC2_UNORM_BLOCK, VK_FORMAT_BC2_SRGB_BLOCK,
+      VK_FORMAT_BC3_UNORM_BLOCK, VK_FORMAT_BC3_SRGB_BLOCK,
+      VK_FORMAT_BC7_UNORM_BLOCK, VK_FORMAT_BC7_SRGB_BLOCK,
+   };
+   for (unsigned i = 0; i < sizeof(formats) / sizeof(formats[0]); i++) {
+      image.vk.format = formats[i];
+      panvk_bc_shadow_info(&image, &info, &afrc);
+      if (!expected_cu) {
+         assert(info.tiling == VK_IMAGE_TILING_OPTIMAL);
+         assert(info.pNext == NULL);
+         for (unsigned fallback = 0; fallback < 3; fallback++) {
+            struct pan_image_usage usage = { .fallback = fallback };
+            uint64_t mod = panvk_image_get_mod_from_list(&image, &usage, NULL, 0);
+            assert(!drm_is_afrc(mod));
+            if (fallback == 0) assert(drm_is_afbc(mod));
+            if (fallback == 1) assert(mod == DRM_FORMAT_MOD_ARM_16X16_BLOCK_U_INTERLEAVED);
+            if (fallback == 2) assert(mod == DRM_FORMAT_MOD_LINEAR);
+         }
+      } else {
+         assert(info.tiling == VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT);
+         assert(info.pNext == &afrc && afrc.drmFormatModifierCount == 1);
+         assert(*afrc.pDrmFormatModifiers ==
+                DRM_FORMAT_MOD_ARM_AFRC(AFRC_FORMAT_MOD_CU_SIZE_P0(expected_cu / 8 - 1)));
+         struct pan_image_usage usage = {0};
+         assert(panvk_image_get_mod_from_list(
+                   &image, &usage, afrc.pDrmFormatModifiers, 1) ==
+                *afrc.pDrmFormatModifiers);
+      }
+      image.vk.create_flags = VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT;
+      panvk_bc_shadow_info(&image, &info, &afrc);
+      assert(info.tiling == VK_IMAGE_TILING_OPTIMAL && info.pNext == NULL);
+      image.vk.create_flags = 0;
+   }
+   const VkFormat rgtc[] = {
+      VK_FORMAT_BC4_UNORM_BLOCK, VK_FORMAT_BC4_SNORM_BLOCK,
+      VK_FORMAT_BC5_UNORM_BLOCK, VK_FORMAT_BC5_SNORM_BLOCK,
+   };
+   for (unsigned i = 0; i < ARRAY_SIZE(rgtc); i++) {
+      image.vk.format = rgtc[i];
+      for (unsigned wide = 0; wide < 2; wide++) {
+         image.bc_format = panvk_bc_compact_format(image.vk.format, wide);
+         assert(image.bc_format != VK_FORMAT_R8G8B8A8_UNORM);
+         panvk_bc_shadow_info(&image, &info, &afrc);
+         assert(info.tiling == VK_IMAGE_TILING_OPTIMAL && info.pNext == NULL);
+      }
+   }
+   image.xcoded = true;
+   panvk_bc_shadow_info(&image, &info, &afrc);
+   assert(info.usage == VK_IMAGE_USAGE_SAMPLED_BIT);
+   assert(info.tiling == VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT);
+   assert(*afrc.pDrmFormatModifiers == DRM_FORMAT_MOD_ARM_16X16_BLOCK_U_INTERLEAVED);
+   return 0;
+}
+int main(void)
+{
+   struct panvk_physical_device physical = {0};
+   typeof(*physical.kmod.dev) kmod = { .props.afrc = true };
+   physical.kmod.dev = &kmod;
+   typeof(*template.vk.base.device) device = { .physical = &physical };
+   template = (struct panvk_image){
+      .bc_format = VK_FORMAT_R8G8B8A8_UNORM,
+      .vk = { .base.device = &device, .format = VK_FORMAT_BC3_UNORM_BLOCK,
+              .extent = {4, 4, 1}, .mip_levels = 1, .array_layers = 1 },
+   };
+   const struct { const char *option; unsigned cu, warnings; } cases[] = {
+      {NULL, 0, 0}, {"0", 0, 0}, {"16", 16, 0}, {"24", 24, 0},
+      {"32", 32, 0}, {"0x10", 16, 0}, {"020", 16, 0},
+      {" 16", 0, 1}, {"\t16", 0, 1}, {"16 ", 0, 1}, {"16\n", 0, 1},
+      {"16abc", 0, 1}, {"16junk", 0, 1}, {"4294967312", 0, 1},
+      {"-4294967280", 0, 1}, {"", 0, 1}, {"invalid", 0, 1},
+      {"-1", 0, 1}, {"-16", 0, 1}, {"8", 0, 1}, {"33", 0, 1},
+      {"9223372036854775808", 0, 1}, {"999999999999999999999999999999", 0, 1},
+   };
+   for (unsigned i = 0; i < ARRAY_SIZE(cases); i++) {
+      afrc_option = cases[i].option;
+      expected_cu = cases[i].cu;
+      /* Each child starts before the first query, with a fresh once_flag. */
+      pid_t pid = fork();
+      assert(pid >= 0);
+      if (!pid) {
+         alarm(10);
+         thrd_t threads[16];
+         for (unsigned t = 0; t < ARRAY_SIZE(threads); t++)
+            assert(thrd_create(&threads[t], check_shadows, NULL) == thrd_success);
+         while (atomic_load(&ready) != ARRAY_SIZE(threads)) thrd_yield();
+         atomic_store(&go, true);
+         for (unsigned t = 0; t < ARRAY_SIZE(threads); t++) {
+            int result;
+            assert(thrd_join(threads[t], &result) == thrd_success && result == 0);
+         }
+         assert(atomic_load(&option_reads) == 1);
+         assert(atomic_load(&warnings) == cases[i].warnings);
+         afrc_option = expected_cu ? "0" : "16";
+         VkImageCreateInfo info;
+         VkImageDrmFormatModifierListCreateInfoEXT afrc = {0};
+         panvk_bc_shadow_info(&template, &info, &afrc);
+         assert((info.tiling == VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT) ==
+                (expected_cu != 0));
+         assert(atomic_load(&option_reads) == 1);
+         kmod.props.afrc = false;
+         panvk_bc_shadow_info(&template, &info, &afrc);
+         assert(info.tiling == VK_IMAGE_TILING_OPTIMAL && info.pNext == NULL);
+         _exit(0);
+      }
+      int status;
+      assert(waitpid(pid, &status, 0) == pid);
+      assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+   }
+   return 0;
+}
+""")
+
     def test_sw_wsi_options_compile_with_and_without_android(self):
         source = (MESA / "src/panfrost/vulkan/panvk_wsi.c").read_text()
         source = re.sub(r"^#include .*\n", "", source, flags=re.MULTILINE)

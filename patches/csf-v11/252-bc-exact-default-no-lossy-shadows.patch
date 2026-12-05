@@ -1,0 +1,155 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Copilot <223556219+Copilot@users.noreply.github.com>
+Date: Sat, 5 Dec 2026 18:50:00 -0300
+Subject: [PATCH] panvk: disable lossy BC shadow compression by default
+
+Purpose: Keep BC1/BC3 decoded texels out of lossy ETC2/EAC and AFRC shadows by default, preserving explicit lowmem and supported AFRC overrides.
+Source/Reference: csf-v11/151, 185, 197, 212, 217 on Mesa 651a12d357cefc7ee30f53f6bed0422d51202040; user-supplied com.faux.vktest 1.36 BC1/BC3 failures and truncated BC252 retest.
+Tested GPU: BC NOT EXECUTED for this revision; supplied Moto G86 Mali-G615 MC2 retest ends before BC checks.
+Tested Kbase UAPI: NOT EXECUTED; UAPI version absent from supplied logs.
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
+Dependencies: csf-v11/001..251
+Validation test: tests/test_g615_shared_fixes.py process-isolated concurrent option, format and modifier-selection host regressions; tests/dxvk/vulkan/bc/test_bc_verify.py readback regressions; strict apply-patches.sh replay; bc_decode.c + bc_verify.py and supplied BC checks on device remain NOT EXECUTED.
+
+The default lowmem encoder recompresses decoded BC1-BC5 into ETC2/EAC.
+Even PANVK_BC_MODE=exact still selected lossy AFRC storage for RGBA8
+shadows when PANVK_BC_AFRC was unset. Both defaults must change to avoid
+silently altering BC1/BC3 colours and alpha.
+
+Require PANVK_BC_MODE=lowmem to select the transcoder and default the AFRC
+coding-unit option to zero. Exact selects the decoded representation; an
+explicit AFRC override can still alter those texels. Validate the complete
+AFRC value and overflow locally before narrowing: only 0, 16, 24 and 32
+are supported. Invalid values warn and disable AFRC, never wrap to another
+coding unit. Reject whitespace at either end while keeping base-0 numeric
+forms. Cache the validated result with Mesa util_call_once, so concurrent
+shadow queries parse and warn only once without a call_once fast-path cost.
+Keep existing hardware/format guards.
+Unknown BC modes still warn and select the exact path. No feature bits,
+decoders, raw-copy policy or Mesa revision are changed. Decoded shadows
+may require more memory.
+
+---
+diff --git a/src/panfrost/vulkan/panvk_image.c b/src/panfrost/vulkan/panvk_image.c
+index d8214568e960719f0c5edeab44584e94e181450b..1f0aa1154f701bb5e441ec47745c5a35276d0db6 100644
+--- a/src/panfrost/vulkan/panvk_image.c
++++ b/src/panfrost/vulkan/panvk_image.c
+@@ -12,6 +12,10 @@
+  * SPDX-License-Identifier: MIT
+  */
+
++#include <ctype.h>
++#include <errno.h>
++#include <stdlib.h>
++
+ #include "pan_afbc.h"
+ #include "pan_props.h"
+
+@@ -25,6 +29,7 @@
+
+ #include "drm-uapi/drm_fourcc.h"
+ #include "util/u_atomic.h"
++#include "util/u_call_once.h"
+ #include "util/u_debug.h"
+ #include "util/u_drm.h"
+
+@@ -443,6 +448,36 @@ panvk_should_checksum(struct panvk_image *image,
+    return bytes_per_pixel <= 4;
+ }
+
++static unsigned panvk_bc_afrc_value;
++static util_once_flag panvk_bc_afrc_once = UTIL_ONCE_FLAG_INIT;
++
++static void
++panvk_bc_afrc_init_once(void)
++{
++   const char *option = os_get_option("PANVK_BC_AFRC");
++   if (!option)
++      return;
++
++   char *end;
++   errno = 0;
++   const long long cu = strtoll(option, &end, 0);
++   if (isspace((unsigned char)*option) || errno || end == option || *end ||
++       (cu != 0 && cu != 16 && cu != 24 && cu != 32)) {
++      mesa_logw("panvk: invalid PANVK_BC_AFRC=%s; expected 0, 16, 24 or 32, "
++                "disabling AFRC", option);
++      return;
++   }
++
++   panvk_bc_afrc_value = cu;
++}
++
++static unsigned
++panvk_bc_afrc_cu(void)
++{
++   util_call_once(&panvk_bc_afrc_once, panvk_bc_afrc_init_once);
++   return panvk_bc_afrc_value;
++}
++
+ /* Internal colour image holding the decoded texels of a bc_gfx image. It is
+  * only ever a fragment-decode render target and a texture through
+  * bc_decoded. MUTABLE keeps CRC off: the decode never redraws a tile with
+@@ -468,19 +503,10 @@ panvk_bc_shadow_info(const struct panvk_image *image, VkImageCreateInfo *info,
+       .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+    };
+
+-   /* Fixed-rate AFRC on RGBA8 shadows (BC1/2/3/7) where the GPU has it.
+-    * PANVK_BC_AFRC is the coding-unit size in bytes: 32 (4 bits per
+-    * component, max 4-5 LSB error on real pictures), 24 or 16 (3 or 2 bits,
+-    * lossier), 0 = off. Unset, BC1/BC2 take 24 (12 bpp): their colour is a
+-    * 4-entry 565 palette and BC2 alpha is 4-bit, so 3 bits per component
+-    * leave the error against the source picture unchanged (35.03 vs 35.05
+-    * dB colour, BC2 alpha 31.35 vs 31.33 dB). BC1 punch-through blocks
+-    * are the weak spot (alpha max 34 LSB at 32, 70 at 24, no texel crosses
+-    * the 0.5 alpha-test threshold at either). BC3/BC7 keep 32: at 24 the
+-    * BC3 alpha loses 0.7 dB (max 46 LSB). R8/RG8 (BC4/BC5) stay
+-    * uncompressed: at the same rate their error is 25-50 LSB, too much for
+-    * normal and height maps. Cube-compatible images keep AFBC: AFRC cube
+-    * sampling is untested. */
++   /* AFRC can alter decoded RGBA8 BC texels even with PANVK_BC_MODE=exact.
++    * PANVK_BC_AFRC explicitly selects 16, 24 or 32-byte coding units;
++    * unset or 0 disables this lossy transformation.
++    * R8/RG8 shadows and cube-compatible images keep their existing layout. */
+    static const uint64_t afrc_mods[] = {
+       DRM_FORMAT_MOD_ARM_AFRC(AFRC_FORMAT_MOD_CU_SIZE_P0(AFRC_FORMAT_MOD_CU_SIZE_16)),
+       DRM_FORMAT_MOD_ARM_AFRC(AFRC_FORMAT_MOD_CU_SIZE_P0(AFRC_FORMAT_MOD_CU_SIZE_24)),
+@@ -506,15 +532,7 @@ panvk_bc_shadow_info(const struct panvk_image *image, VkImageCreateInfo *info,
+       return;
+    }
+
+-   const bool bc12 = image->vk.format >= VK_FORMAT_BC1_RGB_UNORM_BLOCK &&
+-                     image->vk.format <= VK_FORMAT_BC2_SRGB_BLOCK;
+-   /* BC1 RGB (no alpha) and BC7: 16 (8 bpp), sampling cost unchanged. */
+-   const bool bc8 = image->vk.format == VK_FORMAT_BC1_RGB_UNORM_BLOCK ||
+-                    image->vk.format == VK_FORMAT_BC1_RGB_SRGB_BLOCK ||
+-                    image->vk.format == VK_FORMAT_BC7_UNORM_BLOCK ||
+-                    image->vk.format == VK_FORMAT_BC7_SRGB_BLOCK;
+-   const unsigned cu =
+-      debug_get_num_option("PANVK_BC_AFRC", bc8 ? 16 : bc12 ? 24 : 32);
++   const unsigned cu = panvk_bc_afrc_cu();
+
+    if ((cu == 16 || cu == 24 || cu == 32) &&
+        image->bc_format == VK_FORMAT_R8G8B8A8_UNORM &&
+diff --git a/src/panfrost/vulkan/panvk_physical_device.c b/src/panfrost/vulkan/panvk_physical_device.c
+index c12effc3e247bcbb3260d2ed48b8ae6066f40a4e..e1567c0ac1a9e442a863dc8bab90f475e5a72e32 100644
+--- a/src/panfrost/vulkan/panvk_physical_device.c
++++ b/src/panfrost/vulkan/panvk_physical_device.c
+@@ -1921,7 +1921,7 @@ panvk_bc_emul_enabled(const struct panvk_physical_device *physical_device)
+
+ /* BC lowmem: on v10+ (CSF) with BC emulation and the fragment decode path
+  * (no PANVK_DEBUG=bc_compute/no_gs), when every ETC2/EAC format is native.
+- * On by default; PANVK_BC_MODE=exact keeps the exact decoded shadows. */
++ * Opt-in with PANVK_BC_MODE=lowmem; otherwise keep decoded shadows. */
+ static int panvk_bc_mode_lowmem = -1;
+
+ bool
+@@ -1940,7 +1940,7 @@ panvk_bc_lowmem_enabled(const struct panvk_physical_device *device)
+
+       if (mode && strcmp(mode, "lowmem") && strcmp(mode, "exact"))
+          mesa_logw("panvk: unknown PANVK_BC_MODE=%s, using exact", mode);
+-      panvk_bc_mode_lowmem = !mode || !strcmp(mode, "lowmem");
++      panvk_bc_mode_lowmem = mode && !strcmp(mode, "lowmem");
+    }
+
+    if (!panvk_bc_mode_lowmem ||
