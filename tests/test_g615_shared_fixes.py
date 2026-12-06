@@ -27,6 +27,16 @@ def run_c(source):
 
 
 class G615SharedFixTests(unittest.TestCase):
+    def test_kbase_ring_publishes_before_full_ring_wait(self):
+        source = (MESA / "src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c").read_text()
+        start = source.index("static VkResult\nkbase_subqueue_reserve_ring")
+        end = source.index("\n/* PANVK_KBASE_HEAP_SLOTS", start)
+        helper = source[start:end]
+        publish = helper.index("kbase_subqueue_publish(queue, subqueue);")
+        wait = helper.index("kbase_subqueue_wait_seqno(")
+        assert publish < wait
+        assert "if (subq->kbase.insert - extract + required <= KBASE_RINGBUF_SIZE)" in helper
+
     def test_nested_maps_are_reference_counted(self):
         source = (MESA / "src/panfrost/vulkan/panvk_device_memory.c").read_text()
         header = (MESA / "src/panfrost/vulkan/panvk_device_memory.h").read_text()

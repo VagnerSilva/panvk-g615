@@ -1,0 +1,52 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Copilot <223556219+Copilot@users.noreply.github.com>
+Date: Fri, 6 Dec 2026 23:18:00 -0300
+Subject: [PATCH] panvk: publish full Kbase ring before waiting
+
+Purpose: Prevent a 64 KiB Kbase userspace ring from waiting on jobs which have not been published to firmware during a large submit.
+Source/Reference: fauxvktest 1.36 stress.many_command_buffers_one_submit on Moto G86 Mali-G615 MC2; 4096 command buffers return VK_ERROR_DEVICE_LOST.
+Tested GPU: Static/build only; Moto rerun remains NOT EXECUTED.
+Tested Kbase UAPI: CSF userspace queue ring only; matching runtime rerun pending.
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
+Dependencies: csf-v11/001..256
+Validation test: tests/test_g615_shared_fixes.py publish-before-wait regression; Android static build; strict apply-patches.sh replay.
+
+The large-submit path emits a qsubmit for every nonempty command-buffer
+subqueue into the 64 KiB userspace ring. kbase_subqueue_reserve_ring() waits
+for the emitted seqno when the next wrapper does not fit, but the ordinary
+path publishes CS_INSERT only after all qsubmits have been emitted.
+
+When the ring first becomes full, publish the current insert offset and
+kick the Kbase subqueue before waiting. This makes the emitted jobs visible
+to firmware and allows extract/seqno progress to reclaim the ring. Small
+submissions retain the original end-of-submit publication behavior.
+
+---
+diff --git a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
+index 0ffbc16e0b063ff623414d9e1b22caf44b67c128..9bf28103b3dbf1738510d876a919f92690faf0cc 100644
+--- a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
++++ b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
+@@ -425,6 +425,9 @@ kbase_init_seqnos(struct panvk_gpu_queue *queue)
+    return VK_SUCCESS;
+ }
+
++static void
++kbase_subqueue_publish(struct panvk_gpu_queue *queue, uint32_t subqueue);
++
+ /* Emit one job into the subqueue ring: cache maintenance, a CALL to the
+  * command stream, then a SYNC_ADD64 on the subqueue seqno cell deferred on
+  * all scoreboard slots — the same sequence the panthor kernel driver emits
+@@ -449,6 +452,13 @@ kbase_subqueue_reserve_ring(struct panvk_gpu_queue *queue,
+    if (subq->kbase.insert - extract + required <= KBASE_RINGBUF_SIZE)
+       return VK_SUCCESS;
+
++   /* The normal submit path publishes only after every qsubmit is emitted.
++    * Large submissions can exhaust the 64 KiB userspace ring before then,
++    * leaving the GPU unaware of jobs whose completion this wait needs.
++    * Publish this subqueue now so the wait can make progress and reclaim
++    * enough ring space for the next entry. */
++   kbase_subqueue_publish(queue, subqueue);
++
+    VkResult result = kbase_subqueue_wait_seqno(
+       queue, subqueue, subq->kbase.emitted_jobs, BITFIELD_BIT(subqueue),
+       false, UINT64_MAX);

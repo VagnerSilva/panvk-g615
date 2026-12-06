@@ -45,7 +45,7 @@ The remaining 38 `jm-v9`/`jm-v7` patches have also been retired. Their
 dependencies extracted into 235-240 and the evidence for dropping each
 legacy implementation. Other architecture families are not selected.
 
-The G615-only series contains 214 patches by default, including sync
+The G615-only series contains 215 patches by default, including sync
 002-005, 007 and 008. PanVK builds only v11 and checks the actual Kbase CSF context in
 addition to the G615 product ID. The six replacement patches follow their
 late v11 prerequisites: Kbase/model APIs (235), varying architecture (236),
@@ -161,6 +161,14 @@ L1 frames and hundreds of reference frames, the same command buffer produced
 the original hash every time. Command buffers with
 `VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT` deliberately use the original
 GPU setup path because their mutable tessellation state may overlap.
+
+### Patch 257: publish full Kbase ring before wait
+
+Large Kbase submissions can exhaust the 64 KiB userspace queue ring before
+the ordinary end-of-submit publication. Patch 257 publishes the current
+`CS_INSERT` before waiting for ring reclamation, allowing firmware to consume
+the emitted wrappers and advance extract/seqno. Small submissions retain their
+single end-of-submit publication.
 
 ### Patch 256: nested memory-map reference counting
 

@@ -140,7 +140,7 @@ diff --git a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/
 index 0e258c6977983d6164001637755e1384b9097768..b6e690b04204d178acfe4129ce7ecff4168303cc 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
-@@ -481,7 +481,8 @@
+@@ -491,7 +491,8 @@
  kbase_subqueue_emit_job(struct panvk_gpu_queue *queue, uint32_t subqueue,
                          uint64_t stream_addr, uint32_t stream_size,
                          uint32_t flush_id, uint64_t gpu_id,
@@ -150,7 +150,7 @@ index 0e258c6977983d6164001637755e1384b9097768..b6e690b04204d178acfe4129ce7ecff4
  {
     struct panvk_device *dev = to_panvk_device(queue->vk.base.device);
     const struct drm_panthor_csif_info *csif_info = panvk_get_csif_props(dev);
-@@ -574,13 +575,13 @@
+@@ -584,13 +585,13 @@
     uint64_t seqno_addr = kbase_subqueue_seqno_dev_addr(queue, subqueue);
     uint64_t target_seqno = subq->kbase.emitted_jobs + 1;
 
@@ -170,7 +170,7 @@ index 0e258c6977983d6164001637755e1384b9097768..b6e690b04204d178acfe4129ce7ecff4
        cs_sync64_wait(&b, false, MALI_CS_CONDITION_GREATER, val64, addr64);
     }
 
-@@ -1416,7 +1417,7 @@
+@@ -1426,7 +1427,7 @@
           kbase_subqueue_emit_job(queue, subqueue, subq->kbase.init_stream_addr,
                                   subq->kbase.init_stream_size,
                                   subq->kbase.init_flush_id,
@@ -179,7 +179,7 @@ index 0e258c6977983d6164001637755e1384b9097768..b6e690b04204d178acfe4129ce7ecff4
        if (res != VK_SUCCESS)
           return panvk_errorf(dev->vk.physical, VK_ERROR_INITIALIZATION_FAILED,
                               "Failed to initialize subqueue");
-@@ -3163,22 +3164,73 @@
+@@ -3173,22 +3174,73 @@
     //              __func__);
     // }
 
@@ -261,7 +261,7 @@ index 0e258c6977983d6164001637755e1384b9097768..b6e690b04204d178acfe4129ce7ecff4
        }
 
        result = vk_sync_wait(&dev->vk, wait->sync, wait->wait_value,
-@@ -3205,9 +3257,11 @@
+@@ -3215,9 +3267,11 @@
                                         qsubmit->stream_size,
                                         qsubmit->latest_flush,
                                         submit->phys_dev->kmod.dev->props.gpu_id,

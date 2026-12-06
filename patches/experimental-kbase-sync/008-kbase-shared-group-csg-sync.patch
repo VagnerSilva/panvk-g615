@@ -42,7 +42,7 @@ diff --git a/src/panfrost/vulkan/csf/panvk_queue.h b/src/panfrost/vulkan/csf/pan
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
 --- a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
-@@ -1057,11 +1057,10 @@ kbase_destroy_group(struct panvk_gpu_queue *queue)
+@@ -1067,11 +1067,10 @@ kbase_destroy_group(struct panvk_gpu_queue *queue)
        pan_kmod_bo_put(subq->kbase.ringbuf_bo);
        subq->kbase.ringbuf_bo = NULL;
        subq->kbase.user_io = NULL;
@@ -59,7 +59,7 @@ diff --git a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/
     }
  }
 
-@@ -1074,19 +1073,17 @@ kbase_create_group(struct panvk_gpu_queue *queue)
+@@ -1084,19 +1083,17 @@ kbase_create_group(struct panvk_gpu_queue *queue)
 
     queue->group_handle = UINT32_MAX;
 
@@ -86,7 +86,7 @@ diff --git a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/
        subq->kbase.ringbuf_bo =
           pan_kmod_bo_alloc(dev->kmod.dev, dev->kmod.vm, KBASE_RINGBUF_SIZE,
                             0);
-@@ -1131,7 +1128,7 @@ kbase_create_group(struct panvk_gpu_queue *queue)
+@@ -1141,7 +1138,7 @@ kbase_create_group(struct panvk_gpu_queue *queue)
        }
 
        subq->kbase.user_io = kbase_kmod_csf_queue_bind(
@@ -95,7 +95,7 @@ diff --git a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/
           subq->kbase.ringbuf_dev,
           KBASE_RINGBUF_SIZE);
        if (!subq->kbase.user_io) {
-@@ -1142,9 +1139,9 @@ kbase_create_group(struct panvk_gpu_queue *queue)
+@@ -1152,9 +1149,9 @@ kbase_create_group(struct panvk_gpu_queue *queue)
 
        subq->kbase.insert = 0;
        subq->kbase.emitted_jobs = 0;
