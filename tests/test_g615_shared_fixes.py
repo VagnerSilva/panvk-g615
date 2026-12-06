@@ -27,6 +27,62 @@ def run_c(source):
 
 
 class G615SharedFixTests(unittest.TestCase):
+    def test_zero_color_mask_preserves_blend_destination(self):
+        source = (MESA / "src/panfrost/lib/pan_blend.c").read_text()
+        start = source.index("bool\npan_blend_reads_dest")
+        end = source.index("\n/* Create the descriptor", start)
+        panvk = (MESA / "src/panfrost/vulkan/panvk_vX_blend.c").read_text()
+        assert "if (!cb->attachments[i].write_mask)" not in panvk
+        headers = r"""
+#include <assert.h>
+#include <stdbool.h>
+enum pipe_blendfactor {
+   PIPE_BLENDFACTOR_ZERO,
+   PIPE_BLENDFACTOR_ONE,
+   PIPE_BLENDFACTOR_SRC_COLOR,
+   PIPE_BLENDFACTOR_DST_COLOR,
+   PIPE_BLENDFACTOR_SRC_ALPHA,
+   PIPE_BLENDFACTOR_DST_ALPHA,
+   PIPE_BLENDFACTOR_SRC_ALPHA_SATURATE,
+};
+struct pan_blend_equation {
+   unsigned color_mask;
+   bool blend_enable;
+   unsigned rgb_func, alpha_func;
+   enum pipe_blendfactor rgb_src_factor, rgb_dst_factor;
+   enum pipe_blendfactor alpha_src_factor, alpha_dst_factor;
+};
+static bool is_min_max(unsigned function) { return false; }
+static bool is_dest_factor(enum pipe_blendfactor factor, bool alpha)
+{
+   if (factor == PIPE_BLENDFACTOR_DST_ALPHA ||
+       factor == PIPE_BLENDFACTOR_DST_COLOR)
+      return true;
+   return !alpha && factor == PIPE_BLENDFACTOR_SRC_ALPHA_SATURATE;
+}
+"""
+        helper = source[start:end]
+        run_c(headers + helper + r"""
+int main(void)
+{
+   struct pan_blend_equation eq = {
+      .color_mask = 0,
+      .blend_enable = false,
+   };
+   assert(pan_blend_reads_dest(eq));
+   eq.color_mask = 0x5;
+   assert(pan_blend_reads_dest(eq));
+   eq.color_mask = 0xf;
+   eq.blend_enable = true;
+   eq.rgb_src_factor = PIPE_BLENDFACTOR_ZERO;
+   eq.rgb_dst_factor = PIPE_BLENDFACTOR_ZERO;
+   eq.alpha_src_factor = PIPE_BLENDFACTOR_ZERO;
+   eq.alpha_dst_factor = PIPE_BLENDFACTOR_ZERO;
+   assert(!pan_blend_reads_dest(eq));
+   return 0;
+}
+""")
+
     def test_push_set_storage_covers_combined_descriptor_stride(self):
         layout = (MESA / "src/panfrost/vulkan/panvk_descriptor_set_layout.h").read_text()
         desc_state = (MESA / "src/panfrost/vulkan/panvk_cmd_desc_state.h").read_text()

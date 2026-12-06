@@ -45,7 +45,7 @@ The remaining 38 `jm-v9`/`jm-v7` patches have also been retired. Their
 dependencies extracted into 235-240 and the evidence for dropping each
 legacy implementation. Other architecture families are not selected.
 
-The G615-only series contains 212 patches by default, including sync
+The G615-only series contains 213 patches by default, including sync
 002-005, 007 and 008. PanVK builds only v11 and checks the actual Kbase CSF context in
 addition to the G615 product ID. The six replacement patches follow their
 late v11 prerequisites: Kbase/model APIs (235), varying architecture (236),
@@ -161,6 +161,16 @@ L1 frames and hundreds of reference frames, the same command buffer produced
 the original hash every time. Command buffers with
 `VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT` deliberately use the original
 GPU setup path because their mutable tessellation state may overlap.
+
+### Patch 255: masked MRT destination preservation
+
+Patch 255 treats every non-full color mask, including zero, as a destination
+read and keeps zero-mask MRTs in blend preparation. This emits a preserving
+fixed-function no-op instead of omitting the attachment descriptor.
+
+The regression extracts the actual `pan_blend_reads_dest()` helper and checks
+mask zero, partial masks and full RGBA. Hardware acceptance is
+`core.mrt_partial_kill`: RT1 must retain its value when its write mask is zero.
 
 ### Patch 254: push descriptor storage stride
 
