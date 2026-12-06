@@ -45,7 +45,7 @@ The remaining 38 `jm-v9`/`jm-v7` patches have also been retired. Their
 dependencies extracted into 235-240 and the evidence for dropping each
 legacy implementation. Other architecture families are not selected.
 
-The G615-only series contains 210 patches by default, including sync
+The G615-only series contains 211 patches by default, including sync
 002-005, 007 and 008. PanVK builds only v11 and checks the actual Kbase CSF context in
 addition to the G615 product ID. The six replacement patches follow their
 late v11 prerequisites: Kbase/model APIs (235), varying architecture (236),
@@ -135,6 +135,32 @@ Pillow dependency installed, run its host regressions:
 ```sh
 python3 -B -m unittest discover -s tests/dxvk/vulkan/bc -p 'test_bc_verify.py'
 ```
+
+### Patch 253: direct tessellation CPU setup
+
+Patch 253 removes the one-lane `panlib_tess_setup_step()` compute dispatch for
+direct, unconditional tessellation draws whose patches fit in one non-nested
+chunk. Those setup values are fully known while recording and are written into
+the command allocation; CS stores reset only the heap bottom and primitive
+cursor on each execution, preserving reusable command buffers.
+
+Zero-work, conditional, indirect, TCS-queried, nested, multi-chunk and
+simultaneous-use command buffers keep the existing dynamic setup kernel. `PANVK_TESS_CPU_SETUP=0`
+restores that path for the whole device.
+
+On Moto G86 / Mali-G615 MC2, same-binary A/B runs preserved the pixel hash and
+reduced the no-GS L1 256-draw workload from `107.8 us/draw` with the option off
+to `91.3-91.8 us/draw` with it on. The functional validation completed
+24/24 tessellation cases and 4/4 conditional-rendering cases with zero
+mismatch. This patch does not claim a presentation FPS gain or long-run
+stability.
+
+The benchmark was additionally modified only in the disposable validation
+workspace to compare the readback hash after every resubmission. Across 49
+L1 frames and hundreds of reference frames, the same command buffer produced
+the original hash every time. Command buffers with
+`VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT` deliberately use the original
+GPU setup path because their mutable tessellation state may overlap.
 
 Patch 241 enables private BO accounting in the default memory budget and
 subtracts a configurable reserve before using 85% of the remaining available
