@@ -27,6 +27,406 @@ def run_c(source):
 
 
 class G615SharedFixTests(unittest.TestCase):
+    def test_panvk_keeps_android_needed_for_weak_surface_symbols(self):
+        meson = (MESA / "src/panfrost/vulkan/meson.build").read_text()
+        link_block = meson[
+            meson.index("panvk_link_args = ["):
+            meson.index("# TODO: Re-enable the symbol check")
+        ]
+        self.assertIn("'-Wl,--no-as-needed'", link_block)
+        self.assertIn("'-l:libandroid.so'", link_block)
+        self.assertIn("'-Wl,--as-needed'", link_block)
+
+    def test_cancelled_destroy_job_stops_and_unrefs_worker(self):
+        wsi = (MESA / "src/panfrost/vulkan/panvk_wsi.c").read_text()
+        enqueue = wsi[
+            wsi.index("panvk_android_enqueue_surface_job("):
+            wsi.index("panvk_android_swapchain_wait_for_present2(")
+        ]
+        queued_cancel = enqueue[
+            enqueue.index("if (job->state == PANVK_ANDROID_JOB_QUEUED)"):
+            enqueue.index("} else {")
+        ]
+        self.assertIn(
+            "if (job->type == PANVK_ANDROID_SURFACE_JOB_DESTROY)",
+            queued_cancel,
+        )
+        self.assertLess(
+            queued_cancel.index("worker_stopping = true"),
+            queued_cancel.index("u_cnd_monotonic_broadcast"),
+        )
+        run_c(r"""
+#include <assert.h>
+#include <pthread.h>
+#include <stdbool.h>
+#include <stdlib.h>
+struct tracker {
+   pthread_mutex_t mutex;
+   pthread_cond_t cond;
+   bool worker_stopping;
+   int refcount;
+};
+struct job {
+   bool destroy;
+};
+static void *worker(void *data)
+{
+   struct tracker *tracker = data;
+   pthread_mutex_lock(&tracker->mutex);
+   while (!tracker->worker_stopping)
+      pthread_cond_wait(&tracker->cond, &tracker->mutex);
+   pthread_mutex_unlock(&tracker->mutex);
+   pthread_mutex_lock(&tracker->mutex);
+   tracker->refcount--;
+   pthread_mutex_unlock(&tracker->mutex);
+   return NULL;
+}
+int main(void)
+{
+   struct tracker tracker = {
+      .mutex = PTHREAD_MUTEX_INITIALIZER,
+      .cond = PTHREAD_COND_INITIALIZER,
+      .refcount = 1,
+   };
+   struct job job = { .destroy = true };
+   pthread_t thread;
+   assert(pthread_create(&thread, NULL, worker, &tracker) == 0);
+   pthread_mutex_lock(&tracker.mutex);
+   if (job.destroy)
+      tracker.worker_stopping = true;
+   pthread_cond_broadcast(&tracker.cond);
+   pthread_mutex_unlock(&tracker.mutex);
+   assert(pthread_join(thread, NULL) == 0);
+   assert(tracker.refcount == 0);
+   return 0;
+}
+""")
+
+    def test_release_thread_failure_does_not_reuse_predecessor(self):
+        wsi = (MESA / "src/panfrost/vulkan/panvk_wsi.c").read_text()
+        callback = wsi[
+            wsi.index("panvk_android_present_complete("):
+            wsi.index("panvk_android_surface_worker(")
+        ]
+        failure = callback[callback.index("if (pthread_result == 0)"):]
+        self.assertIn("release_fence_thread_failed = true;", failure)
+        self.assertIn("!release_fence_thread_failed &&", failure)
+        self.assertIn(
+            "release_fence_fd == -1",
+            failure,
+        )
+        self.assertEqual(callback.count("close(release_context->fence_fd);"), 1)
+        self.assertIn(
+            "if (release_fence_fd >= 0 && !release_wait_started)",
+            failure,
+        )
+
+    def test_async_release_failure_does_not_retain_swapchain_pointer(self):
+        wsi = (MESA / "src/panfrost/vulkan/panvk_wsi.c").read_text()
+        context = wsi[
+            wsi.index("struct panvk_android_present_context {"):
+            wsi.index("struct panvk_android_release_fence_context {")
+        ]
+        reconcile = wsi[
+            wsi.index("panvk_android_remove_pending_context("):
+            wsi.index("panvk_android_present_complete(")
+        ]
+        self.assertNotIn("panvk_android_swapchain *", context)
+        self.assertNotIn("context->swapchain", reconcile)
+        self.assertNotIn("previous_displayed_image_index", context)
+
+    def test_panprobe_exercises_android_present_wait_v1_and_v2(self):
+        source = (ROOT / "apps/panvk-test/app/src/main/cpp/swapchain.c").read_text()
+        native = (ROOT / "apps/panvk-test/app/src/main/java/dev/zenithblue/panvktest/Native.kt").read_text()
+        activity = (ROOT / "apps/panvk-test/app/src/main/java/dev/zenithblue/panvktest/MainActivity.kt").read_text()
+        assert 'TestCase("swapchain_present_wait"' in activity
+        assert "external fun swapchainTest(" in native
+        assert "presentWaitMode: Boolean" in native
+        assert "VkPresentIdKHR" in source
+        assert "VkPresentId2KHR" in source
+        assert "PFN_vkWaitForPresentKHR" in source
+        assert "PFN_vkWaitForPresent2KHR" in source
+        assert "PRESENT_WAIT_FRAMES 20" in source
+        assert "PRESENT_WAIT_RAPID %d/%d" in source
+        assert "PASS swapchain_present_wait" in source
+
+    def test_android_present_wait_uses_surface_control_completion(self):
+        source = (MESA / "src/panfrost/vulkan/panvk_vX_physical_device.c").read_text()
+        wsi = (MESA / "src/panfrost/vulkan/panvk_wsi.c").read_text()
+        common_wsi = (MESA / "src/vulkan/wsi/wsi_common.c").read_text()
+        for symbol in (
+            ".KHR_present_wait = panvk_wsi_present_wait_available(),",
+            ".KHR_present_wait2 = panvk_wsi_present_wait_available(),",
+            ".presentWait = panvk_wsi_present_wait_available(),",
+            ".presentWait2 = panvk_wsi_present_wait_available(),",
+        ):
+            self.assertIn(symbol, source)
+        self.assertIn("ASurfaceControl_createFromWindow", wsi)
+        self.assertIn("ASurfaceTransaction_setBuffer", wsi)
+        self.assertIn("ASurfaceTransaction_setOnComplete", wsi)
+        self.assertIn("AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE |", wsi)
+        self.assertIn("AHARDWAREBUFFER_USAGE_COMPOSER_OVERLAY |", wsi)
+        self.assertNotIn("ASurfaceControl_acquire", wsi)
+        self.assertIn("panvk_android_surface_worker", wsi)
+        self.assertIn("ASurfaceTransaction_apply(transaction);", wsi)
+        self.assertIn("PANVK_ANDROID_SURFACE_JOB_PRESENT", wsi)
+        self.assertIn("PANVK_ANDROID_SURFACE_JOB_DESTROY", wsi)
+        self.assertIn("extern __attribute__((weak)) ASurfaceControl",
+                      wsi)
+        self.assertIn("panvk_android_surface_control_stub", wsi)
+        self.assertIn("panvk_wsi_present_wait_available", wsi)
+        self.assertIn("ASurfaceTransactionStats_getPreviousReleaseFenceFd",
+                      wsi)
+        self.assertIn("ANativeWindow_unlockAndPost", queue := wsi[
+            wsi.index("panvk_android_swapchain_queue_present("):
+            wsi.index("panvk_android_swapchain_destroy(")
+        ])
+        self.assertIn("pending_contexts++", wsi)
+        self.assertIn("pending_tail->next = context", wsi)
+        self.assertIn(
+            "chain->base.wait_for_present = "
+            "panvk_android_swapchain_wait_for_present2;",
+            wsi,
+        )
+        callback = wsi[
+            wsi.index("panvk_android_present_complete("):
+            wsi.index("panvk_android_swapchain_wait_for_present2(")
+        ]
+        self.assertIn("u_cnd_monotonic_broadcast", callback)
+        self.assertIn("ASurfaceTransactionStats_getPreviousReleaseFenceFd",
+                      callback)
+        self.assertIn("panvk_android_release_fence_thread", callback)
+        self.assertIn("pthread_attr_setdetachstate", callback)
+        self.assertIn("PTHREAD_CREATE_DETACHED", callback)
+        self.assertNotIn("thrd_detach", callback)
+        self.assertIn("context->released_ahb = NULL;", callback)
+        self.assertNotIn("thrd_join(", callback)
+        self.assertIn("close(release_fence_fd);", callback)
+        release_wait = wsi[
+            wsi.index("panvk_android_complete_release("):
+            wsi.index("panvk_android_release_fence_thread(")
+        ]
+        self.assertIn("while (sync_wait(fence_fd, -1) != 0)", release_wait)
+        self.assertIn("errno == EINTR", release_wait)
+        self.assertIn("if (released && tracker->error == VK_SUCCESS)",
+                      release_wait)
+        self.assertIn("if (released && released_ahb)", release_wait)
+        self.assertIn("return released;", release_wait)
+        self.assertIn("retained_releases", callback)
+        self.assertIn("release_context->fence_fd = -1;", callback)
+        self.assertIn("context->fence_fd = -1;", callback)
+        self.assertIn("pending_head->complete", callback)
+        self.assertNotIn("panvk_android_complete_release(release_fence_fd,",
+                         callback)
+        self.assertNotIn("MAX2(tracker->completed_present_id", callback)
+        self.assertIn("if (complete->present_id &&", callback)
+        self.assertIn("complete->present_id > tracker->completed_present_id",
+                      callback)
+        acquire = wsi[
+            wsi.index("panvk_android_swapchain_acquire_next_image("):
+            wsi.index("panvk_android_swapchain_release_images(")
+        ]
+        self.assertIn("PANVK_ANDROID_IMAGE_AVAILABLE", acquire)
+        self.assertIn("PANVK_ANDROID_IMAGE_ACQUIRED", acquire)
+        self.assertIn("tracker->destroying", acquire)
+        self.assertIn("VK_ERROR_OUT_OF_DATE_KHR", acquire)
+        self.assertIn("u_cnd_monotonic_timedwait", acquire)
+        self.assertIn("info->timeout == 0", acquire)
+        self.assertIn("VK_NOT_READY", acquire)
+        waiter = wsi[
+            wsi.index("panvk_android_swapchain_wait_for_present2("):
+            wsi.index("panvk_android_swapchain_queue_present(")
+        ]
+        self.assertIn("u_cnd_monotonic_timedwait", waiter)
+        self.assertLess(
+            waiter.index("present_id <= tracker->completed_present_id"),
+            waiter.index("tracker->active_operations++"),
+        )
+        self.assertNotIn("completed_present_id = MAX2", queue)
+        self.assertIn("PANVK_ANDROID_SURFACE_JOB_PRESENT", queue)
+        self.assertIn("panvk_android_enqueue_surface_job", queue)
+        self.assertIn("mtx_lock(&chain->submit_mutex)", queue)
+        self.assertIn("chain->displayed_image_index = image_index", queue)
+        self.assertIn("context->embedded = false", queue)
+        worker = wsi[
+            wsi.index("panvk_android_surface_worker("):
+            wsi.index("panvk_android_enqueue_surface_job(")
+        ]
+        self.assertIn("ASurfaceTransaction_create", worker)
+        self.assertIn("ASurfaceTransaction_apply", worker)
+        self.assertIn("PANVK_ANDROID_JOB_PROCESSING", worker)
+        self.assertIn("job->producer_abandoned", worker)
+        self.assertIn("panvk_android_remove_pending_context", worker)
+        self.assertIn(
+            "if (!transaction_applied && context->released_ahb)",
+            wsi,
+        )
+        self.assertIn("p_atomic_dec_zero(&job->refcount)", wsi[
+            wsi.index("panvk_android_enqueue_surface_job("):
+            wsi.index("panvk_android_swapchain_wait_for_present2(")
+        ])
+        self.assertIn("files(lib + '_stub.cpp')",
+                      (MESA / "src/android_stub/meson.build").read_text())
+        self.assertEqual(
+            queue.count(
+                "swapchain->get_wsi_image(swapchain, image_index)"
+                "->acquired = false;"
+            ),
+            2,
+        )
+        self.assertIn("WaitForFences", queue)
+        self.assertIn("exceptional DeviceWaitIdle fallback", queue)
+        self.assertLess(
+            queue.index("if (!swapchain->fences ||"),
+            queue.index("DeviceWaitIdle"),
+        )
+        self.assertEqual(queue.count("DeviceWaitIdle"), 2)
+        self.assertIn("if (!swapchain->fences ||", queue)
+        self.assertNotIn("PANVK_ANDROID_PRESENT_FENCE=0", queue)
+        self.assertIn(
+            "wsi_image_signal_info_add_fence(&image_signal_infos[i],\n"
+            "                                      swapchain->fences[image_index]);",
+            common_wsi,
+        )
+        self.assertIn("image_signal_infos[i].fence_count,", common_wsi)
+        self.assertIn("image_signal_infos[i].fences);", common_wsi)
+        self.assertIn("wsi->CreateFence", common_wsi)
+        self.assertIn("wsi->ResetFences", common_wsi)
+        self.assertIn(
+            "wsi_image_signal_info_add_fence(&image_signal_infos[i],",
+            common_wsi,
+        )
+        self.assertIn(
+            "wsi_queue_submit2_unordered(wsi, swapchain->blit.queue,",
+            common_wsi,
+        )
+        self.assertLess(queue.index("WaitForFences"),
+                        queue.index("panvk_android_enqueue_surface_job"))
+        self.assertIn("PANVK_ANDROID_IMAGE_COMPOSITOR", queue)
+        waiter_start = waiter.index(
+            "while (!tracker->has_completed_present ||"
+        )
+        self.assertGreater(waiter.index("tracker->error", waiter_start),
+                           waiter_start)
+        destroy = wsi[
+            wsi.index("panvk_android_swapchain_destroy("):
+            wsi.index("panvk_wsi_android_create_swapchain(")
+        ]
+        self.assertIn("tracker->destroying = true", destroy)
+        self.assertIn("tracker->pending_contexts", destroy)
+        self.assertIn("tracker->release_waiters", destroy)
+        self.assertIn("AHardwareBuffer_release", destroy)
+        self.assertIn("break;", destroy[destroy.index("pending_contexts"):])
+        self.assertIn("drain_failed = true", destroy)
+        self.assertIn("PANVK_ANDROID_SURFACE_JOB_DESTROY", destroy)
+        self.assertIn("tracker->owned_ahbs", destroy)
+        self.assertIn("chain->displayed_image_index = "
+                      "context->released_image_index", queue)
+        self.assertNotIn("teardown_transaction", wsi)
+        self.assertIn("ASurfaceTransaction_reparent", worker)
+        self.assertIn("u_cnd_monotonic_timedwait", destroy)
+        self.assertNotIn("ASurfaceTransaction_setBuffer(transaction",
+                         destroy)
+        self.assertIn("drain_failed || tracker->error != VK_SUCCESS", destroy)
+        self.assertIn("panvk_android_tracker_tombstone(tracker);",
+                      destroy[destroy.index(
+                         "drain_failed || tracker->error != VK_SUCCESS"
+                      ):])
+        self.assertIn("retaining AHardwareBuffers in", destroy)
+        tracker_unref = wsi[
+            wsi.index("panvk_android_present_tracker_unref("):
+            wsi.index("panvk_android_present_tracker_create(")
+        ]
+        self.assertIn("close(retained->fence_fd);", tracker_unref)
+        self.assertIn("tracker->surface_control", tracker_unref)
+        self.assertIn("return VK_SUCCESS;", destroy)
+        self.assertIn("final tracker tombstone", destroy)
+        self.assertIn("pCreateInfo->minImageCount >", wsi)
+        self.assertIn("return VK_ERROR_INITIALIZATION_FAILED;", wsi)
+        self.assertEqual(wsi.count("ASurfaceTransaction_create();"), 1)
+        for operation in (acquire, queue, wsi[
+            wsi.index("panvk_android_swapchain_release_images("):
+            wsi.index("panvk_android_present_tracker_unref(")
+        ]):
+            self.assertIn("panvk_android_operation_begin", operation)
+            self.assertIn("panvk_android_operation_end", operation)
+        self.assertIn("tracker->active_operations++", waiter)
+        self.assertIn("panvk_android_operation_end", waiter)
+        self.assertIn("active_operations", destroy)
+        self.assertIn("panvk_android_tracker_tombstone", destroy)
+        self.assertIn("*applied_out = false", wsi)
+        self.assertIn("job_applied", queue)
+        self.assertIn("os_time_get_absolute_timeout(timeout)", wsi)
+        self.assertIn("pCreateInfo->oldSwapchain", wsi)
+        self.assertIn("wsi_swapchain_from_handle", wsi)
+        worker_attr = wsi[
+            wsi.index("panvk_android_present_complete("):
+            wsi.index("panvk_android_surface_worker(")
+        ]
+        self.assertIn("attr_initialized", worker_attr)
+        run_c(r"""
+#include <assert.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdlib.h>
+struct present {
+   uint64_t id;
+   bool complete;
+   struct present *next;
+};
+struct tracker {
+   struct present *head;
+   struct present *tail;
+   uint64_t completed;
+   bool image_available;
+};
+static struct present *queue_present(struct tracker *tracker, uint64_t id)
+{
+   struct present *present = calloc(1, sizeof(*present));
+   assert(present);
+   present->id = id;
+   if (tracker->tail)
+      tracker->tail->next = present;
+   else
+      tracker->head = present;
+   tracker->tail = present;
+   return present;
+}
+static void complete_present(struct tracker *tracker, struct present *present,
+                             bool release_fence_signaled)
+{
+   present->complete = true;
+   if (!release_fence_signaled)
+      tracker->image_available = false;
+   while (tracker->head && tracker->head->complete) {
+      struct present *done = tracker->head;
+      tracker->head = done->next;
+      if (!tracker->head)
+         tracker->tail = NULL;
+      if (done->id > tracker->completed)
+         tracker->completed = done->id;
+      free(done);
+   }
+}
+int main(void)
+{
+   struct tracker tracker = {0};
+   struct present *ten = queue_present(&tracker, 10);
+   struct present *eleven = queue_present(&tracker, 11);
+   complete_present(&tracker, eleven, false);
+   assert(tracker.completed == 0);
+   assert(!tracker.image_available);
+   complete_present(&tracker, ten, true);
+   assert(tracker.completed == 11);
+   struct present *without_id = queue_present(&tracker, 0);
+   complete_present(&tracker, without_id, true);
+   assert(tracker.completed == 11);
+   tracker.image_available = true;
+   assert(tracker.image_available);
+   return 0;
+}
+""")
+
     def test_kbase_ring_publishes_before_full_ring_wait(self):
         source = (MESA / "src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c").read_text()
         start = source.index("static VkResult\nkbase_subqueue_reserve_ring")

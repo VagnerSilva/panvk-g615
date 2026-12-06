@@ -23,6 +23,7 @@
 #define FRAMES 2
 #define MAX_IMG 16
 #define WAIT_NS 2000000000ull
+#define PRESENT_WAIT_FRAMES 20
 #define LOG_TAG "PanVKSwap"
 
 /* Phase tracker (watchdog thread) + cached ICD. Nothing else is process-global. */
@@ -76,6 +77,8 @@ struct Ctx {
     ANativeWindow *win;
     int failed;
     int timed_out;
+    int present_wait_mode;
+    int present_wait_supported;
     int slot;
     VkFormat format;
     VkColorSpaceKHR color_space;
@@ -102,6 +105,8 @@ struct Ctx {
     PFN_vkEnumeratePhysicalDevices vkEnumeratePhysicalDevices;
     PFN_vkGetPhysicalDeviceQueueFamilyProperties vkGetPhysicalDeviceQueueFamilyProperties;
     PFN_vkGetPhysicalDeviceMemoryProperties vkGetPhysicalDeviceMemoryProperties;
+    PFN_vkEnumerateDeviceExtensionProperties vkEnumerateDeviceExtensionProperties;
+    PFN_vkGetPhysicalDeviceFeatures2 vkGetPhysicalDeviceFeatures2;
     PFN_vkGetPhysicalDeviceSurfaceSupportKHR vkGetPhysicalDeviceSurfaceSupportKHR;
     PFN_vkGetPhysicalDeviceSurfaceCapabilitiesKHR vkGetPhysicalDeviceSurfaceCapabilitiesKHR;
     PFN_vkGetPhysicalDeviceSurfaceFormatsKHR vkGetPhysicalDeviceSurfaceFormatsKHR;
@@ -117,6 +122,8 @@ struct Ctx {
     PFN_vkGetSwapchainImagesKHR vkGetSwapchainImagesKHR;
     PFN_vkAcquireNextImageKHR vkAcquireNextImageKHR;
     PFN_vkQueuePresentKHR vkQueuePresentKHR;
+    PFN_vkWaitForPresentKHR vkWaitForPresentKHR;
+    PFN_vkWaitForPresent2KHR vkWaitForPresent2KHR;
     PFN_vkCreateImageView vkCreateImageView;
     PFN_vkDestroyImageView vkDestroyImageView;
     PFN_vkCreateRenderPass vkCreateRenderPass;
@@ -257,6 +264,8 @@ load_instance(struct Ctx *c, PFN_vkGetInstanceProcAddr gipa)
     LOAD_I(c, gipa, EnumeratePhysicalDevices);
     LOAD_I(c, gipa, GetPhysicalDeviceQueueFamilyProperties);
     LOAD_I(c, gipa, GetPhysicalDeviceMemoryProperties);
+    LOAD_I(c, gipa, EnumerateDeviceExtensionProperties);
+    LOAD_I(c, gipa, GetPhysicalDeviceFeatures2);
     LOAD_I(c, gipa, GetPhysicalDeviceSurfaceSupportKHR);
     LOAD_I(c, gipa, GetPhysicalDeviceSurfaceCapabilitiesKHR);
     LOAD_I(c, gipa, GetPhysicalDeviceSurfaceFormatsKHR);
@@ -279,6 +288,10 @@ load_device(struct Ctx *c)
     LOAD_D(c, GetSwapchainImagesKHR);
     LOAD_D(c, AcquireNextImageKHR);
     LOAD_D(c, QueuePresentKHR);
+    if (c->present_wait_mode) {
+        LOAD_D(c, WaitForPresentKHR);
+        LOAD_D(c, WaitForPresent2KHR);
+    }
     LOAD_D(c, CreateImageView);
     LOAD_D(c, DestroyImageView);
     LOAD_D(c, CreateRenderPass);
@@ -745,10 +758,95 @@ make_sync(struct Ctx *c)
 }
 
 static int
+prepare_present_wait(struct Ctx *c,
+                     const char **extensions, uint32_t *extension_count,
+                     VkDeviceCreateInfo *dci)
+{
+    VkExtensionProperties stack[64];
+    VkExtensionProperties *properties = stack;
+    uint32_t count = 0;
+    int have_id = 0, have_wait = 0, have_id2 = 0, have_wait2 = 0;
+
+    if (!chk(c, "vkEnumerateDeviceExtensionProperties",
+             c->vkEnumerateDeviceExtensionProperties(c->phys, NULL, &count, NULL)))
+        return 0;
+    if (count > 64) {
+        properties = calloc(count, sizeof *properties);
+        if (!properties)
+            return fail(c, "calloc", VK_ERROR_OUT_OF_HOST_MEMORY);
+    }
+    if (!chk(c, "vkEnumerateDeviceExtensionProperties",
+             c->vkEnumerateDeviceExtensionProperties(
+                c->phys, NULL, &count, properties))) {
+        if (properties != stack)
+            free(properties);
+        return 0;
+    }
+
+    for (uint32_t i = 0; i < count; i++) {
+        have_id |= !strcmp(properties[i].extensionName,
+                           VK_KHR_PRESENT_ID_EXTENSION_NAME);
+        have_wait |= !strcmp(properties[i].extensionName,
+                             VK_KHR_PRESENT_WAIT_EXTENSION_NAME);
+        have_id2 |= !strcmp(properties[i].extensionName,
+                            VK_KHR_PRESENT_ID_2_EXTENSION_NAME);
+        have_wait2 |= !strcmp(properties[i].extensionName,
+                              VK_KHR_PRESENT_WAIT_2_EXTENSION_NAME);
+    }
+    if (properties != stack)
+        free(properties);
+
+    if (!have_id || !have_wait || !have_id2 || !have_wait2) {
+        lg(c, "SKIP swapchain_present_wait: id=%d wait=%d id2=%d wait2=%d",
+           have_id, have_wait, have_id2, have_wait2);
+        return 1;
+    }
+
+    static VkPhysicalDevicePresentIdFeaturesKHR present_id = {
+       .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_FEATURES_KHR,
+       .presentId = VK_TRUE,
+    };
+    static VkPhysicalDevicePresentWaitFeaturesKHR present_wait = {
+       .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_WAIT_FEATURES_KHR,
+       .pNext = &present_id,
+       .presentWait = VK_TRUE,
+    };
+    static VkPhysicalDevicePresentId2FeaturesKHR present_id2 = {
+       .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_2_FEATURES_KHR,
+       .pNext = &present_wait,
+       .presentId2 = VK_TRUE,
+    };
+    static VkPhysicalDevicePresentWait2FeaturesKHR present_wait2 = {
+       .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_WAIT_2_FEATURES_KHR,
+       .pNext = &present_id2,
+       .presentWait2 = VK_TRUE,
+    };
+    static VkPhysicalDeviceFeatures2 features = {
+       .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
+       .pNext = &present_wait2,
+    };
+    c->vkGetPhysicalDeviceFeatures2(c->phys, &features);
+    if (!present_id.presentId || !present_wait.presentWait ||
+        !present_id2.presentId2 || !present_wait2.presentWait2) {
+        lg(c, "SKIP swapchain_present_wait: unsupported feature chain");
+        return 1;
+    }
+
+    extensions[(*extension_count)++] = VK_KHR_PRESENT_ID_EXTENSION_NAME;
+    extensions[(*extension_count)++] = VK_KHR_PRESENT_WAIT_EXTENSION_NAME;
+    extensions[(*extension_count)++] = VK_KHR_PRESENT_ID_2_EXTENSION_NAME;
+    extensions[(*extension_count)++] = VK_KHR_PRESENT_WAIT_2_EXTENSION_NAME;
+    dci->pNext = &present_wait2;
+    c->present_wait_supported = 1;
+    return 1;
+}
+
+static int
 init_all(struct Ctx *c, const char *driver)
 {
     float prio = 1.f;
-    const char *ext = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
+    const char *exts[5] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
+    uint32_t extension_count = 1;
     VkAndroidSurfaceCreateInfoKHR sci = {.sType = VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR,
                                          .window = c->win};
     VkDeviceQueueCreateInfo q = {.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
@@ -758,7 +856,7 @@ init_all(struct Ctx *c, const char *driver)
                              .queueCreateInfoCount = 1,
                              .pQueueCreateInfos = &q,
                              .enabledExtensionCount = 1,
-                             .ppEnabledExtensionNames = &ext};
+                             .ppEnabledExtensionNames = exts};
     set_phase("init");
     if (!open_icd(c, driver))
         return 0;
@@ -767,6 +865,11 @@ init_all(struct Ctx *c, const char *driver)
         return 0;
     if (!pick_gpu(c))
         return 0;
+    if (c->present_wait_mode &&
+        (!prepare_present_wait(c, exts, &extension_count, &di) ||
+         !c->present_wait_supported))
+        return c->failed ? 0 : 1;
+    di.enabledExtensionCount = extension_count;
     q.queueFamilyIndex = c->qf;
     if (!chk0(c, "vkCreateDevice", c->vkCreateDevice(c->phys, &di, NULL, &c->dev), &c->dev))
         return 0;
@@ -1006,7 +1109,8 @@ record_frame(struct Ctx *c, int slot, uint32_t img, int index)
 }
 
 static int
-draw_frame(struct Ctx *c, int index)
+draw_frame(struct Ctx *c, int index, uint64_t present_id, int present_wait2,
+           int wait_now)
 {
     int slot = c->slot;
     uint32_t img = 0;
@@ -1014,6 +1118,16 @@ draw_frame(struct Ctx *c, int index)
     VkPipelineStageFlags stage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
     VkSubmitInfo si;
     VkPresentInfoKHR pi;
+    VkPresentIdKHR present_id1 = {
+       .sType = VK_STRUCTURE_TYPE_PRESENT_ID_KHR,
+       .swapchainCount = 1,
+       .pPresentIds = &present_id,
+    };
+    VkPresentId2KHR present_id2 = {
+       .sType = VK_STRUCTURE_TYPE_PRESENT_ID_2_KHR,
+       .swapchainCount = 1,
+       .pPresentIds = &present_id,
+    };
     r = c->vkWaitForFences(c->dev, 1, &c->fence[slot], VK_TRUE, WAIT_NS);
     if (r != VK_SUCCESS)
         return fail(c, "vkWaitForFences", r);
@@ -1053,6 +1167,9 @@ draw_frame(struct Ctx *c, int index)
     pi.swapchainCount = 1;
     pi.pSwapchains = &c->sc.swap;
     pi.pImageIndices = &img;
+    if (present_id)
+        pi.pNext = present_wait2 ? (const void *)&present_id2 :
+                                   (const void *)&present_id1;
     {
         /* Present cost (perf plan item 16): CPU ms inside vkQueuePresentKHR. */
         struct timespec pa;
@@ -1066,6 +1183,22 @@ draw_frame(struct Ctx *c, int index)
         return phase_is("resize") ? sc_recreate(c) : fail(c, "vkQueuePresentKHR", r);
     if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR)
         return fail(c, "vkQueuePresentKHR", r);
+    if (present_id && wait_now) {
+        if (present_wait2) {
+            VkPresentWait2InfoKHR info = {
+               .sType = VK_STRUCTURE_TYPE_PRESENT_WAIT_2_INFO_KHR,
+               .presentId = present_id,
+               .timeout = WAIT_NS,
+            };
+            if (!chk(c, "vkWaitForPresent2KHR",
+                     c->vkWaitForPresent2KHR(c->dev, c->sc.swap, &info)))
+                return 0;
+        } else if (!chk(c, "vkWaitForPresentKHR",
+                        c->vkWaitForPresentKHR(c->dev, c->sc.swap,
+                                               present_id, WAIT_NS))) {
+            return 0;
+        }
+    }
     return 1;
 }
 
@@ -1079,7 +1212,7 @@ present_n(struct Ctx *c, int frames, int kind)
     g_present_ms = 0;
     g_presents = 0;
     for (i = 0; i < frames; i++)
-        if (!draw_frame(c, i))
+        if (!draw_frame(c, i, 0, 0, 0))
             return 0;
     if (kind < 0)
         return 1;
@@ -1094,6 +1227,47 @@ present_n(struct Ctx *c, int frames, int kind)
         lg(c, "PHASE present_main ms=%ld frames=%d", (long)(ms + 0.5), frames);
     else
         lg(c, "PHASE present_resized ms=%ld", (long)(ms + 0.5));
+    return 1;
+}
+
+static int
+present_wait_probe(struct Ctx *c)
+{
+    struct timespec start;
+    clock_gettime(CLOCK_MONOTONIC, &start);
+
+    set_phase("present_wait_v1");
+    for (uint64_t i = 1; i <= PRESENT_WAIT_FRAMES; i++) {
+        if (!draw_frame(c, (int)i, i, 0, 1))
+            return 0;
+    }
+    lg(c, "PRESENT_WAIT_V1 %d/%d", PRESENT_WAIT_FRAMES,
+       PRESENT_WAIT_FRAMES);
+
+    set_phase("present_wait_v2");
+    for (uint64_t i = 1; i <= PRESENT_WAIT_FRAMES; i++) {
+        if (!draw_frame(c, (int)(PRESENT_WAIT_FRAMES + i),
+                        PRESENT_WAIT_FRAMES + i, 1, 1))
+            return 0;
+    }
+    lg(c, "PRESENT_WAIT_V2 %d/%d", PRESENT_WAIT_FRAMES,
+       PRESENT_WAIT_FRAMES);
+
+    set_phase("present_wait_rapid");
+    for (uint64_t i = 1; i <= PRESENT_WAIT_FRAMES; i++) {
+        if (!draw_frame(c, (int)(2 * PRESENT_WAIT_FRAMES + i),
+                        2 * PRESENT_WAIT_FRAMES + i, 0, 0))
+            return 0;
+    }
+    for (uint64_t i = 1; i <= PRESENT_WAIT_FRAMES; i++) {
+        uint64_t id = 2 * PRESENT_WAIT_FRAMES + i;
+        if (!chk(c, "vkWaitForPresentKHR rapid",
+                 c->vkWaitForPresentKHR(c->dev, c->sc.swap, id, WAIT_NS)))
+            return 0;
+    }
+    lg(c, "PRESENT_WAIT_RAPID %d/%d", PRESENT_WAIT_FRAMES,
+       PRESENT_WAIT_FRAMES);
+    lg(c, "PHASE present_wait ms=%ld", ms_since(&start));
     return 1;
 }
 
@@ -1163,9 +1337,25 @@ run(struct Ctx *c, const char *driver)
     struct timespec a;
     if (!init_all(c, driver))
         return 0;
+    if (c->present_wait_mode && !c->present_wait_supported)
+        return shutdown(c);
     set_phase("create_swapchain");
     if (!sc_fill(c, VK_NULL_HANDLE, &c->sc, 1))
         return 0;
+    if (c->present_wait_mode) {
+        if (!present_wait_probe(c))
+            return 0;
+        set_phase("destroy");
+        clock_gettime(CLOCK_MONOTONIC, &a);
+        if (!idle_destroy_swap(c))
+            return 0;
+        lg(c, "PHASE destroy ms=%ld", ms_since(&a));
+        set_phase("teardown");
+        if (!shutdown(c))
+            return 0;
+        lg(c, "PASS swapchain_present_wait");
+        return 1;
+    }
     set_phase("present_main");
     if (!present_n(c, 300, 0))
         return 0;
@@ -1220,13 +1410,14 @@ Java_dev_zenithblue_panvktest_Native_swapchainPhase(JNIEnv *env, jclass cls)
 JNIEXPORT jstring JNICALL
 Java_dev_zenithblue_panvktest_Native_swapchainTest(JNIEnv *env, jclass cls,
                                                    jstring j_driver, jobject surface,
-                                                   jstring j_log)
+                                                   jstring j_log, jboolean present_wait)
 {
     struct Ctx c;
     const char *driver = NULL, *log_path = NULL;
     int passed = 0;
     (void)cls;
     memset(&c, 0, sizeof c);
+    c.present_wait_mode = present_wait == JNI_TRUE;
     set_done(0);
     set_phase("init");
     if (j_driver)

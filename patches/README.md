@@ -45,7 +45,7 @@ The remaining 38 `jm-v9`/`jm-v7` patches have also been retired. Their
 dependencies extracted into 235-240 and the evidence for dropping each
 legacy implementation. Other architecture families are not selected.
 
-The G615-only series contains 215 patches by default, including sync
+The G615-only series contains 216 patches by default, including sync
 002-005, 007 and 008. PanVK builds only v11 and checks the actual Kbase CSF context in
 addition to the G615 product ID. The six replacement patches follow their
 late v11 prerequisites: Kbase/model APIs (235), varying architecture (236),
@@ -161,6 +161,50 @@ L1 frames and hundreds of reference frames, the same command buffer produced
 the original hash every time. Command buffers with
 `VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT` deliberately use the original
 GPU setup path because their mutable tessellation state may overlap.
+
+### Patch 258: Android present-wait exposure
+
+Android `ANativeWindow_unlockAndPost` reports submission to SurfaceFlinger,
+not confirmed presentation. Patch 258 therefore does not synthesize a
+completed present ID. Android/Bionic builds stop advertising
+`VK_KHR_present_wait`, `VK_KHR_present_wait2`, and their device features;
+present IDs remain available. X11/glibc builds retain the implemented WSI
+present-wait paths.
+
+### Patch 259: Android SurfaceControl present completion
+
+Patch 259 supersedes the temporary exposure restriction when included.
+Android presents swapchain AHardwareBuffers through `ASurfaceControl`
+transactions after the corresponding Vulkan fence has signaled and records the
+completed present ID only from the transaction `OnComplete` callback. Ordered
+pending-present records prevent an out-of-order callback from advancing the
+completed prefix. Previous-buffer release fences are waited asynchronously,
+retrying `EINTR`, before an image becomes acquirable again. Detached pthread
+release workers avoid callback-thread waits; worker-creation and release-fence
+failures poison the tracker and retain the acquired AHardwareBuffer reference
+for conservative teardown. A bounded destroy path reparents the final
+SurfaceControl layer away, drains callbacks and release waiters, and turns
+unconfirmed drain failures into persistent tracker tombstones. Original
+swapchain AHardwareBuffer references transfer to that tombstone before Vulkan
+image and memory teardown. Image state distinguishes available, acquired and
+compositor-owned images, while zero-time acquisition returns `VK_NOT_READY`.
+The tracker, callback contexts and worker jobs retain independent references so
+late callbacks do not access freed state.
+`WaitForPresent` blocks on a monotonic condition until the ordered completion
+or its timeout. SurfaceControl symbols are weakly resolved: on Android 29 or
+newer systems where all required API 29 symbols exist, present-wait is exposed
+and the SurfaceControl path is used. On older Android systems, the ICD keeps
+the ANativeWindow compatibility path and does not expose present-wait. The
+per-image WSI fence is the normal path. Its absence uses a logged global-idle
+fallback, while a valid fence is always waited before SurfaceControl apply.
+Patch 258 remains the safe stopping point if the SurfaceControl path is not
+being shipped.
+See
+[the Moto G86 validation record](../worklogs/g615-dxvk/present-wait-259-moto-g86-2026-12-06.md).
+The isolated PanProbe real-swapchain test passed v1/v2 and rapid-present
+coverage in three fresh processes. FauxVulkanTest executes the extension but
+still reports `wsi.present_wait` as failed; that separate harness failure is
+retained for follow-up.
 
 ### Patch 257: publish full Kbase ring before wait
 

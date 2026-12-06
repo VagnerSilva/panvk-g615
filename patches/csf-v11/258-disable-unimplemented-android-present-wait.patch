@@ -1,0 +1,53 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Copilot <223556219+Copilot@users.noreply.github.com>
+Date: Sat, 6 Dec 2026 23:38:00 -0300
+Subject: [PATCH] panvk: do not advertise Android present-wait
+
+Purpose: Avoid exposing an Android present-wait operation for which no compositor completion event is available.
+Source/Reference: fauxvktest 1.36 wsi.present_wait on RING257, Moto G86 Mali-G615 MC2.
+Tested GPU: Static/build only; fauxvktest rerun remains NOT EXECUTED.
+Tested Kbase UAPI: NOT EXECUTED.
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
+Dependencies: csf-v11/001..257
+Validation test: tests/test_g615_shared_fixes.py Android present-wait extension/feature exposure regression; strict apply-patches.sh replay.
+
+PanVK advertised VK_KHR_present_wait and VK_KHR_present_wait2 globally.
+The custom Android swapchain has no compositor completion callback: its
+unlock-and-post path proves only that the buffer was submitted, not that it
+was shown. Marking completion there would return success too early.
+
+On Android/Bionic builds, keep presentId/presentId2 available but do not
+advertise present-wait extensions or their device features. X11/glibc builds
+retain their implemented present-wait paths.
+
+---
+diff --git a/src/panfrost/vulkan/panvk_vX_physical_device.c b/src/panfrost/vulkan/panvk_vX_physical_device.c
+index 93fdd1c5b38bc6b7e9f8ceeb3b9b1b1105269ecc..8b75f7c6583fa936acf626340490f7db109a20ff 100644
+--- a/src/panfrost/vulkan/panvk_vX_physical_device.c
++++ b/src/panfrost/vulkan/panvk_vX_physical_device.c
+@@ -129,8 +129,10 @@ panvk_per_arch(get_physical_device_extensions)(
+       .KHR_incremental_present = true,
+       .KHR_present_id = true,
+       .KHR_present_id2 = true,
++#ifndef VK_USE_PLATFORM_ANDROID_KHR
+       .KHR_present_wait = true,
+       .KHR_present_wait2 = true,
++#endif
+       .KHR_swapchain = true,
+       .KHR_swapchain_mutable_format = true,
+       .KHR_swapchain_maintenance1 = true,
+@@ -783,10 +785,14 @@ panvk_per_arch(get_physical_device_features)(
+       .presentId2 = true,
+
+       /* VK_KHR_present_wait */
++#ifndef VK_USE_PLATFORM_ANDROID_KHR
+       .presentWait = true,
++#endif
+
+       /* VK_KHR_present_wait2 */
++#ifndef VK_USE_PLATFORM_ANDROID_KHR
+       .presentWait2 = true,
++#endif
+ #endif
+
+       /* VK_EXT_device_address_binding_report */
