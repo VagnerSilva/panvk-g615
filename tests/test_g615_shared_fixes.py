@@ -437,6 +437,29 @@ int main(void)
         assert publish < wait
         assert "if (subq->kbase.insert - extract + required <= KBASE_RINGBUF_SIZE)" in helper
 
+    def test_kbase_ring_waits_for_space_reclaim_after_seqno(self):
+        source = (MESA / "src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c").read_text()
+        reserve_start = source.index("static VkResult\nkbase_subqueue_reserve_ring")
+        reserve = source[
+            reserve_start:
+            source.index("\n/* PANVK_KBASE_HEAP_SLOTS")
+        ]
+        wait = source[
+            source.index("static VkResult\nkbase_subqueue_wait_seqno(",
+                         reserve_start):
+            source.index("\nstatic VkResult\nkbase_queue_wait_current")
+        ]
+
+        assert "false, required, UINT64_MAX" in reserve
+        assert reserve.index("kbase_subqueue_wait_seqno(") > reserve.index(
+            "kbase_subqueue_publish(queue, subqueue);"
+        )
+        assert "ring_space_sufficient" in wait
+        assert "seqno_completed" in wait
+        assert "ring_space_sufficient" in wait[wait.index("seqno_completed"):]
+        assert "kbase_kmod_csf_wait_event" in wait
+        assert "KBASE_WAIT_TIMEOUT_NS" in wait
+
     def test_nested_maps_are_reference_counted(self):
         source = (MESA / "src/panfrost/vulkan/panvk_device_memory.c").read_text()
         header = (MESA / "src/panfrost/vulkan/panvk_device_memory.h").read_text()

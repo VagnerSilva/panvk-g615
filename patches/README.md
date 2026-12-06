@@ -214,6 +214,16 @@ the ordinary end-of-submit publication. Patch 257 publishes the current
 the emitted wrappers and advance extract/seqno. Small submissions retain their
 single end-of-submit publication.
 
+### Patch 260: wait for Kbase ring reclamation
+
+Seqno completion does not prove that firmware has advanced `CS_EXTRACT` far
+enough to reserve the next ring entry. After the PATCH257 publication, PATCH260
+continues through the existing bounded, fault-aware wait path until both the
+target seqno and the requested ring space are available. Once the seqno is
+complete, the helper blocks on CS events rather than repeatedly polling the
+already-complete CQS target. Other wait callers request no ring space and retain
+their original seqno-only completion behavior.
+
 ### Patch 256: nested memory-map reference counting
 
 Kbase retains each BO's CPU mapping for its complete lifetime, while PanVK

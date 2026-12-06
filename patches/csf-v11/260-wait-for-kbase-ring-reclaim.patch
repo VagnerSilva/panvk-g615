@@ -1,0 +1,127 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Copilot <223556219+Copilot@users.noreply.github.com>
+Date: Sun, 7 Dec 2026 00:00:00 -0300
+Subject: [PATCH] panvk: wait for Kbase ring space reclaim
+
+Purpose: Prevent large Kbase submissions from failing when seqno completion
+ precedes firmware reclaim of enough CS ring space.
+Source/Reference: FauxVulkanTest stress.many_command_buffers_one_submit on
+ Moto G86 Mali-G615 MC2; CS_EXTRACT remained at 192 after seqno 339 completed.
+Tested GPU: Moto G86 Mali-G615 MC2; 3/3 FauxVulkanTest 4096-CB runs PASS.
+Tested Kbase UAPI: CSF 1.21 userspace queue ring, Android SDK 37, page size 4096.
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
+Dependencies: csf-v11/001..259
+Validation test: tests/test_g615_shared_fixes.py ring-reclaim regression;
+ Android C compilation; strict apply-patches.sh replay; Moto G86 3-run
+ stress.many_command_buffers_one_submit validation.
+
+PATCH257 publishes the full userspace ring before waiting, but seqno
+completion alone does not prove that firmware has advanced CS_EXTRACT enough
+to reserve the next entry. Keep waiting through the existing bounded,
+fault-aware notification path until both completion and the required ring
+space are visible.
+
+---
+diff --git a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
+--- a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
++++ b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
+@@ -116,7 +116,8 @@
+ static VkResult
+ kbase_subqueue_wait_seqno(struct panvk_gpu_queue *queue, uint32_t subqueue,
+                           uint64_t target_seqno, uint32_t rekick_mask,
+-                          bool allow_ring_drain, uint64_t abs_timeout_ns);
++                          bool allow_ring_drain, uint64_t required_space,
++                          uint64_t abs_timeout_ns);
+
+ static bool
+ gpu_queue_uses_kbase(const struct panvk_device *dev)
+@@ -439,7 +440,6 @@
+ kbase_subqueue_reserve_ring(struct panvk_gpu_queue *queue,
+                             uint32_t subqueue)
+ {
+-   struct panvk_device *dev = to_panvk_device(queue->vk.base.device);
+    struct panvk_subqueue *subq = &queue->subqueues[subqueue];
+    const uint8_t *output_page = (uint8_t *)subq->kbase.user_io + 2 * kbase_kmod_page_size();
+    uint64_t extract = *(volatile uint64_t *)(output_page +
+@@ -462,16 +462,10 @@
+
+    VkResult result = kbase_subqueue_wait_seqno(
+       queue, subqueue, subq->kbase.emitted_jobs, BITFIELD_BIT(subqueue),
+-      false, UINT64_MAX);
++      false, required, UINT64_MAX);
+    if (result != VK_SUCCESS)
+       return result;
+
+-   extract = *(volatile uint64_t *)(output_page +
+-                                    CS_USER_IO_OUTPUT_CS_EXTRACT);
+-   if (subq->kbase.insert - extract + required > KBASE_RINGBUF_SIZE)
+-      return panvk_errorf(dev, VK_ERROR_OUT_OF_DEVICE_MEMORY,
+-                          "kbase: CS ring did not reclaim consumed space");
+-
+    return VK_SUCCESS;
+ }
+
+@@ -784,7 +778,8 @@
+ static VkResult
+ kbase_subqueue_wait_seqno(struct panvk_gpu_queue *queue, uint32_t subqueue,
+                           uint64_t target_seqno, uint32_t rekick_mask,
+-                          bool allow_ring_drain, uint64_t abs_timeout_ns)
++                          bool allow_ring_drain, uint64_t required_space,
++                          uint64_t abs_timeout_ns)
+ {
+    struct panvk_device *dev = to_panvk_device(queue->vk.base.device);
+    struct panvk_subqueue *subq = &queue->subqueues[subqueue];
+@@ -841,8 +836,13 @@
+          prev_seqno = cell->seqno;
+       }
+       kbase_cache_invalidate_range((const void *)cell, kbase_seqno_stride());
+-      if (cell->seqno >= target_seqno ||
+-          (PANVK_DEBUG(KBASE_DIAG) && *ls_copy >= target_seqno) ||
++      bool seqno_completed =
++         cell->seqno >= target_seqno ||
++         (PANVK_DEBUG(KBASE_DIAG) && *ls_copy >= target_seqno);
++      bool ring_space_sufficient =
++         required_space == 0 ||
++         target_insert - extract + required_space <= KBASE_RINGBUF_SIZE;
++      if ((seqno_completed && ring_space_sufficient) ||
+           (allow_ring_drain && extract >= target_insert && !active))
+          break;
+
+@@ -982,7 +982,7 @@
+                              ? MIN2(deadline - (uint64_t)now,
+                                     20ull * 1000000ull)
+                              : 0;
+-      int cqs_ret = target_seqno
++      int cqs_ret = target_seqno && !seqno_completed
+                        ? kbase_kmod_csf_wait_cqs64(
+                             dev->kmod.dev, seqno_addr, target_seqno - 1,
+                             remaining)
+@@ -1041,7 +1041,7 @@
+    u_foreach_bit(i, target_mask) {
+       VkResult result = kbase_subqueue_wait_seqno(
+          queue, i, queue->subqueues[i].kbase.emitted_jobs, target_mask, false,
+-         abs_timeout_ns);
++         0, abs_timeout_ns);
+       if (result != VK_SUCCESS) {
+          mesa_loge("%s: failed to wait for subqueue %u seqno %" PRIu64,
+                    __func__, i, queue->subqueues[i].kbase.emitted_jobs);
+@@ -1440,7 +1440,7 @@
+    u_foreach_bit(i, touched) {
+       VkResult res = kbase_subqueue_wait_seqno(
+          queue, i, queue->subqueues[i].kbase.emitted_jobs, touched, false,
+-         UINT64_MAX);
++         0, UINT64_MAX);
+       if (res != VK_SUCCESS)
+          return panvk_errorf(dev->vk.physical, VK_ERROR_INITIALIZATION_FAILED,
+                              "Failed to initialize subqueue");
+@@ -3133,7 +3133,7 @@
+          continue;
+
+       VkResult result = kbase_subqueue_wait_seqno(
+-         queue, i, targets[i], target_mask, false, abs_timeout_ns);
++         queue, i, targets[i], target_mask, false, 0, abs_timeout_ns);
+       if (result != VK_SUCCESS)
+          return result;
+    }
+--
+2.43.0
