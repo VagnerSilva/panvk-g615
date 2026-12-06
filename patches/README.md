@@ -45,7 +45,7 @@ The remaining 38 `jm-v9`/`jm-v7` patches have also been retired. Their
 dependencies extracted into 235-240 and the evidence for dropping each
 legacy implementation. Other architecture families are not selected.
 
-The G615-only series contains 211 patches by default, including sync
+The G615-only series contains 212 patches by default, including sync
 002-005, 007 and 008. PanVK builds only v11 and checks the actual Kbase CSF context in
 addition to the G615 product ID. The six replacement patches follow their
 late v11 prerequisites: Kbase/model APIs (235), varying architecture (236),
@@ -161,6 +161,21 @@ L1 frames and hundreds of reference frames, the same command buffer produced
 the original hash every time. Command buffers with
 `VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT` deliberately use the original
 GPU setup path because their mutable tessellation state may overlap.
+
+### Patch 254: push descriptor storage stride
+
+Push descriptors count API descriptors, while combined image-sampler
+descriptors may consume multiple hardware descriptors. On Valhall/YUV paths,
+one combined descriptor can require three textures and three samplers. The
+embedded push set and its meta save/restore buffers held only 32 slots even
+though 32 pushed descriptors can require 192 slots, allowing writes outside
+the allocated object.
+
+Patch 254 sizes those three storages to the maximum expanded descriptor
+count, retains the advertised 32-descriptor API limit, and checks the push
+layout before writes. A host regression exercises all 192 slots with guards
+on both sides and verifies the meta copy/restore path. Hardware acceptance
+requires `push.max_combined_image_samplers` to return zero changed guard bytes.
 
 Patch 241 enables private BO accounting in the default memory budget and
 subtracts a configurable reserve before using 85% of the remaining available

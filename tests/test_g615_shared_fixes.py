@@ -27,6 +27,44 @@ def run_c(source):
 
 
 class G615SharedFixTests(unittest.TestCase):
+    def test_push_set_storage_covers_combined_descriptor_stride(self):
+        layout = (MESA / "src/panfrost/vulkan/panvk_descriptor_set_layout.h").read_text()
+        desc_state = (MESA / "src/panfrost/vulkan/panvk_cmd_desc_state.h").read_text()
+        meta = (MESA / "src/panfrost/vulkan/panvk_cmd_meta.h").read_text()
+        assert "MAX_PUSH_SET_DESCS            (MAX_PUSH_DESCS * 6)" in layout
+        assert "descs[MAX_PUSH_SET_DESCS]" in desc_state
+        assert meta.count("desc_storage[MAX_PUSH_SET_DESCS]") == 2
+        run_c(r"""
+#include <assert.h>
+#include <stdint.h>
+#include <string.h>
+#define MAX_PUSH_DESCS 32
+#define MAX_PUSH_SET_DESCS (MAX_PUSH_DESCS * 6)
+#define PANVK_DESCRIPTOR_SIZE 32
+struct opaque_desc { uint32_t data[8]; };
+struct push_set { struct opaque_desc descs[MAX_PUSH_SET_DESCS]; };
+struct save_ctx { struct opaque_desc descs[MAX_PUSH_SET_DESCS]; };
+int main(void) {
+   struct guard {
+      uint32_t before;
+      struct push_set set;
+      uint32_t after;
+   } g = { .before = 0x12345678, .after = 0x87654321 };
+   struct save_ctx save;
+   memset(g.set.descs, 0xa5, sizeof(g.set.descs));
+   for (unsigned i = 0; i < 32; i++)
+      memset(&g.set.descs[i * 6], 0x5a, 6 * PANVK_DESCRIPTOR_SIZE);
+   memcpy(save.descs, g.set.descs, sizeof(save.descs));
+   memset(g.set.descs, 0, sizeof(g.set.descs));
+   assert(g.before == 0x12345678 && g.after == 0x87654321);
+   assert(memcmp(save.descs, g.set.descs, sizeof(save.descs)) != 0);
+   memcpy(g.set.descs, save.descs, sizeof(g.set.descs));
+   assert(memcmp(save.descs, g.set.descs, sizeof(save.descs)) == 0);
+   assert(g.before == 0x12345678 && g.after == 0x87654321);
+   return 0;
+}
+""")
+
     def test_bc_lowmem_requires_explicit_opt_in(self):
         source = (MESA / "src/panfrost/vulkan/panvk_physical_device.c").read_text()
         start = source.index("static int panvk_bc_mode_lowmem = -1;")
