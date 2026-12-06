@@ -1,0 +1,128 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Copilot <223556219+Copilot@users.noreply.github.com>
+Date: Sat, 5 Dec 2026 22:58:00 -0300
+Subject: [PATCH] panvk: reference-count nested device memory maps
+
+Purpose: Preserve compatibility for repeated MapMemory calls on the same memory object while retaining one underlying Kbase mapping.
+Source/Reference: fauxvktest 1.36 compat.nested_map on MRT255, Moto G86 Mali-G615 MC2.
+Tested GPU: Static/build only; fauxvktest rerun remains NOT EXECUTED.
+Tested Kbase UAPI: NOT EXECUTED.
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
+Dependencies: csf-v11/001..255
+Validation test: tests/test_g615_shared_fixes.py nested map refcount regression; Android static build; strict apply-patches.sh replay.
+
+Kbase keeps each buffer object's CPU mapping for the complete BO lifetime.
+MapMemory nevertheless rejected a second map call by checking addr.host.
+Compatibility clients may issue nested maps and expect the same mapping
+address.
+
+Track the number and mode of logical Vulkan maps. A nested map must match the
+original placed/conventional mode and returns the existing base plus the
+requested offset; a placed nested map must also use the existing address.
+Reject reference-count overflow. Unmap decrements the logical count, remembers
+any reserve request, and performs backend unmap/reservation only on zero.
+
+---
+diff --git a/src/panfrost/vulkan/panvk_device_memory.h b/src/panfrost/vulkan/panvk_device_memory.h
+index 6fc545b6a0f7de8bfeef91602f2e806c7458de2a..f5ee2cf767e69581ae05a73d503c54b67477b9cc 100644
+--- a/src/panfrost/vulkan/panvk_device_memory.h
++++ b/src/panfrost/vulkan/panvk_device_memory.h
+@@ -18,6 +18,9 @@ struct panvk_device_memory {
+    struct {
+       uint64_t dev;
+       void *host;
++      uint32_t map_count;
++      bool map_placed;
++      bool unmap_reserve;
+    } addr;
+
+    struct {
+diff --git a/src/panfrost/vulkan/panvk_device_memory.c b/src/panfrost/vulkan/panvk_device_memory.c
+index 4868c4f22afa785c6e09b2dfb81ffae43d9c1812..c311dadd2fad6a57470e6ffb77f48de020322cfd 100644
+--- a/src/panfrost/vulkan/panvk_device_memory.c
++++ b/src/panfrost/vulkan/panvk_device_memory.c
+@@ -359,13 +359,32 @@ panvk_MapMemory2KHR(VkDevice _device, const VkMemoryMapInfoKHR *pMemoryMapInfo,
+                           size, (unsigned)(sizeof(size_t) * 8));
+    }
+
+-   /* From the Vulkan 1.2.194 spec:
+-    *
+-    *    "memory must not be currently host mapped"
+-    */
+-   if (mem->addr.host)
+-      return panvk_errorf(device, VK_ERROR_MEMORY_MAP_FAILED,
+-                          "Memory object already mapped.");
++   if (mem->addr.host) {
++      const bool placed =
++         pMemoryMapInfo->flags & VK_MEMORY_MAP_PLACED_BIT_EXT;
++      if (placed != mem->addr.map_placed) {
++         return panvk_errorf(device, VK_ERROR_MEMORY_MAP_FAILED,
++                             "Nested map mode does not match first map.");
++      }
++
++      if (placed) {
++         const VkMemoryMapPlacedInfoEXT *placed_info = vk_find_struct_const(
++            pMemoryMapInfo->pNext, MEMORY_MAP_PLACED_INFO_EXT);
++         assert(placed_info != NULL);
++         if (placed_info->pPlacedAddress != mem->addr.host) {
++            return panvk_errorf(device, VK_ERROR_MEMORY_MAP_FAILED,
++                                "Nested placed map at a different address.");
++         }
++      }
++
++      assert(mem->addr.map_count);
++      if (mem->addr.map_count == UINT32_MAX)
++         return panvk_errorf(device, VK_ERROR_MEMORY_MAP_FAILED,
++                             "Nested map reference count overflow.");
++      mem->addr.map_count++;
++      *ppData = (char *)mem->addr.host + offset;
++      return VK_SUCCESS;
++   }
+
+    void *host_addr = NULL;
+    int map_flags = MAP_SHARED;
+@@ -387,6 +406,10 @@ panvk_MapMemory2KHR(VkDevice _device, const VkMemoryMapInfoKHR *pMemoryMapInfo,
+
+    assert(!host_addr || addr == host_addr);
+    mem->addr.host = addr;
++   mem->addr.map_count = 1;
++   mem->addr.map_placed =
++      pMemoryMapInfo->flags & VK_MEMORY_MAP_PLACED_BIT_EXT;
++   mem->addr.unmap_reserve = false;
+    *ppData = (char *)addr + offset;
+
+    return VK_SUCCESS;
+@@ -399,7 +422,15 @@ panvk_UnmapMemory2KHR(VkDevice _device,
+    VK_FROM_HANDLE(panvk_device, device, _device);
+    VK_FROM_HANDLE(panvk_device_memory, mem, pMemoryUnmapInfo->memory);
+
+-   if (pMemoryUnmapInfo->flags & VK_MEMORY_UNMAP_RESERVE_BIT_EXT) {
++   assert(mem->addr.host && mem->addr.map_count);
++   mem->addr.unmap_reserve |=
++      pMemoryUnmapInfo->flags & VK_MEMORY_UNMAP_RESERVE_BIT_EXT;
++   if (mem->addr.map_count > 1) {
++      mem->addr.map_count--;
++      return VK_SUCCESS;
++   }
++
++   if (mem->addr.unmap_reserve) {
+       void *reserved =
+          os_mmap(mem->addr.host, pan_kmod_bo_size(mem->bo), PROT_NONE,
+                  MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
+@@ -409,10 +440,15 @@ panvk_UnmapMemory2KHR(VkDevice _device,
+    } else {
+       ASSERTED int ret = pan_kmod_bo_munmap(mem->bo, mem->addr.host,
+                                             pan_kmod_bo_size(mem->bo));
+-      assert(!ret);
++      if (ret)
++         return panvk_errorf(device, VK_ERROR_MEMORY_MAP_FAILED,
++                             "Failed to unmap memory.");
+    }
+
++   mem->addr.map_count = 0;
+    mem->addr.host = NULL;
++   mem->addr.map_placed = false;
++   mem->addr.unmap_reserve = false;
+
+    return VK_SUCCESS;
+ }

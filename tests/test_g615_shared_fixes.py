@@ -27,6 +27,87 @@ def run_c(source):
 
 
 class G615SharedFixTests(unittest.TestCase):
+    def test_nested_maps_are_reference_counted(self):
+        source = (MESA / "src/panfrost/vulkan/panvk_device_memory.c").read_text()
+        header = (MESA / "src/panfrost/vulkan/panvk_device_memory.h").read_text()
+        assert "uint32_t map_count;" in header
+        assert "mem->addr.map_count++;" in source
+        assert "if (mem->addr.map_count > 1)" in source
+        assert "Nested map mode does not match first map." in source
+        assert "Nested map reference count overflow." in source
+        assert "mem->addr.unmap_reserve |=" in source
+        assert "if (mem->addr.map_count > 1)" in source
+        assert "mem->addr.map_count = 0;" in source
+        run_c(r"""
+#include <assert.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdlib.h>
+struct mapped_memory {
+   void *host;
+   uint32_t map_count;
+   bool placed;
+   bool reserve;
+};
+static void *map_memory(struct mapped_memory *m, void *base, size_t offset,
+                        bool placed)
+{
+   if (m->host) {
+      assert(m->placed == placed);
+      assert(m->map_count != UINT32_MAX);
+      m->map_count++;
+      return (char *)m->host + offset;
+   }
+   m->host = base;
+   m->map_count = 1;
+   m->placed = placed;
+   m->reserve = false;
+   return (char *)m->host + offset;
+}
+static bool unmap_memory(struct mapped_memory *m, bool reserve, bool fail)
+{
+   assert(m->host && m->map_count);
+   m->reserve |= reserve;
+   if (m->map_count > 1) {
+      m->map_count--;
+      return false;
+   }
+   if (fail)
+      return false;
+   m->map_count = 0;
+   m->host = NULL;
+   m->placed = false;
+   const bool do_reserve = m->reserve;
+   m->reserve = false;
+   (void)do_reserve;
+   return true;
+}
+int main(void)
+{
+   struct mapped_memory m = {0};
+   char storage[32];
+   assert(map_memory(&m, storage, 0, false) == storage);
+   assert(map_memory(&m, NULL, 8, false) == storage + 8);
+   assert(m.map_count == 2);
+   assert(!unmap_memory(&m, false, false));
+   assert(m.host == storage && m.map_count == 1);
+   assert(!unmap_memory(&m, true, true));
+   assert(m.host == storage && m.map_count == 1 && m.reserve);
+   assert(unmap_memory(&m, false, false));
+   assert(!m.host && m.map_count == 0);
+
+   assert(map_memory(&m, storage, 0, true) == storage);
+   assert(map_memory(&m, NULL, 4, true) == storage + 4);
+   assert(m.placed && m.map_count == 2);
+   assert(!unmap_memory(&m, true, false));
+   assert(!unmap_memory(&m, false, true));
+   assert(m.host == storage && m.map_count == 1 && m.reserve);
+   assert(unmap_memory(&m, false, false));
+   assert(!m.host && !m.placed && !m.reserve);
+   return 0;
+}
+""")
+
     def test_zero_color_mask_preserves_blend_destination(self):
         source = (MESA / "src/panfrost/lib/pan_blend.c").read_text()
         start = source.index("bool\npan_blend_reads_dest")

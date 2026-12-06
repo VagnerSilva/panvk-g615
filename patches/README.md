@@ -45,7 +45,7 @@ The remaining 38 `jm-v9`/`jm-v7` patches have also been retired. Their
 dependencies extracted into 235-240 and the evidence for dropping each
 legacy implementation. Other architecture families are not selected.
 
-The G615-only series contains 213 patches by default, including sync
+The G615-only series contains 214 patches by default, including sync
 002-005, 007 and 008. PanVK builds only v11 and checks the actual Kbase CSF context in
 addition to the G615 product ID. The six replacement patches follow their
 late v11 prerequisites: Kbase/model APIs (235), varying architecture (236),
@@ -161,6 +161,18 @@ L1 frames and hundreds of reference frames, the same command buffer produced
 the original hash every time. Command buffers with
 `VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT` deliberately use the original
 GPU setup path because their mutable tessellation state may overlap.
+
+### Patch 256: nested memory-map reference counting
+
+Kbase retains each BO's CPU mapping for its complete lifetime, while PanVK
+previously rejected a second Vulkan map of the same memory object. Patch 256
+returns the cached address plus the requested offset and reference-counts
+logical maps. Nested calls must retain the original placed/conventional mode;
+a repeated placed map must use the same address. The backend is unmapped only
+by the final Vulkan unmap. Reserve is accumulated until that final unmap so a
+request from any nested reference is honored. The final backend operation is
+transactional: reservation/unmap failure leaves `host`, `map_count`, mode and
+reserve state intact for retry.
 
 ### Patch 255: masked MRT destination preservation
 
