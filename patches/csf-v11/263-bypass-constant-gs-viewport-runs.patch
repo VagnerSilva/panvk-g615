@@ -1,0 +1,130 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Copilot <223556219+Copilot@users.noreply.github.com>
+Date: Mon, 7 Dec 2026 14:30:00 -0300
+Subject: [PATCH] panvk: bypass viewport runs for constant GS viewport 0
+
+Purpose: Avoid the serial viewport-run post-processing pass when a geometry
+ shader proves every emitted viewport index is the explicit constant zero.
+Source/Reference: PATCH263 GS cost matrix and viewport-run discriminator.
+Historical discriminator: pre-review candidate reduced the focal median from
+ 28.939 ms to 2.222 ms on Moto G86 Mali-G615 MC2. That candidate predates the
+ per-EmitViewport proof fix; hardware revalidation of this revision is pending.
+Tested Kbase UAPI: CSF 1.21, Android 17 SDK 37.
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
+Dependencies: csf-v11/001..262
+Validation test: 19 G615 shared tests; Android AArch64 Release build;
+ static ELF validation; strict patch replay. FauxVulkanTest revalidation is
+ blocked until the corrected package can be selected by the visible UI.
+
+Accept only a single-block geometry shader with one active raster stream.
+Require every EmitVertex to follow an explicit identical scalar constant
+ViewportIndex store and reject dynamic, multi-block, multi-stream, or
+incomplete proofs. Keep the current vp_runs path for every unproven case;
+this patch skips only the proven constant-zero path.
+
+---
+diff --git a/src/panfrost/vulkan/panvk_gpu_prerast.h b/src/panfrost/vulkan/panvk_gpu_prerast.h
+index c028351c482fcaa25f628e2021a699572f490a2e..22f0e6d45c0f61c5b0b7dbb082e5d25b3299c68e 100644
+--- a/src/panfrost/vulkan/panvk_gpu_prerast.h
++++ b/src/panfrost/vulkan/panvk_gpu_prerast.h
+@@ -181,6 +181,8 @@ struct panvk_gpu_prerast_gs_info {
+    bool kernel_compiled;
+    bool passthrough_compiled;
+    bool xfb;
++   bool constant_viewport_index;
++   uint32_t viewport_index;
+    uint8_t scissor_clip_loc;
+ };
+ 
+diff --git a/src/panfrost/vulkan/panvk_vX_shader.c b/src/panfrost/vulkan/panvk_vX_shader.c
+index 0c81cf4320d7129768cc9b30aba1280950525e72..9e89aae456cf8d925e4e834f1bddd59a3bfea5aa 100644
+--- a/src/panfrost/vulkan/panvk_vX_shader.c
++++ b/src/panfrost/vulkan/panvk_vX_shader.c
+@@ -61,6 +61,67 @@
+ 
+ #define FAU_WORD_COUNT 64
+ 
++static bool
++panvk_gs_constant_viewport_index(nir_shader *nir, uint32_t *viewport)
++{
++   nir_function_impl *impl = nir_shader_get_entrypoint(nir);
++   nir_block *only = NULL;
++   unsigned block_count = 0;
++   nir_foreach_block(block, impl) {
++      only = block;
++      block_count++;
++   }
++
++   if (block_count != 1 || nir->info.gs.active_stream_mask != 1)
++      return false;
++
++   bool have_value = false;
++   bool emitted = false;
++   uint32_t current = 0;
++   uint32_t constant = 0;
++
++   nir_foreach_instr(instr, only) {
++      if (instr->type != nir_instr_type_intrinsic)
++         continue;
++
++      nir_intrinsic_instr *intr = nir_instr_as_intrinsic(instr);
++      if (intr->intrinsic == nir_intrinsic_store_output) {
++         nir_io_semantics sem = nir_intrinsic_io_semantics(intr);
++         if (sem.location != VARYING_SLOT_VIEWPORT)
++            continue;
++
++         if ((sem.gs_streams & 0x3) != 0 ||
++             !nir_src_is_const(intr->src[1]) ||
++             nir_src_as_uint(intr->src[1]) != 0 ||
++             !nir_src_is_const(intr->src[0]) ||
++             intr->src[0].ssa->num_components != 1 ||
++             intr->src[0].ssa->bit_size != 32 ||
++             nir_intrinsic_component(intr) != 0 ||
++             nir_intrinsic_write_mask(intr) != 1)
++            return false;
++
++         current = nir_src_as_uint(intr->src[0]);
++         have_value = true;
++      } else if (intr->intrinsic == nir_intrinsic_emit_vertex) {
++         if (nir_intrinsic_stream_id(intr) != 0 || !have_value)
++            return false;
++
++         if (emitted && current != constant)
++            return false;
++
++         constant = current;
++         emitted = true;
++         have_value = false;
++      }
++   }
++
++   if (!emitted)
++      return false;
++
++   *viewport = constant;
++   return true;
++}
++
+ struct panvk_lower_sysvals_context {
+    struct panvk_shader_variant *shader;
+    const struct vk_graphics_pipeline_state *state;
+@@ -3941,11 +4002,15 @@ panvk_compile_shader(struct panvk_device *dev,
+       gs->output_prim = nir->info.gs.output_primitive;
+       nir_shader_intrinsics_pass(nir, panvk_gpu_prerast_collect_out_type,
+                                  nir_metadata_all, &out_types);
++      gs->constant_viewport_index =
++         panvk_gs_constant_viewport_index(
++            nir, &gs->viewport_index);
+ 
+       struct panvk_shader_variant *pt =
+          &shader->variants[PANVK_GS_VARIANT_PASSTHROUGH];
+       if ((gs->outputs_written & VARYING_BIT_VIEWPORT) &&
+-          (gs->outputs_written & VARYING_BIT_POS))
++          (gs->outputs_written & VARYING_BIT_POS) &&
++          (!gs->constant_viewport_index || gs->viewport_index != 0))
+          gs->scissor_clip_loc = panvk_prerast_scissor_slot(
+             gs->outputs_written & ~VARYING_BIT_VIEWPORT);
+       nir_shader *pt_nir = panvk_gpu_prerast_gs_passthrough_nir(
+
+-- 
+2.51.0

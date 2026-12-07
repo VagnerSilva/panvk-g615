@@ -1,13 +1,15 @@
 ---
 name: fauxvktest-app
-description: "Use to run and diagnose FauxVulkanTest on an ADB-connected Android device from the current environment. Covers app package/driver identity, UI-controlled validation, bounded logcat collection, isolated reruns, and report comparison without accessing private app databases."
+description: "Use to import verified PanVK drivers into FauxVulkanTest or PanProbe and to run and diagnose FauxVulkanTest on an ADB-connected Android device. Covers app package and driver identity, safe UI-controlled import, bounded logcat collection, isolated reruns, and report comparison without accessing private app databases."
 ---
 
 # FauxVulkanTest on a connected device
 
-Operate the installed `com.faux.vktest` application on the connected device.
-This is an execution and evidence-collection skill, not a driver build skill.
-Use the PanVK build/testing skills for provenance and source diagnosis.
+Operate the installed `com.faux.vktest` application on the connected device
+and import the same verified ICD into PanProbe (`dev.zenithblue.panvktest`)
+when a targeted test uses that app. This is an execution and
+evidence-collection skill, not a driver build skill. Use the PanVK
+build/testing skills for provenance and source diagnosis.
 
 ## Non-negotiable boundaries
 
@@ -97,38 +99,52 @@ already runs in a separate process, so collect the whole bounded run and
 analyze the focal case from it. Do not claim a single-case run when the app
 ran the complete validation workflow.
 
-## ADPKG import
+## Driver file import
 
 1. Give the package a unique, sortable destination derived from the ICD hash:
    `Pankv-<12-char-sha>-<variant>.adpkg.zip`. This capitalization matches the
-   installed importer's materialized driver-list entries on the Moto. Do not
-   reuse a previous filename
-   or copy the package with its generic `Pankv-G615-v0.1.0.adpkg.zip` name.
+   Faux importer materialized driver-list entries on the Moto. For PanProbe,
+   use an equally unique raw name such as `PanVK-<12-char-sha>-<variant>.so`.
+   Do not reuse a previous filename or copy a package with a generic
+   `Pankv-G615-v0.1.0` name.
 2. Read `meta.json` from the local ZIP before pushing it. Record:
    - `meta.json.name` (the internal package name);
    - the ZIP filename/stem (the public document name);
-   - `library_sha256`, Build ID, and expected `driverInfo`.
-3. Push the uniquely named package to `/sdcard/Download` and trigger media
-   discovery if necessary:
+   - ICD SHA-256, Build ID, and expected `driverInfo`.
+   PanProbe does not consume ADPKG; extract the verified `.so` and record its
+   SHA-256 and Build ID before selecting it.
+3. Push the uniquely named file to `/sdcard/Download` and trigger media
+   discovery once:
 
 ```sh
 "$ADB" shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE \
-  -d "file:///sdcard/Download/$ZIP_NAME"
+  -d "file:///sdcard/Download/$FILE_NAME"
 ```
 
-4. Open `Drivers > Adicionar driver (ZIP)`. Resolve every tap from a fresh
-   `uiautomator dump`; never carry coordinates across a page transition.
+4. Open the picker from the intended app and identify that app before and
+   after the DocumentsUI transition:
+   - Faux: `com.faux.vktest`, then `Drivers > Adicionar driver (ZIP)`.
+   - PanProbe: `dev.zenithblue.panvktest`, then select `Imported .so` and
+     `Select .so file`.
+
+   Resolve every tap from a fresh `uiautomator dump`; never carry coordinates
+   across a page transition. If DocumentsUI was opened by the other app, cancel
+   it and reopen the intended app's picker. Never accept an apparent match
+   shown by the wrong package.
 5. In DocumentsUI, navigate explicitly to `moto g86 5G > Download`. Do not
-   assume that an earlier picker search starts in Download; search or browse
-   from the root shown in the current hierarchy. For every dump, locate the
-   exact `android:id/title` equal to the unique ZIP filename and tap the
-   center of that node's parent `com.google.android.documentsui:id/item_root`.
-   Before tapping, require that the parent bounds are fully inside the visible
-   content region and above `android:id/navigationBarBackground`; if the row
-   is clipped by the bottom edge, scroll once more to center it. Never tap by
-   row position, a partial name, or a visually similar package, and never tap
-   a row whose midpoint lies in the navigation/gesture area.
-6. After the picker returns, require one fresh driver-list hierarchy containing:
+   depend on search: MediaStore search may temporarily omit a just-pushed file
+   even while the file exists in Download. Open `Mais opções > Ordenar por…`
+   and select `Modificado (mais recente primeiro)`. Scroll only if needed.
+   Locate the exact `android:id/title` equal to the unique ZIP or `.so`
+   filename and tap the center of that node's parent
+   `com.google.android.documentsui:id/item_root`. Before tapping, require the
+   parent bounds to be fully inside the visible content region and above
+   `android:id/navigationBarBackground`; if the row is clipped, scroll once
+   more to center it. Never tap by row position, a partial name, or a visually
+   similar package, and never tap a row whose midpoint lies in the navigation
+   or gesture area.
+6. After the Faux picker returns, require one fresh driver-list hierarchy
+   containing:
    - a public row whose text equals the unique ZIP stem; and
    - the expected `meta.json.name` on the adjacent description row.
    If the import count did not increase or either text is absent, stop as
@@ -137,16 +153,24 @@ ran the complete validation workflow.
    visible driver list after an import count change. If the exact pair still
    does not materialize, keep the run `BLOCKED`; do not retry another visually
    similar entry.
-7. Tap the row selected by those two exact labels from the current dump, then
-   re-dump. Require the new entry to carry `Em uso`; also require the header
-   `Driver: <ZIP stem>` to match. If an older driver remains active, do not
-   launch.
-8. Navigate to `Rodar` and re-dump. Require both:
+
+   After the PanProbe picker returns, require `Imported file: <unique .so
+   filename>` and the `Imported .so` driver card to be selected. If the label
+   is absent or names another file, do not run; re-importing replaces the
+   single `libimported.so` slot.
+7. In Faux, tap the row selected by those two exact labels from the current
+   dump, then re-dump. Require the new entry to carry `Em uso`; also require
+   the header `Driver: <ZIP stem>` to match. If an older driver remains
+   active, do not launch.
+8. In Faux, navigate to `Rodar` and re-dump. Require both:
    - `Driver: <ZIP stem>` in the toolbar; and
    - the expected selected package identity before tapping validation.
 9. In the resulting report, require `driver.selection == <ZIP stem>` and
    `driver.library_sha256 == <expected SHA-256>`. A run with any mismatch is
-   `FAIL` evidence for driver selection, not a runtime result.
+   `FAIL` evidence for driver selection, not a runtime result. PanProbe must
+   instead be checked through its Info/Tests result artifacts for
+   `driverType == Imported .so`, the imported filename, and the expected
+   ICD SHA-256/build identity.
 
 Never copy the package into the app's private driver directory. Do not delete,
 rename, or overwrite a previously imported driver to work around duplicate

@@ -27,6 +27,59 @@ def run_c(source):
 
 
 class G615SharedFixTests(unittest.TestCase):
+    def test_constant_gs_viewport_bypass_requires_complete_proof(self):
+        header = (MESA / "src/panfrost/vulkan/panvk_gpu_prerast.h").read_text()
+        shader = (MESA / "src/panfrost/vulkan/panvk_vX_shader.c").read_text()
+        draw_header = (MESA / "src/panfrost/vulkan/panvk_cmd_draw.h").read_text()
+        draw = (MESA / "src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c").read_text()
+        helper = shader[
+            shader.index("panvk_gs_constant_viewport_index("):
+            shader.index("struct panvk_lower_sysvals_context")
+        ]
+        gs_fixup = shader[
+            shader.index("panvk_fixup_gs_passthrough("):
+            shader.index("return pt;", shader.index(
+                "panvk_fixup_gs_passthrough("
+            ))
+        ]
+        draw_generated = draw[
+            draw.index("\ngpu_prerast_draw_generated("):
+            draw.index("\ngpu_prerast_tess_max_patches(")
+        ]
+        vp_prepare = draw[
+            draw.index("\ngpu_prerast_vp_prepare("):
+            draw.index("\ngpu_prerast_tess(")
+        ]
+
+        self.assertIn("bool constant_viewport_index;", header)
+        self.assertIn("uint32_t viewport_index;", header)
+        self.assertIn("if (block_count != 1 || "
+                      "nir->info.gs.active_stream_mask != 1)", helper)
+        self.assertIn("(sem.gs_streams & 0x3) != 0", helper)
+        self.assertIn("!nir_src_is_const(intr->src[0])", helper)
+        self.assertIn("nir_intrinsic_write_mask(intr) != 1", helper)
+        self.assertIn("nir_intrinsic_stream_id(intr) != 0 || !have_value",
+                      helper)
+        self.assertIn("if (emitted && current != constant)", helper)
+        self.assertIn("emitted = true;\n         have_value = false;", helper)
+        self.assertIn(
+            "(!gs->constant_viewport_index || gs->viewport_index != 0)",
+            shader,
+        )
+        self.assertIn(
+            "return gs->gpu_prerast.gs.scissor_clip_loc ? gs : NULL;",
+            draw_header,
+        )
+        self.assertIn("panvk_prerast_viewport_shader(&cmdbuf->state.gfx)",
+                      vp_prepare)
+        self.assertIn("if (!vps)", vp_prepare)
+        self.assertIn("if (vps && (gs || poly_mode == "
+                      "PANVK_GPU_PRERAST_POLY_NONE))", draw_generated)
+        self.assertIn("panlib_vp_runs_launch_struct", draw_generated)
+        self.assertIn("if (gs->outputs_written & VARYING_BIT_VIEWPORT)", gs_fixup)
+        self.assertIn("panvk_vp_index_copy(&b, vp, pt->num_outputs)",
+                      gs_fixup)
+
     def test_panvk_keeps_android_needed_for_weak_surface_symbols(self):
         meson = (MESA / "src/panfrost/vulkan/meson.build").read_text()
         link_block = meson[
