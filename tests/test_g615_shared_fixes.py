@@ -460,6 +460,23 @@ int main(void)
         assert "kbase_kmod_csf_wait_event" in wait
         assert "KBASE_WAIT_TIMEOUT_NS" in wait
 
+    def test_gpu_prerast_small_gs_layout_is_release_safe(self):
+        header = (MESA / "src/panfrost/vulkan/panvk_gpu_prerast.h").read_text()
+        draw_c = (MESA / "src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c").read_text()
+
+        assert "PANVK_GPU_PRERAST_SMALL_ARENA_SIZE (2ull * 1024 * 1024)" in header
+        assert "bool fits = gpu_prerast_small_gs_layout(cmdbuf, draw, layout);" in draw_c
+        assert "return fits;" in draw_c
+        assert 'if (!gpu_prerast_gs_layout' in draw_c
+        assert 'vk_command_buffer_set_error(&cmdbuf->vk,' in draw_c
+        assert "VK_ERROR_OUT_OF_DEVICE_MEMORY" in draw_c
+        assert "memset(layout, 0, sizeof(*layout));" not in draw_c
+        assert "gpu_prerast_vp_prepare(cmdbuf, arena, source, gs_layout," in draw_c
+        assert "gs_layout->cap_slots" in draw_c
+        assert "draw->indirect.buffer_dev_addr ||\n       gpu_prerast_chunk_wanted" in draw_c
+        assert "(!source->vertex.count || !source->instance.count)" in draw_c
+        assert 'vk_command_buffer_set_error(&cmdbuf->vk,\n                                     VK_ERROR_OUT_OF_DEVICE_MEMORY);' in draw_c
+
     def test_nested_maps_are_reference_counted(self):
         source = (MESA / "src/panfrost/vulkan/panvk_device_memory.c").read_text()
         header = (MESA / "src/panfrost/vulkan/panvk_device_memory.h").read_text()

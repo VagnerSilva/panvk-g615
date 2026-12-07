@@ -224,6 +224,19 @@ complete, the helper blocks on CS events rather than repeatedly polling the
 already-complete CQS target. Other wait callers request no ring space and retain
 their original seqno-only completion behavior.
 
+### Patch 261: measured gpu_prerast arena sizing
+
+Small direct draws no longer commit the 64 MiB gpu_prerast draw arena before
+their first use. PATCH261 reserves a 2 MiB small arena when the exact VS and
+GS record/index layout fits, and retains a separate 64 MiB arena for indirect,
+nested or oversized draws. The selected GS layout is shared by the producer,
+XFB, generated draw and viewport-run paths. A release-safe regression checks
+that layout calculation is not hidden inside `assert()`.
+
+Moto G86 validation covered `gs_viewport_depth`, `vs_viewport_index`, XFB and
+FauxVulkanTest's 4096-CB submit. Three complete Faux runs reduced
+`stress.vp_index_draw_memory` from 112834 to 38 KiB per extra draw.
+
 ### Patch 256: nested memory-map reference counting
 
 Kbase retains each BO's CPU mapping for its complete lifetime, while PanVK
