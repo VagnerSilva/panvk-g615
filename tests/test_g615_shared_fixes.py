@@ -465,7 +465,8 @@ int main(void)
         draw_c = (MESA / "src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c").read_text()
 
         assert "PANVK_GPU_PRERAST_SMALL_ARENA_SIZE (2ull * 1024 * 1024)" in header
-        assert "bool fits = gpu_prerast_small_gs_layout(cmdbuf, draw, layout);" in draw_c
+        assert ("bool fits = gpu_prerast_compact_gs_layout(\n"
+                "      cmdbuf, draw, arena_size, layout);") in draw_c
         assert "return fits;" in draw_c
         assert 'if (!gpu_prerast_gs_layout' in draw_c
         assert 'vk_command_buffer_set_error(&cmdbuf->vk,' in draw_c
@@ -476,6 +477,157 @@ int main(void)
         assert "draw->indirect.buffer_dev_addr ||\n       gpu_prerast_chunk_wanted" in draw_c
         assert "(!source->vertex.count || !source->instance.count)" in draw_c
         assert 'vk_command_buffer_set_error(&cmdbuf->vk,\n                                     VK_ERROR_OUT_OF_DEVICE_MEMORY);' in draw_c
+
+    def test_gpu_prerast_sizes_each_arena_to_the_draw_requirement(self):
+        header = (MESA / "src/panfrost/vulkan/panvk_gpu_prerast.h").read_text()
+        device_h = (MESA / "src/panfrost/vulkan/panvk_device.h").read_text()
+        device_c = (MESA / "src/panfrost/vulkan/panvk_vX_device.c").read_text()
+        draw_c = (MESA / "src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c").read_text()
+        mem_c = (MESA / "src/panfrost/vulkan/panvk_priv_bo.c").read_text()
+
+        assert "PANVK_GPU_PRERAST_ARENA_CLASS_COUNT" not in header
+        assert "PANVK_GPU_PRERAST_ARENA_TAIL_GUARD 4096" in header
+        assert "panvk_gpu_prerast_arena_allocation_size" in header
+        assert "PANVK_GPU_PRERAST_LAYOUT_COMPACT" in device_h
+        assert "PANVK_GPU_PRERAST_LAYOUT_LEGACY" in device_h
+        assert "struct panvk_gpu_prerast_draw_arena" in device_h
+        assert "enum panvk_gpu_prerast_layout layout;" in device_h
+        assert "gpu_prerast_draw_arenas" in device_h
+        assert "bool gpu_prerast_arena_eager;" in device_h
+        assert "uint64_t required_size" in device_c
+        assert "panvk_gpu_prerast_arena_allocation_size" in device_c
+        assert ("if (layout == PANVK_GPU_PRERAST_LAYOUT_COMPACT &&\n"
+                "       __builtin_add_overflow(guarded_size,\n"
+                "                              PANVK_GPU_PRERAST_ARENA_TAIL_GUARD") in device_c
+        assert "panvk_gpu_prerast_arena_allocation_size(guarded_size" in device_c
+        assert "alloc_gpu_prerast_arena(dev, allocation_size)" in device_c
+        assert "panvk_priv_mem_check_alloc(dev->gpu_prerast_arena)" in device_c
+        assert "if (!panvk_priv_mem_check_alloc(arena->mem))\n         continue;" in device_c
+        assert ("arena->layout == layout &&\n"
+                "          size >= allocation_size && size < best_size") in device_c
+        assert "util_dynarray_grow(&dev->gpu_prerast_draw_arenas" in device_c
+        assert "if (!slot)" in device_c
+        assert "*slot = (struct panvk_gpu_prerast_draw_arena){0};" in device_c
+        assert ("dev->gpu_prerast_draw_arenas.size -= sizeof(*slot);\n"
+                "      simple_mtx_unlock") in device_c
+        allocator = device_c.split(
+            "panvk_per_arch(device_gpu_prerast_draw_arena)", 1
+        )[1].split("struct panvk_priv_mem\n", 1)[0]
+        assert "panvk_pool_free_mem" not in allocator
+        assert "gpu_prerast_draw_required_size" in draw_c
+        assert "gpu_prerast_draw_arena(cmdbuf, draw, &arena)" in draw_c
+        assert "arena_layout == PANVK_GPU_PRERAST_LAYOUT_LEGACY" in draw_c
+        assert ("if (*layout == PANVK_GPU_PRERAST_LAYOUT_COMPACT)\n"
+                "         *size -= PANVK_GPU_PRERAST_ARENA_TAIL_GUARD;") in draw_c
+        assert "arena_size >= PANVK_GPU_PRERAST_ARENA_SIZE" not in draw_c
+        assert "gpu_prerast_draw_required_size" in draw_c
+        assert "VkResult result = VK_SUCCESS;" in draw_c
+        assert ("vk_command_buffer_set_error(&cmdbuf->vk, result)" in draw_c)
+        draw_arena = draw_c.split(
+            "static bool\ngpu_prerast_draw_arena", 1
+        )[1].split("\nstatic void\n", 1)[0]
+        assert "if (!panvk_priv_mem_check_alloc(mem))" in draw_arena
+        assert "return false;" in draw_arena
+        assert "return 0;" not in draw_arena
+        assert "*arena = panvk_priv_mem_dev_addr(mem);" in draw_arena
+        assert ("dev, PANVK_GPU_PRERAST_ARENA_SIZE,\n"
+                "                PANVK_GPU_PRERAST_LAYOUT_LEGACY") in draw_c
+        assert ("dev, required_size, layout" in draw_c)
+        assert "dev->gpu_prerast_arena_eager ||" in draw_c
+        assert "dev->gpu_prerast_arena_eager = gpu_prerast_arena_eager();" in device_c
+        draw_arena_init = device_c.split(
+            "panvk_per_arch(device_gpu_prerast_arena)", 1
+        )[1].split("struct panvk_priv_mem\n", 1)[0]
+        assert "if (!tess && panvk_priv_mem_check_alloc(*mem))" in draw_arena_init
+        assert "gpu_prerast_arena_layout =" in draw_arena_init
+        assert "gpu_prerast_arena_layout =" not in draw_arena_init.split(
+            "if (!tess && panvk_priv_mem_check_alloc(*mem))", 1
+        )[0]
+        assert ("device->gpu_prerast_arena_eager = gpu_prerast_arena_eager();\n"
+                "   device->tess_opt.fuse") in device_c
+        assert "PANVK_GPU_PRERAST_VS_REGION_END" in draw_c
+        assert "draw->indirect.buffer_dev_addr" in draw_c
+        assert "gpu_prerast_chunk_wanted(cmdbuf, draw)" in draw_c
+        assert "*required_size = PANVK_GPU_PRERAST_ARENA_SIZE" in draw_c
+        assert "PANVK_GPU_PRERAST_ARENA_SIZE" in draw_c
+        assert "util_dynarray_foreach(&dev->gpu_prerast_draw_arenas" in mem_c
+        assert ("#if PAN_ARCH >= 10\n"
+                "   simple_mtx_lock(&dev->gpu_prerast_lock);\n"
+                "#endif\n"
+                "   uint64_t prerast") in mem_c
+        assert "prerast += panvk_priv_mem_size(arena->mem);" in mem_c
+        assert "simple_mtx_unlock(&dev->gpu_prerast_lock);" in mem_c
+        assert draw_c.count("#if PAN_ARCH >= 10") >= 2
+        for helper_name in ("gpu_prerast_arena_sync", "gpu_prerast_arena_info"):
+            helper = draw_c.split(helper_name, 1)[1].split("\nstruct ", 1)[0]
+            assert "#if PAN_ARCH >= 10\n   simple_mtx_lock" in helper
+            assert "simple_mtx_unlock" in helper
+            assert "#if PAN_ARCH >= 10\n   simple_mtx_unlock" in helper
+        for source in (device_c, draw_c, mem_c):
+            for access in (
+                "util_dynarray_foreach(&dev->gpu_prerast_draw_arenas",
+                "util_dynarray_grow(&dev->gpu_prerast_draw_arenas",
+            ):
+                if access in source:
+                    assert "gpu_prerast_lock" in source
+        assert "util_dynarray_fini(&device->gpu_prerast_draw_arenas)" in device_c
+        for cleanup_marker in (
+            "err_free_priv_bos:",
+            "panvk_per_arch(destroy_device)",
+        ):
+            cleanup = device_c.split(cleanup_marker, 1)[1].split(
+                "simple_mtx_destroy(&device->gpu_prerast_lock);", 1
+            )[0]
+            assert "simple_mtx_lock(&device->gpu_prerast_lock)" not in cleanup
+            assert "simple_mtx_unlock(&device->gpu_prerast_lock)" not in cleanup
+        assert "PANVK_GPU_PRERAST_FIXED" not in draw_c
+        assert "PANVK_GPU_PRERAST_RECORD_OFFSET" in draw_c
+        assert ("struct panvk_ptr" not in draw_c or
+                "panvk_cmd_alloc_dev_mem(cmdbuf, desc, run_bytes, 16)" in draw_c)
+        assert "panvk_cmd_alloc_dev_mem(cmdbuf, desc, index_bytes, 16)" in draw_c
+        assert "PANVK_GPU_PRERAST_POLY_INDEX_OFFSET +" in header
+        assert ("panvk_gpu_prerast_checked_size(\n"
+                "          invocations, vs->gpu_prerast.io.record_stride, 16, &bytes)") in draw_c
+        assert ("__builtin_add_overflow(PANVK_GPU_PRERAST_RECORD_OFFSET, bytes,\n"
+                "                              required_size)") in draw_c
+        assert "panvk_gpu_prerast_record_capacity_for(" in draw_c
+
+        helper = header.split(
+            "panvk_gpu_prerast_arena_allocation_size", 1
+        )[1].split("\n}", 1)[0] + "\n}"
+        run_c(r"""
+#include <assert.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#define PANVK_GPU_PRERAST_ARENA_ALIGNMENT 4096
+#define PANVK_GPU_PRERAST_ARENA_SIZE (64ull * 1024 * 1024)
+#define ROUND_DOWN_TO(x, align) ((x) & ~((align) - 1))
+static inline bool
+""" + "panvk_gpu_prerast_arena_allocation_size" + helper + r"""
+int main(void) {
+   uint64_t size;
+   assert(panvk_gpu_prerast_arena_allocation_size(38 * 1024, &size));
+   assert(size == 40 * 1024);
+   assert(panvk_gpu_prerast_arena_allocation_size(38 * 1024 + 1, &size));
+   assert(size == 40 * 1024);
+   assert(panvk_gpu_prerast_arena_allocation_size(100 * 1024, &size));
+   assert(size == 100 * 1024);
+   assert(panvk_gpu_prerast_arena_allocation_size(1024 * 1024, &size));
+   assert(size == 1024 * 1024);
+   assert(panvk_gpu_prerast_arena_allocation_size(3 * 1024 * 1024, &size));
+   assert(size == 3 * 1024 * 1024);
+   assert(panvk_gpu_prerast_arena_allocation_size(PANVK_GPU_PRERAST_ARENA_SIZE,
+                                                   &size));
+   assert(size == PANVK_GPU_PRERAST_ARENA_SIZE);
+   assert(!panvk_gpu_prerast_arena_allocation_size(
+      PANVK_GPU_PRERAST_ARENA_SIZE + 1, &size));
+   assert(!panvk_gpu_prerast_arena_allocation_size(UINT64_MAX, &size));
+   assert(!panvk_gpu_prerast_arena_allocation_size(1, NULL));
+   assert(!panvk_gpu_prerast_arena_allocation_size(0, &size));
+   return 0;
+}
+""")
 
     def test_nested_maps_are_reference_counted(self):
         source = (MESA / "src/panfrost/vulkan/panvk_device_memory.c").read_text()
