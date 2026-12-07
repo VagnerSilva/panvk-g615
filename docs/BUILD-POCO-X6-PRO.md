@@ -8,11 +8,13 @@ Prerequisites (PRoot): `ccache ninja git meson python clang` + Android NDK
 (the original host setup used NDKs under `/opt/android-sdk/ndk/`, including
 version 30.0.14904198).
 
-On Linux x86_64, `./scripts/fetch-ndk.sh` downloads the official NDK r30
-(`30.0.16248370`) to `work/ndk/30.0.16248370`. It requires `curl`, `sha1sum`,
-and `unzip`, and checks Google's published SHA-1 before extraction. It refuses
-to replace an existing invalid destination. The official archive does not
-provide an ARM64 host toolchain; use a compatible NDK on an ARM64 build host.
+On Linux x86_64, Intel macOS, or Apple Silicon macOS,
+`./scripts/fetch-ndk.sh` downloads the official NDK r30
+(`30.0.16248370`) to `work/ndk/30.0.16248370`. It requires `curl`, `unzip`,
+and either `sha1sum` or `shasum`, and checks Google's published
+platform-specific SHA-1 before extraction. It refuses to replace an existing
+invalid destination. The macOS archive contains x86_64 host tools, so Apple
+Silicon builds require Rosetta.
 Review the [Android SDK license](https://developer.android.com/studio/terms)
 before using the NDK. Downloading it does not install all build prerequisites.
 

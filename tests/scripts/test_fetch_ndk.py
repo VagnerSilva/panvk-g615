@@ -20,6 +20,7 @@ class FetchNdkTests(unittest.TestCase):
         self.work = self.root / "work"
         self.env = os.environ.copy()
         self.env["PATH"] = f"{self.bin}:/usr/bin:/bin"
+        self.set_host("Linux", "x86_64")
         self.tool("curl", 'while [ "$1" != "--output" ]; do shift; done\n: > "$2"')
         self.tool("sha1sum", "exit 0")
         self.tool(
@@ -27,10 +28,16 @@ class FetchNdkTests(unittest.TestCase):
             'while [ "$1" != "-d" ]; do shift; done\n'
             'dest="$2/android-ndk-r30"\n'
             'mkdir -p "$dest/toolchains/llvm/prebuilt/linux-x86_64/bin"\n'
+            'mkdir -p "$dest/toolchains/llvm/prebuilt/darwin-x86_64/bin"\n'
             f'echo "Pkg.Revision = {VERSION}" > "$dest/source.properties"\n'
             ': > "$dest/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang"\n'
-            'chmod +x "$dest/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang"',
+            ': > "$dest/toolchains/llvm/prebuilt/darwin-x86_64/bin/aarch64-linux-android29-clang"\n'
+            'chmod +x "$dest/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang"\n'
+            'chmod +x "$dest/toolchains/llvm/prebuilt/darwin-x86_64/bin/aarch64-linux-android29-clang"',
         )
+
+    def set_host(self, system, machine):
+        self.tool("uname", f'if [ "${{1-}}" = "-s" ]; then echo {system}; else echo {machine}; fi')
 
     def tool(self, name, body):
         path = self.bin / name
@@ -71,11 +78,27 @@ class FetchNdkTests(unittest.TestCase):
         self.assertEqual(marker.read_text(), "unchanged")
 
     def test_refuses_unsupported_host(self):
-        self.tool("uname", '[ "$1" = "-s" ] && echo Linux || echo aarch64')
+        self.set_host("Linux", "aarch64")
         result = self.run_script()
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("x86_64", result.stderr)
+        self.assertIn("Linux x86_64 and macOS", result.stderr)
         self.assertFalse(self.work.exists())
+
+    def test_installs_and_reuses_macos_apple_silicon_archive(self):
+        self.set_host("Darwin", "arm64")
+        (self.bin / "sha1sum").unlink()
+        self.tool(
+            "shasum",
+            'printf "%s  %s\\n" c060be96767eefbb8e0a27796d6f43115fc1a0c4 "$2"',
+        )
+        first = self.run_script()
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertTrue(
+            (self.work / "ndk" / VERSION /
+             "toolchains/llvm/prebuilt/darwin-x86_64/bin/aarch64-linux-android29-clang").is_file()
+        )
+        second = self.run_script()
+        self.assertEqual(second.returncode, 0, second.stderr)
 
     def test_rejects_missing_argument(self):
         result = subprocess.run([str(SCRIPT), "--work"], text=True, capture_output=True)
