@@ -99,13 +99,58 @@ ran the complete validation workflow.
 
 ## ADPKG import
 
-1. Push the package to `/sdcard/Download`.
-2. Open `Drivers > Adicionar driver (ZIP)`.
-3. Select the `.zip` through Android's document picker.
-4. Confirm the new package name and select it through the Drivers tab.
-5. Verify the selection in the Run screen before launching validation.
+1. Give the package a unique, sortable destination derived from the ICD hash:
+   `Pankv-<12-char-sha>-<variant>.adpkg.zip`. This capitalization matches the
+   installed importer's materialized driver-list entries on the Moto. Do not
+   reuse a previous filename
+   or copy the package with its generic `Pankv-G615-v0.1.0.adpkg.zip` name.
+2. Read `meta.json` from the local ZIP before pushing it. Record:
+   - `meta.json.name` (the internal package name);
+   - the ZIP filename/stem (the public document name);
+   - `library_sha256`, Build ID, and expected `driverInfo`.
+3. Push the uniquely named package to `/sdcard/Download` and trigger media
+   discovery if necessary:
 
-Never copy the package into the app's private driver directory.
+```sh
+"$ADB" shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE \
+  -d "file:///sdcard/Download/$ZIP_NAME"
+```
+
+4. Open `Drivers > Adicionar driver (ZIP)`. Resolve every tap from a fresh
+   `uiautomator dump`; never carry coordinates across a page transition.
+5. In DocumentsUI, navigate explicitly to `moto g86 5G > Download`. Do not
+   assume that an earlier picker search starts in Download; search or browse
+   from the root shown in the current hierarchy. For every dump, locate the
+   exact `android:id/title` equal to the unique ZIP filename and tap the
+   center of that node's parent `com.google.android.documentsui:id/item_root`.
+   Before tapping, require that the parent bounds are fully inside the visible
+   content region and above `android:id/navigationBarBackground`; if the row
+   is clipped by the bottom edge, scroll once more to center it. Never tap by
+   row position, a partial name, or a visually similar package, and never tap
+   a row whose midpoint lies in the navigation/gesture area.
+6. After the picker returns, require one fresh driver-list hierarchy containing:
+   - a public row whose text equals the unique ZIP stem; and
+   - the expected `meta.json.name` on the adjacent description row.
+   If the import count did not increase or either text is absent, stop as
+   `BLOCKED`; do not interpret a package name shown elsewhere as proof. One
+   `am force-stop com.faux.vktest` and cold relaunch may be used to rebuild the
+   visible driver list after an import count change. If the exact pair still
+   does not materialize, keep the run `BLOCKED`; do not retry another visually
+   similar entry.
+7. Tap the row selected by those two exact labels from the current dump, then
+   re-dump. Require the new entry to carry `Em uso`; also require the header
+   `Driver: <ZIP stem>` to match. If an older driver remains active, do not
+   launch.
+8. Navigate to `Rodar` and re-dump. Require both:
+   - `Driver: <ZIP stem>` in the toolbar; and
+   - the expected selected package identity before tapping validation.
+9. In the resulting report, require `driver.selection == <ZIP stem>` and
+   `driver.library_sha256 == <expected SHA-256>`. A run with any mismatch is
+   `FAIL` evidence for driver selection, not a runtime result.
+
+Never copy the package into the app's private driver directory. Do not delete,
+rename, or overwrite a previously imported driver to work around duplicate
+names.
 
 ## Bounded collection
 
