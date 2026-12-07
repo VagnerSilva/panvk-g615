@@ -528,7 +528,7 @@ index dcff3b87d47b5eae00487b90101c663df6ee4a5d..d3e991935e7691c0964b154b511a95cc
     const uint64_t heap_live = p_atomic_read_relaxed(&s->heap_ctx_live);
     const uint64_t heap_init = p_atomic_read_relaxed(&s->heap_init_B);
 diff --git a/src/panfrost/vulkan/panvk_vX_device.c b/src/panfrost/vulkan/panvk_vX_device.c
-index b5ad68e19dd8d4488f3dc10ba8d568f40e9ff728..168e7694f42c85ddba73fbc98b0002e137c4a281 100644
+index fbbb0ff09ccb040add446c050475d77f3f4bb81d..6ffb12797131654c859c672a90535bedfb1fdf0c 100644
 --- a/src/panfrost/vulkan/panvk_vX_device.c
 +++ b/src/panfrost/vulkan/panvk_vX_device.c
 @@ -190,6 +190,13 @@ panvk_per_arch(device_gpu_prerast_arena)(struct panvk_device *dev, bool tess)
@@ -649,7 +649,7 @@ index b5ad68e19dd8d4488f3dc10ba8d568f40e9ff728..168e7694f42c85ddba73fbc98b0002e1
     simple_mtx_unlock(&dev->gpu_prerast_lock);
     return ret;
  }
-@@ -827,6 +893,8 @@ panvk_per_arch(create_device)(struct panvk_physical_device *physical_device,
+@@ -824,6 +890,8 @@ panvk_per_arch(create_device)(struct panvk_physical_device *physical_device,
     device->gpu_prerast_tess_wanted =
        device->vk.enabled_features.tessellationShader;
     simple_mtx_init(&device->gpu_prerast_lock, mtx_plain);
@@ -658,7 +658,7 @@ index b5ad68e19dd8d4488f3dc10ba8d568f40e9ff728..168e7694f42c85ddba73fbc98b0002e1
     device->tess_opt.fuse = debug_get_num_option("PANVK_TESS_FUSE", 1) != 0;
     device->tess_opt.cpu_setup =
        debug_get_num_option("PANVK_TESS_CPU_SETUP", 1) != 0;
-@@ -1005,7 +1073,10 @@ err_free_precomp:
+@@ -1002,7 +1070,10 @@ err_free_precomp:
  err_free_priv_bos:
     panvk_device_cleanup_tls(device);
     panvk_priv_bo_unref(device->gpu_prerast_syncs);
@@ -670,7 +670,7 @@ index b5ad68e19dd8d4488f3dc10ba8d568f40e9ff728..168e7694f42c85ddba73fbc98b0002e1
     panvk_pool_free_mem(&device->gpu_prerast_tess_arena2);
     panvk_pool_free_mem(&device->gpu_prerast_tess_arena);
     panvk_pool_free_mem(&device->gpu_prerast_arena);
-@@ -1073,7 +1144,10 @@ panvk_per_arch(destroy_device)(struct panvk_device *device,
+@@ -1070,7 +1141,10 @@ panvk_per_arch(destroy_device)(struct panvk_device *device,
     panvk_priv_bo_unref(device->sample_positions);
     panvk_device_cleanup_tls(device);
     panvk_priv_bo_unref(device->gpu_prerast_syncs);
@@ -682,3 +682,5 @@ index b5ad68e19dd8d4488f3dc10ba8d568f40e9ff728..168e7694f42c85ddba73fbc98b0002e1
     panvk_pool_free_mem(&device->gpu_prerast_tess_arena2);
     panvk_pool_free_mem(&device->gpu_prerast_tess_arena);
     panvk_pool_free_mem(&device->gpu_prerast_arena);
+-- 
+2.51.0

@@ -13,6 +13,7 @@ Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
 Rebase validation: historical results retain their original scope; hardware not revalidated.
 
 diff --git a/src/panfrost/vulkan/panvk_physical_device.c b/src/panfrost/vulkan/panvk_physical_device.c
+index d653a89e19259c51967a5819d8256435338436b5..c3ecbb3c532a90305c313c7f5160e871a962898e 100644
 --- a/src/panfrost/vulkan/panvk_physical_device.c
 +++ b/src/panfrost/vulkan/panvk_physical_device.c
 @@ -16,6 +16,7 @@
@@ -23,9 +24,7 @@ diff --git a/src/panfrost/vulkan/panvk_physical_device.c b/src/panfrost/vulkan/p
  #include <poll.h>
  #include <string.h>
  #include <sys/ioctl.h>
-@@ -1003,37 +1004,57 @@
- static VkResult
- kbase_sync_file_wait_func(void *data, UNUSED const uint64_t *targets,
+@@ -1005,36 +1006,56 @@ kbase_sync_file_wait_func(void *data, UNUSED const uint64_t *targets,
                            uint64_t abs_timeout_ns)
  {
     struct kbase_sync_file_waiter *waiter = data;
@@ -33,8 +32,7 @@ diff --git a/src/panfrost/vulkan/panvk_physical_device.c b/src/panfrost/vulkan/p
 +   if (waiter->fd < 0) {
 +      mesa_loge("kbase: invalid sync_file fd: %d", waiter->fd);
        return VK_ERROR_INVALID_EXTERNAL_HANDLE;
-+   }
-
+-
 -   int timeout_ms;
 -   if (abs_timeout_ns == 0xFFFFFFFFFFFFFFFFULL) {
 -      timeout_ms = -1;
@@ -44,14 +42,14 @@ diff --git a/src/panfrost/vulkan/panvk_physical_device.c b/src/panfrost/vulkan/p
 -         timeout_ms = 0;
 -      else
 -         timeout_ms = (int)((abs_timeout_ns - now) / 1000000ull);
--   }
--
+    }
+ 
 +   const bool infinite = abs_timeout_ns == UINT64_MAX;
     struct pollfd pfd = {
        .fd = waiter->fd,
        .events = POLLIN | POLLERR | POLLHUP,
     };
-
+ 
     while (true) {
 +      int timeout_ms = -1;
 +      if (!infinite) {
@@ -97,3 +95,6 @@ diff --git a/src/panfrost/vulkan/panvk_physical_device.c b/src/panfrost/vulkan/p
 +         return VK_TIMEOUT;
     }
  }
+ 
+-- 
+2.51.0

@@ -37,7 +37,7 @@ index c028351c482fcaa25f628e2021a699572f490a2e..22f0e6d45c0f61c5b0b7dbb082e5d25b
  };
  
 diff --git a/src/panfrost/vulkan/panvk_vX_shader.c b/src/panfrost/vulkan/panvk_vX_shader.c
-index 0c81cf4320d7129768cc9b30aba1280950525e72..9e89aae456cf8d925e4e834f1bddd59a3bfea5aa 100644
+index 0c81cf4320d7129768cc9b30aba1280950525e72..b5f4454d911767735d6b9a07cdcf449eed8a68cb 100644
 --- a/src/panfrost/vulkan/panvk_vX_shader.c
 +++ b/src/panfrost/vulkan/panvk_vX_shader.c
 @@ -61,6 +61,67 @@
@@ -125,6 +125,5 @@ index 0c81cf4320d7129768cc9b30aba1280950525e72..9e89aae456cf8d925e4e834f1bddd59a
           gs->scissor_clip_loc = panvk_prerast_scissor_slot(
              gs->outputs_written & ~VARYING_BIT_VIEWPORT);
        nir_shader *pt_nir = panvk_gpu_prerast_gs_passthrough_nir(
-
 -- 
 2.51.0

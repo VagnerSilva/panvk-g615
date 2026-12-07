@@ -23,19 +23,20 @@ space are visible.
 
 ---
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
+index 796d8480472abe87651dcda03843a53b65e2f01a..2aa996dc5667d40cd4da1fcffa68667158117325 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
-@@ -116,7 +116,8 @@
+@@ -116,7 +116,8 @@ kbase_tiler_heap_renew_work(void)
  static VkResult
  kbase_subqueue_wait_seqno(struct panvk_gpu_queue *queue, uint32_t subqueue,
                            uint64_t target_seqno, uint32_t rekick_mask,
 -                          bool allow_ring_drain, uint64_t abs_timeout_ns);
 +                          bool allow_ring_drain, uint64_t required_space,
 +                          uint64_t abs_timeout_ns);
-
+ 
  static bool
  gpu_queue_uses_kbase(const struct panvk_device *dev)
-@@ -439,7 +440,6 @@
+@@ -438,7 +439,6 @@ static VkResult
  kbase_subqueue_reserve_ring(struct panvk_gpu_queue *queue,
                              uint32_t subqueue)
  {
@@ -43,15 +44,15 @@ diff --git a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/
     struct panvk_subqueue *subq = &queue->subqueues[subqueue];
     const uint8_t *output_page = (uint8_t *)subq->kbase.user_io + 2 * kbase_kmod_page_size();
     uint64_t extract = *(volatile uint64_t *)(output_page +
-@@ -462,16 +462,10 @@
-
+@@ -461,16 +461,10 @@ kbase_subqueue_reserve_ring(struct panvk_gpu_queue *queue,
+ 
     VkResult result = kbase_subqueue_wait_seqno(
        queue, subqueue, subq->kbase.emitted_jobs, BITFIELD_BIT(subqueue),
 -      false, UINT64_MAX);
 +      false, required, UINT64_MAX);
     if (result != VK_SUCCESS)
        return result;
-
+ 
 -   extract = *(volatile uint64_t *)(output_page +
 -                                    CS_USER_IO_OUTPUT_CS_EXTRACT);
 -   if (subq->kbase.insert - extract + required > KBASE_RINGBUF_SIZE)
@@ -60,8 +61,8 @@ diff --git a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/
 -
     return VK_SUCCESS;
  }
-
-@@ -784,7 +778,8 @@
+ 
+@@ -782,7 +776,8 @@ kbase_subqueue_publish(struct panvk_gpu_queue *queue, uint32_t subqueue)
  static VkResult
  kbase_subqueue_wait_seqno(struct panvk_gpu_queue *queue, uint32_t subqueue,
                            uint64_t target_seqno, uint32_t rekick_mask,
@@ -71,7 +72,7 @@ diff --git a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/
  {
     struct panvk_device *dev = to_panvk_device(queue->vk.base.device);
     struct panvk_subqueue *subq = &queue->subqueues[subqueue];
-@@ -841,8 +836,13 @@
+@@ -839,8 +834,13 @@ kbase_subqueue_wait_seqno(struct panvk_gpu_queue *queue, uint32_t subqueue,
           prev_seqno = cell->seqno;
        }
        kbase_cache_invalidate_range((const void *)cell, kbase_seqno_stride());
@@ -86,8 +87,8 @@ diff --git a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/
 +      if ((seqno_completed && ring_space_sufficient) ||
            (allow_ring_drain && extract >= target_insert && !active))
           break;
-
-@@ -982,7 +982,7 @@
+ 
+@@ -980,7 +980,7 @@ kbase_subqueue_wait_seqno(struct panvk_gpu_queue *queue, uint32_t subqueue,
                               ? MIN2(deadline - (uint64_t)now,
                                      20ull * 1000000ull)
                               : 0;
@@ -96,7 +97,7 @@ diff --git a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/
                         ? kbase_kmod_csf_wait_cqs64(
                              dev->kmod.dev, seqno_addr, target_seqno - 1,
                              remaining)
-@@ -1041,7 +1041,7 @@
+@@ -1039,7 +1039,7 @@ kbase_queue_wait_current(struct panvk_gpu_queue *queue,
     u_foreach_bit(i, target_mask) {
        VkResult result = kbase_subqueue_wait_seqno(
           queue, i, queue->subqueues[i].kbase.emitted_jobs, target_mask, false,
@@ -105,7 +106,7 @@ diff --git a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/
        if (result != VK_SUCCESS) {
           mesa_loge("%s: failed to wait for subqueue %u seqno %" PRIu64,
                     __func__, i, queue->subqueues[i].kbase.emitted_jobs);
-@@ -1440,7 +1440,7 @@
+@@ -1441,7 +1441,7 @@ kbase_submit_init_subqueues(struct panvk_gpu_queue *queue)
     u_foreach_bit(i, touched) {
        VkResult res = kbase_subqueue_wait_seqno(
           queue, i, queue->subqueues[i].kbase.emitted_jobs, touched, false,
@@ -114,14 +115,14 @@ diff --git a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/
        if (res != VK_SUCCESS)
           return panvk_errorf(dev->vk.physical, VK_ERROR_INITIALIZATION_FAILED,
                               "Failed to initialize subqueue");
-@@ -3133,7 +3133,7 @@
+@@ -3134,7 +3134,7 @@ kbase_wait_sync_targets(
           continue;
-
+ 
        VkResult result = kbase_subqueue_wait_seqno(
 -         queue, i, targets[i], target_mask, false, abs_timeout_ns);
 +         queue, i, targets[i], target_mask, false, 0, abs_timeout_ns);
        if (result != VK_SUCCESS)
           return result;
     }
---
-2.43.0
+-- 
+2.51.0

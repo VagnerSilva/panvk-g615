@@ -13,6 +13,7 @@ Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
 Rebase validation: historical results retain their original scope; hardware not revalidated.
 
 diff --git a/src/panfrost/vulkan/csf/panvk_instr.h b/src/panfrost/vulkan/csf/panvk_instr.h
+index f5c31b0ea00888fede50ec5215dd0e9a0b4507f9..f6bf399f79f1bab43aa7660849c5fba5ee27680d 100644
 --- a/src/panfrost/vulkan/csf/panvk_instr.h
 +++ b/src/panfrost/vulkan/csf/panvk_instr.h
 @@ -110,8 +110,6 @@ panvk_cs_signal_scope(const struct panvk_cmd_buffer *cmdbuf)
@@ -25,6 +26,7 @@ diff --git a/src/panfrost/vulkan/csf/panvk_instr.h b/src/panfrost/vulkan/csf/pan
        struct panvk_instr_end_args instr_info = {                               \
           .sync = {.addr_regs = addr, .val_regs = val},                         \
 diff --git a/src/panfrost/vulkan/csf/panvk_queue.h b/src/panfrost/vulkan/csf/panvk_queue.h
+index c0297592b96a1877d71c0372bbd19516e46db465..08b93c74905ebc7abac2618fb17b407fcc8f12dd 100644
 --- a/src/panfrost/vulkan/csf/panvk_queue.h
 +++ b/src/panfrost/vulkan/csf/panvk_queue.h
 @@ -71,11 +71,6 @@ struct panvk_subqueue {
@@ -40,14 +42,15 @@ diff --git a/src/panfrost/vulkan/csf/panvk_queue.h b/src/panfrost/vulkan/csf/pan
        void *ringbuf_cpu;
        uint64_t ringbuf_dev;
 diff --git a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
+index 0d0d2563a5326e36aa424eb81ba530df950cb861..af5281f1fa3887a89213044a1f3aa8fb0fee85c5 100644
 --- a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
 +++ b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
-@@ -1067,11 +1067,10 @@ kbase_destroy_group(struct panvk_gpu_queue *queue)
+@@ -1067,12 +1067,11 @@ kbase_destroy_group(struct panvk_gpu_queue *queue)
        pan_kmod_bo_put(subq->kbase.ringbuf_bo);
        subq->kbase.ringbuf_bo = NULL;
        subq->kbase.user_io = NULL;
 +   }
-
+ 
 -      if (subq->kbase.group_handle != UINT32_MAX) {
 -         kbase_kmod_csf_group_destroy(dev->kmod.dev,
 -                                      subq->kbase.group_handle);
@@ -58,11 +61,11 @@ diff --git a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/
 +      queue->group_handle = UINT32_MAX;
     }
  }
-
+ 
 @@ -1084,19 +1083,17 @@ kbase_create_group(struct panvk_gpu_queue *queue)
-
+ 
     queue->group_handle = UINT32_MAX;
-
+ 
 -   for (uint32_t i = 0; i < PANVK_SUBQUEUE_COUNT; i++)
 -      queue->subqueues[i].kbase.group_handle = UINT32_MAX;
 +   /* Bind the internal subqueues to CSI 0-2 of one group so CSG-scoped
@@ -72,10 +75,10 @@ diff --git a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/
 +                            "Failed to create a kbase queue group");
 +      goto err_destroy_group;
 +   }
-
+ 
     for (uint32_t i = 0; i < PANVK_SUBQUEUE_COUNT; i++) {
        struct panvk_subqueue *subq = &queue->subqueues[i];
-
+ 
 -      if (kbase_kmod_csf_group_create(dev->kmod.dev, 1,
 -                                      &subq->kbase.group_handle)) {
 -         result = panvk_errorf(dev, VK_ERROR_INITIALIZATION_FAILED,
@@ -88,7 +91,7 @@ diff --git a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/
                             0);
 @@ -1141,7 +1138,7 @@ kbase_create_group(struct panvk_gpu_queue *queue)
        }
-
+ 
        subq->kbase.user_io = kbase_kmod_csf_queue_bind(
 -         dev->kmod.dev, subq->kbase.group_handle, 0,
 +         dev->kmod.dev, queue->group_handle, i,
@@ -96,7 +99,7 @@ diff --git a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/
           KBASE_RINGBUF_SIZE);
        if (!subq->kbase.user_io) {
 @@ -1152,9 +1149,9 @@ kbase_create_group(struct panvk_gpu_queue *queue)
-
+ 
        subq->kbase.insert = 0;
        subq->kbase.emitted_jobs = 0;
 -      mesa_logd("kbase: bound subqueue %u to group %u CSI0, ring CPU %p, "
@@ -107,3 +110,5 @@ diff --git a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/
                  subq->kbase.ringbuf_dev,
                  subq->kbase.user_io);
     }
+-- 
+2.51.0

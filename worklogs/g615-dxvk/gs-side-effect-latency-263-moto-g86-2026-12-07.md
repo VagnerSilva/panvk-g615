@@ -99,23 +99,28 @@ diagnostic instrumentation is outside the committed repository patch.
 5. The disposable Mesa candidate contains diagnostic-only changes and must not
    be used to regenerate PATCH263 without first restoring the committed source
    state.
-6. Fresh full-series replay is currently `FAIL` before PATCH263: PATCH260
-   applies only with hunk offsets (the strict script rejects the series at that
-   point). This is a pre-existing patch-series hygiene problem and must not be
-   hidden by recounting or fuzz. The isolated continuation also did not apply
-   PATCH261 cleanly after forcing PATCH260, so no exact fresh 19-test replay
-   result is claimed from this investigation.
+6. The initial full-series replay failed before PATCH263 because PATCH260
+   applied only with hunk offsets. The isolated continuation also showed stale
+   PATCH261 coordinates. These were patch-series hygiene defects, not reasons
+   to permit recounting or fuzz in the build workflow.
+7. Build integration was subsequently repaired without changing the applied
+   source deltas. PATCH260-263 were regenerated at their exact series
+   position, and the downstream experimental Kbase-sync patches 002, 003,
+   004, 005, 007 and 008 were refreshed after them. The patch files now carry
+   strict unified-diff hunk coordinates.
 
 ## Status
 
 - Root-cause localization: `PASS` for the viewport-run discriminator.
 - Candidate source change: committed.
 - Patch-series ID: `PASS`,
-  `sha256:839d536184e8788f154a2dff1f12dea0d243bd537a406532b233e0ffc929db0a`.
+  `sha256:43bdebbc373402cb9bbf05ebbecc6f42623183d5d9ae4b45f26a4eaaeabc81f6`.
 - PATCH263 SHA-256:
-  `a338a09d45c65dbc11780e33474156dce60efbc7adb4ac6f2926c62371e0d670`.
-- Structural 19-test replay: `BLOCKED` by PATCH260 replay drift.
-- Strict full-series replay: `FAIL` at PATCH260.
+  `98e8b4cd9ed8118980a86bd90df222fc0f1e5850895054acdd463f816af1b99c`.
+- Structural 19-test replay: `PASS`, 19/19.
+- Strict full-series replay: `PASS`, 221 patches, no offset/fuzz rejection.
+- CI workflow tests: `PASS`, 8/8.
+- Build-series integration tests: `PASS`, 5/5.
 - Android AArch64 build and ELF/ABI for the corrected proof-gated revision:
   `NOT EXECUTED` in this investigation.
 - Functional FauxVulkanTest gate: `NOT EXECUTED`.
