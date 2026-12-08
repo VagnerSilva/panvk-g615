@@ -1,0 +1,117 @@
+From: PanVK Mali-G615 <panvk@localhost>
+Subject: [PATCH] panvk/android: align AFBC body offset to 4096 B for gralloc images
+
+Purpose: Align AFBC body_offset to 4096 bytes for Android gralloc/ANB/AHB
+ images so the AFBC payload offset matches MediaTek Gralloc/AIMapper v5
+ (e.g. 212992 + 13578240 = 13791232 B for 1220x2712 modifier
+ 0x0800000000000072) and MediaTek OVL DEVICE/HWC scanout decodes cleanly,
+ while preserving 128 B alignment for internal offscreen and Linux/glibc
+ resources.
+Source/Reference: panvk_image_init_layouts() in src/panfrost/vulkan/panvk_image.c,
+ pan_mod_afbc_init_slice_layout() in src/panfrost/lib/pan_mod.c, and
+ get_afbc_att_mem_props() in src/panfrost/lib/pan_desc.c.
+Tested GPU: Moto G86 Mali-G615 MC2 (PAN_ARCH 11), N-Body 18432 particles on
+ DEVICE/HWC with 0x0800000000000072.
+Tested Kbase UAPI: CSF 1.21, Android SDK 37, page size 4096.
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
+Dependencies: patches/android/*, patches/common/*, patches/csf-v11/*.
+Validation test: tests/test_android_afbc_body_align.py; strict apply via
+ scripts/apply-patches.sh --profile g615-v11-csf; Android build + ELF + ADPKG.
+
+diff --git a/src/panfrost/lib/pan_desc.c b/src/panfrost/lib/pan_desc.c
+--- a/src/panfrost/lib/pan_desc.c
++++ b/src/panfrost/lib/pan_desc.c
+@@ -286,8 +286,7 @@ get_afbc_att_mem_props(struct pan_image_plane_ref pref, unsigned mip_level,
+                                 : plane->layout.array_stride_B;
+ 
+    *row_stride = slayout->afbc.header.row_stride_B;
+-   *body_offset = pan_afbc_body_offset(PAN_ARCH, image->props.modifier,
+-                                       slayout->afbc.header.surface_size_B);
++   *body_offset = slayout->afbc.body_offset_B;
+    *header = plane->base + slayout->offset_B + (stride_B * layer_or_z_slice);
+ }
+ 
+@@ -870,8 +869,7 @@ GENX(pan_emit_afbc_color_attachment)(const struct pan_attachment_info *att,
+          &plane->layout.slices[iview->first_level];
+ 
+       cfg.body_size = slayout->afbc.surface_stride_B -
+-                      pan_afbc_body_offset(PAN_ARCH, image->props.modifier,
+-                                           slayout->afbc.header.surface_size_B);
++                      slayout->afbc.body_offset_B;
+       cfg.chunk_size = 9;
+       cfg.sparse = true;
+ #endif
+diff --git a/src/panfrost/lib/pan_layout.h b/src/panfrost/lib/pan_layout.h
+--- a/src/panfrost/lib/pan_layout.h
++++ b/src/panfrost/lib/pan_layout.h
+@@ -41,6 +41,9 @@ struct pan_afbc_image_slice_layout {
+       uint32_t surface_size_B;
+    } header;
+ 
++   /* Byte offset from the start of the AFBC header to the AFBC body. */
++   uint32_t body_offset_B;
++
+    /* For 3D textures, this is the stride in bytes between AFBC headers of two
+     * consecutive Z slices. For 2D, this is the total size of the 2D level.
+     */
+@@ -141,6 +144,11 @@ struct pan_image_layout_constraints {
+    /* Array stride in bytes for explicit multi-layer imports. When non-zero
+     * and array_size > 1, used as array_stride_B directly. */
+    uint64_t wsi_array_pitch_B;
++
++   /* Minimum AFBC body offset alignment in bytes when non-zero (used by
++    * Android gralloc/ANB/AHB imports whose display consumer expects 4 KiB
++    * page-aligned AFBC payload). */
++   uint32_t afbc_body_align_B;
+ 
+    /* When true, AFBC/AFRC imports are stricter than they were when those
+     * modifiers where introduced. */
+diff --git a/src/panfrost/lib/pan_mod.c b/src/panfrost/lib/pan_mod.c
+--- a/src/panfrost/lib/pan_mod.c
++++ b/src/panfrost/lib/pan_mod.c
+@@ -162,15 +162,18 @@ pan_mod_afbc_init_slice_layout(
+ 
+    uint64_t hdr_surf_size_B =
+       (uint64_t)surface_stride_sb * AFBC_HEADER_BYTES_PER_TILE;
+-   uint64_t body_offset_B =
+-      pan_afbc_body_offset(PAN_ARCH, props->modifier, hdr_surf_size_B);
++   uint32_t body_align_B = pan_afbc_body_align(PAN_ARCH, props->modifier);
++   if (layout_constraints && layout_constraints->afbc_body_align_B)
++      body_align_B = MAX2(body_align_B, layout_constraints->afbc_body_align_B);
++   uint64_t body_offset_B = ALIGN_POT(hdr_surf_size_B, body_align_B);
+    uint64_t surf_stride_B =
+       body_offset_B + ((uint64_t)surface_stride_sb * afbc_tile_payload_size_B);
+ 
+    slayout->afbc.header.surface_size_B = hdr_surf_size_B;
++   slayout->afbc.body_offset_B = body_offset_B;
+    slayout->afbc.surface_stride_B = surf_stride_B;
+    slayout->size_B = surf_stride_B * mip_extent_px.depth;
+ 
+-   if (hdr_surf_size_B > UINT32_MAX)
++   if (hdr_surf_size_B > UINT32_MAX || body_offset_B > UINT32_MAX)
+       return false;
+ 
+    return true;
+diff --git a/src/panfrost/vulkan/panvk_image.c b/src/panfrost/vulkan/panvk_image.c
+--- a/src/panfrost/vulkan/panvk_image.c
++++ b/src/panfrost/vulkan/panvk_image.c
+@@ -600,14 +600,18 @@ panvk_image_init_layouts(struct panvk_image *image,
+ 
+    /* initialize plane layout */
+    const bool use_strict_import = strict_import(image);
++   const uint32_t afbc_body_align_B =
++      panvk_android_is_gralloc_image(pCreateInfo) ? 4096 : 0;
+    struct pan_image_layout_constraints plane_layout = {
+       .offset_B = 0,
++      .afbc_body_align_B = afbc_body_align_B,
+    };
+    for (uint8_t plane = 0; plane < image->plane_count; plane++) {
+       if (explicit_info) {
+          plane_layout = (struct pan_image_layout_constraints){
+             .offset_B = explicit_info->pPlaneLayouts[plane].offset,
+             .wsi_row_pitch_B = explicit_info->pPlaneLayouts[plane].rowPitch,
+             .wsi_array_pitch_B = explicit_info->pPlaneLayouts[plane].arrayPitch,
++            .afbc_body_align_B = afbc_body_align_B,
+             .strict = use_strict_import,
+          };
+       }

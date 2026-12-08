@@ -1,0 +1,60 @@
+{
+  "schemaVersion": 1,
+  "profile": "g615-v11-csf",
+  "mesaCommit": "651a12d357cefc7ee30f53f6bed0422d51202040",
+  "patchSeriesId": "sha256:49cb5e9d70cb1bb8b5fba095a7b7c448be69fa91f560b842d303e276117b1d2d",
+  "patch": "patches/csf-v11/264-android-afbc-body-align-4096.patch",
+  "status": "targeted-hardware-diagnostic-passed-not-full-conformance",
+  "device": {
+    "model": "moto g86 5G",
+    "soc": "mt6878",
+    "gpu": "Mali-G615 MC2",
+    "panArch": 11,
+    "frontend": "CSF",
+    "android": "17",
+    "sdk": 37,
+    "kbaseUapi": "1.21",
+    "pageSize": 4096
+  },
+  "workload": {
+    "app": "com.faux.vktest",
+    "appVersion": "1.36",
+    "appVersionCode": 80,
+    "sample": "Compute N-Body simulation",
+    "particles": 18432,
+    "composition": "DEVICE/HWC",
+    "fourcc": "0x34324241",
+    "modifier": "0x0800000000000072",
+    "modifierFlags": ["32x8", "YTR", "SPLIT", "SPARSE"],
+    "grallocAllocSizeBytes": 13791232
+  },
+  "rootCause": {
+    "beforeBodyOffsetBytes": 212224,
+    "beforeTotalSizeBytes": 13790464,
+    "afterBodyOffsetBytes": 212992,
+    "afterTotalSizeBytes": 13791232,
+    "diagnosticBinarySha256": "8c1dbe910413e2ef6a49cf957f0dc92b645840e3246751064eb82216e903db05",
+    "diagnosticBuildId": "c60a347c4d8cf86af739f4fbdfd0eaba1d1dd1d6"
+  },
+  "controlledComparisons": {
+    "presentOff": "FAIL (gray/flickering on DEVICE/HWC)",
+    "presentWaitQueueWaitIdle": "FAIL (gray/flickering persisted after QueueWaitIdle)",
+    "presentLinear": "PASS (workaround via linear modifier 0, usage 0xb20)",
+    "afbcBodyAlign4096": "PASS (clean image on DEVICE/HWC with AFBC 0x0800000000000072)"
+  },
+  "strictPatchReplay": {
+    "patches": 222,
+    "offsets": 0,
+    "fuzz": 0
+  },
+  "hostTests": {
+    "test_android_afbc_body_align": "PASS (2/2)",
+    "computePatchSeriesIdCheck": "PASS"
+  },
+  "notValidated": [
+    "full Vulkan CTS",
+    "prolonged multi-resolution / landscape / multi-sample stability",
+    "glibc chroot WSI",
+    "other GPU models"
+  ]
+}

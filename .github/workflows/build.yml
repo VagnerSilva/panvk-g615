@@ -30,6 +30,7 @@ jobs:
           PANVK_MESA_SOURCE: work/mesa
         run: |
           python3 -m unittest discover -s tests -p 'test_g615_*.py'
+          python3 -m unittest discover -s tests -p 'test_android_afbc_body_align.py'
           python3 -m unittest discover -s tests -p 'test_ci_*.py'
           python3 -m unittest discover -s tests -p 'test_build_glibc_cross.py'
           python3 -m unittest discover -s tests -p 'test_package_*.py'
