@@ -1,0 +1,160 @@
+From: PanVK Mali-G615 <panvk@localhost>
+Subject: [PATCH] panvk: preserve 32-bit integer texel buffer bits
+
+Purpose: Preserve the raw bits of 32-bit signed and unsigned integer texel
+ buffers when compatibility shaders declare a float texel result. Mark the
+ conversion descriptor and lower float destinations through integer LD_CVT
+ paths followed by bitcasts, without changing normalized or float formats.
+Source/Reference: FauxVulkanTest compat.texel_buffer_type_punning trace and
+ report-6ce02b3f8e15-20261208T053456Z.json on Mesa
+ 651a12d357cefc7ee30f53f6bed0422d51202040.
+Tested GPU: Moto G86 Mali-G615 MC2; all 12 type-punning evidence cases pass.
+Tested Kbase UAPI: CSF 1.21; full Faux validation completed without crash or
+ device loss.
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
+Dependencies: patches/common/*, patches/android/*, patches/kbase-common/*,
+ patches/csf/*, patches/csf-v11/001..265.patch.
+Validation test: tests/test_texel_buffer_bitcast.py; Android build, strict
+ patch application and FauxVulkanTest physical validation.
+
+diff --git a/src/panfrost/lib/pan_format.h b/src/panfrost/lib/pan_format.h
+--- a/src/panfrost/lib/pan_format.h
++++ b/src/panfrost/lib/pan_format.h
+@@ -16,5 +16,40 @@
+ 
+ #include "drm-uapi/drm_fourcc.h"
+ 
++static inline bool
++pan_format_is_32bit_integer(enum pipe_format format)
++{
++   const struct util_format_description *desc = util_format_description(format);
++
++   if (!desc->nr_channels)
++      return false;
++
++   for (unsigned channel = 0; channel < desc->nr_channels; channel++) {
++      if (!desc->channel[channel].pure_integer ||
++          desc->channel[channel].size != 32)
++         return false;
++   }
++
++   return true;
++}
++
++static inline bool
++pan_format_is_32bit_signed_integer(enum pipe_format format)
++{
++   const struct util_format_description *desc = util_format_description(format);
++
++   if (!desc->nr_channels)
++      return false;
++
++   for (unsigned channel = 0; channel < desc->nr_channels; channel++) {
++      if (!desc->channel[channel].pure_integer ||
++          desc->channel[channel].type != UTIL_FORMAT_TYPE_SIGNED ||
++          desc->channel[channel].size != 32)
++         return false;
++   }
++
++   return true;
++}
++
+ /*
+  * List of supported modifiers, in descending order of preference. AFBC is
+diff --git a/src/panfrost/lib/pan_buffer.c b/src/panfrost/lib/pan_buffer.c
+--- a/src/panfrost/lib/pan_buffer.c
++++ b/src/panfrost/lib/pan_buffer.c
+@@ -27,7 +27,7 @@
+    unsigned stride = util_format_get_blocksize(bview->format);
+    struct MALI_INTERNAL_CONVERSION conv = {
+       .memory_format = GENX(pan_format_from_pipe_format)(bview->format)->hw,
+-      .raw = false,
++      .raw = pan_format_is_32bit_integer(bview->format),
+    };
+ 
+    uint64_t buffer_size = bview->width_el * stride;
+@@ -47,5 +47,7 @@
+       cfg.stride = stride;
+       cfg.conversion = conv;
+    }
++   if (pan_format_is_32bit_signed_integer(bview->format))
++      out->opaque[7] |= PAN_VA_BUF_CVT_SIGNED;
+ 
+ #if PAN_ARCH < 11
+diff --git a/src/panfrost/vulkan/panvk_vX_descriptor_buffer.c b/src/panfrost/vulkan/panvk_vX_descriptor_buffer.c
+--- a/src/panfrost/vulkan/panvk_vX_descriptor_buffer.c
++++ b/src/panfrost/vulkan/panvk_vX_descriptor_buffer.c
+@@ -129,7 +129,8 @@
+             .memory_format = GENX(pan_format_from_pipe_format)(
+                                 vk_format_to_pipe_format(buffer_info->format))
+                                 ->hw,
+-            .raw = false,
++            .raw = pan_format_is_32bit_integer(
++               vk_format_to_pipe_format(buffer_info->format)),
+          };
+          stride = util_format_get_blocksize(
+             vk_format_to_pipe_format(buffer_info->format));
+@@ -151,5 +152,9 @@
+          cfg.conversion = conv;
+          cfg.stride = stride;
+       }
++      if (is_texel_buffer &&
++          pan_format_is_32bit_signed_integer(
++             vk_format_to_pipe_format(buffer_info->format)))
++         buffer.opaque[7] |= PAN_VA_BUF_CVT_SIGNED;
+       memcpy(pDescriptor, &buffer, PANVK_DESCRIPTOR_SIZE);
+    } else {
+diff --git a/src/panfrost/compiler/pan_compiler.h b/src/panfrost/compiler/pan_compiler.h
+--- a/src/panfrost/compiler/pan_compiler.h
++++ b/src/panfrost/compiler/pan_compiler.h
+@@ -650,5 +650,9 @@
+  * conversion and is masked off before the conversion is used.
+  */
+ #define PAN_VA_BUF_CVT_NO_ALPHA BITFIELD_BIT(31)
++#define PAN_VA_BUF_CVT_RAW      BITFIELD_BIT(22)
++#define PAN_VA_BUF_CVT_SIGNED   BITFIELD_BIT(30)
++#define PAN_VA_BUF_CVT_SW_MASK  (PAN_VA_BUF_CVT_NO_ALPHA | \
++                                 PAN_VA_BUF_CVT_SIGNED)
+ 
+ void pan_disassemble(FILE *fp, const void *code, size_t size, uint64_t gpu_id,
+diff --git a/src/panfrost/compiler/pan_nir_lower_tex.c b/src/panfrost/compiler/pan_nir_lower_tex.c
+--- a/src/panfrost/compiler/pan_nir_lower_tex.c
++++ b/src/panfrost/compiler/pan_nir_lower_tex.c
+@@ -726,7 +726,33 @@
+-   nir_def *val = nir_load_global_cvt_pan(b, tex->def.num_components,
+-                                          tex->def.bit_size, addr, cvt,
+-                                          tex->dest_type);
+-
++   nir_def *val;
++   if (pan_use_kraid(arch, b->shader->info.stage,
++                    b->shader->info.internal) &&
++       tex->dest_type == nir_type_float32) {
++      nir_def *cvt_hw = nir_iand_imm(b, cvt, ~PAN_VA_BUF_CVT_SW_MASK);
++      nir_push_if(b, nir_test_mask(b, cvt, PAN_VA_BUF_CVT_RAW));
++      nir_push_if(b, nir_test_mask(b, cvt, PAN_VA_BUF_CVT_SIGNED));
++      nir_def *signed_raw = nir_load_global_cvt_pan(
++         b, tex->def.num_components, tex->def.bit_size, addr, cvt_hw,
++         nir_type_int32);
++      signed_raw = nir_bitcast_vector(b, signed_raw, 32);
++      nir_push_else(b, NULL);
++      nir_def *unsigned_raw = nir_load_global_cvt_pan(
++         b, tex->def.num_components, tex->def.bit_size, addr, cvt_hw,
++         nir_type_uint32);
++      unsigned_raw = nir_bitcast_vector(b, unsigned_raw, 32);
++      nir_pop_if(b, NULL);
++      nir_def *raw = nir_if_phi(b, signed_raw, unsigned_raw);
++      nir_push_else(b, NULL);
++      nir_def *converted = nir_load_global_cvt_pan(
++         b, tex->def.num_components, tex->def.bit_size, addr, cvt_hw,
++         tex->dest_type);
++      nir_pop_if(b, NULL);
++      val = nir_if_phi(b, raw, converted);
++   } else {
++      val = nir_load_global_cvt_pan(
++         b, tex->def.num_components, tex->def.bit_size, addr, cvt,
++         tex->dest_type);
++   }
++
+    nir_def_replace(&tex->def, val);
+    return true;
+ }
