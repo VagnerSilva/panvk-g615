@@ -2,9 +2,9 @@
   "schemaVersion": 1,
   "profile": "g615-v11-csf",
   "mesaCommit": "651a12d357cefc7ee30f53f6bed0422d51202040",
-  "patchSeriesId": "sha256:49cb5e9d70cb1bb8b5fba095a7b7c448be69fa91f560b842d303e276117b1d2d",
+  "patchSeriesId": "sha256:92454c841293f871a400fdd2f0b540c7b2a828f5274f9dcdb255fbc6cfd72efb",
   "patch": "patches/csf-v11/264-android-afbc-body-align-4096.patch",
-  "status": "targeted-hardware-diagnostic-passed-not-full-conformance",
+  "status": "corrected-candidate-build-verified-runtime-pending",
   "device": {
     "model": "moto g86 5G",
     "soc": "mt6878",
@@ -40,7 +40,21 @@
     "presentOff": "FAIL (gray/flickering on DEVICE/HWC)",
     "presentWaitQueueWaitIdle": "FAIL (gray/flickering persisted after QueueWaitIdle)",
     "presentLinear": "PASS (workaround via linear modifier 0, usage 0xb20)",
-    "afbcBodyAlign4096": "PASS (clean image on DEVICE/HWC with AFBC 0x0800000000000072)"
+    "afbcBodyAlign4096": "PASS (original implementation; clean image on DEVICE/HWC with AFBC 0x0800000000000072)",
+    "afbcBodyAlign4096Corrected": "NOT EXECUTED (selects 4 KiB only when gralloc allocation size matches the 4 KiB candidate)"
+  },
+  "correctedImplementation": {
+    "reason": "The original implementation forced 4 KiB for every Android gralloc image; runtime bisection reproduced device shutdown/DEVICE_LOST with patch 264.",
+    "selection": "Preserve architectural alignment for unknown or 128-B external layouts; select 4 KiB only when the imported plane size exactly matches the 4 KiB candidate.",
+    "metadataPropagation": [
+      "u_gralloc fallback propagates alloc_size",
+      "u_gralloc fallback propagates layer_count",
+      "VkSubresourceLayout.size carries the imported allocation remainder",
+      "PanVK passes the external plane size into AFBC layout selection"
+    ],
+    "candidateBinarySha256": "79dd6d173fe0067cb42a7296c06d1b72b56dd08c272a68ce323e73c0631dd353",
+    "candidateBuildId": "ba3cbf6ac16190caa78e6a46015b0df4fc2af7ce",
+    "runtimeStatus": "NOT EXECUTED"
   },
   "strictPatchReplay": {
     "patches": 222,
@@ -48,7 +62,10 @@
     "fuzz": 0
   },
   "hostTests": {
-    "test_android_afbc_body_align": "PASS (2/2)",
+    "test_android_afbc_body_align": "PASS (2/2); covers 4 KiB exact-size match, native 128 B external size, metadata propagation and fallback",
+    "strictPatchApply": "PASS; P263 base, no offset/fuzz",
+    "androidBuild": "PASS",
+    "elfAndAdpkg": "PASS; AArch64 and payload SHA-256 verified",
     "computePatchSeriesIdCheck": "PASS"
   },
   "notValidated": [

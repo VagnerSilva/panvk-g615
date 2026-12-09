@@ -34,8 +34,7 @@ class AndroidAfbcBodyAlignTests(unittest.TestCase):
             "Validation test:",
         ):
             self.assertIn(field, text)
-        self.assertIn("panvk_android_is_gralloc_image(pCreateInfo)", text)
-        self.assertIn("afbc_body_align_B", text)
+        self.assertIn("external_size_B", text)
         self.assertIn("body_offset_B", text)
         self.assertNotIn("PANVK_ANDROID_AFBC_DIAG_BODY_ALIGN", text)
 
@@ -45,18 +44,25 @@ class AndroidAfbcBodyAlignTests(unittest.TestCase):
             self.skipTest(f"Mesa tree not present: {mesa}")
 
         layout_h = (mesa / "src/panfrost/lib/pan_layout.h").read_text()
-        self.assertIn("afbc_body_align_B", layout_h)
+        self.assertIn("external_size_B", layout_h)
         self.assertIn("body_offset_B", layout_h)
 
         mod_c = (mesa / "src/panfrost/lib/pan_mod.c").read_text()
-        self.assertIn("afbc_body_align_B", mod_c)
+        self.assertIn("external_size_B", mod_c)
         self.assertIn("slayout->afbc.body_offset_B", mod_c)
+        self.assertIn("candidate_4k_size_B", mod_c)
 
         desc_c = (mesa / "src/panfrost/lib/pan_desc.c").read_text()
         self.assertIn("slayout->afbc.body_offset_B", desc_c)
 
         image_c = (mesa / "src/panfrost/vulkan/panvk_image.c").read_text()
-        self.assertIn("panvk_android_is_gralloc_image(pCreateInfo) ? 4096 : 0", image_c)
+        self.assertIn("pPlaneLayouts[plane].size", image_c)
+
+        android_c = (mesa / "src/vulkan/runtime/vk_android.c").read_text()
+        self.assertIn("out_layouts[i].size", android_c)
+        fallback_c = (mesa / "src/util/u_gralloc/u_gralloc_fallback.c").read_text()
+        self.assertIn("out->alloc_size = allocation;", fallback_c)
+        self.assertIn("out->layer_count = layer_count;", fallback_c)
 
         with tempfile.TemporaryDirectory(prefix="panvk-afbc-perm-") as directory:
             code = Path(directory) / "test.c"
@@ -69,11 +75,17 @@ class AndroidAfbcBodyAlignTests(unittest.TestCase):
 #define ALIGN_POT(x, pot) (((x) + (pot) - 1) & ~((pot) - 1))
 #define MAX2(a, b) ((a) > (b) ? (a) : (b))
 
-static uint64_t compute_body_offset(uint32_t hdr_size, uint32_t arch_align,
-                                    uint32_t constraint_align) {
+static uint64_t compute_body_offset(uint32_t hdr_size, uint32_t body_size,
+                                    uint32_t arch_align,
+                                    uint64_t external_size) {
    uint32_t body_align = arch_align;
-   if (constraint_align)
-      body_align = MAX2(body_align, constraint_align);
+   const uint64_t native_size =
+      ALIGN_POT(hdr_size, arch_align) + body_size;
+   const uint64_t candidate_4k_size_B =
+      ALIGN_POT(hdr_size, 4096u) + body_size;
+   if (external_size == candidate_4k_size_B &&
+       candidate_4k_size_B != native_size)
+      body_align = MAX2(body_align, 4096u);
    return ALIGN_POT(hdr_size, body_align);
 }
 
@@ -82,15 +94,25 @@ int main(void) {
    const uint32_t hdr = 13260u * 16u;
    const uint32_t body = 13260u * 1024u;
    /* Portrait 1220x2712 Android gralloc: 4096 B -> 212992 + 13578240 = 13791232 */
-   uint64_t android_bo = compute_body_offset(hdr, 128u, 4096u);
+   uint64_t android_bo =
+      compute_body_offset(hdr, body, 128u, 13791232u);
    assert(android_bo == 212992u);
    assert(android_bo + body == 13791232u);
    /* Internal offscreen / glibc: constraint 0 -> 128 B -> 212224 */
-   uint64_t internal_bo = compute_body_offset(hdr, 128u, 0u);
+   uint64_t internal_bo = compute_body_offset(hdr, body, 128u, 0u);
    assert(internal_bo == 212224u);
+   /* A gralloc allocation laid out at the architectural alignment must not
+    * be reinterpreted as a 4 KiB body layout. */
+   uint64_t native_external_bo =
+      compute_body_offset(hdr, body, 128u, 13790464u);
+   assert(native_external_bo == 212224u);
    /* Landscape 2712x1220 -> 2720x1232 / 32x8 = 85 * 154 = 13090 superblocks */
    const uint32_t land_hdr = 13090u * 16u;
-   assert(compute_body_offset(land_hdr, 128u, 4096u) == ALIGN_POT(land_hdr, 4096u));
+   const uint32_t land_body = 13090u * 1024u;
+   assert(compute_body_offset(
+             land_hdr, land_body, 128u,
+             ALIGN_POT(land_hdr, 4096u) + land_body) ==
+          ALIGN_POT(land_hdr, 4096u));
    return 0;
 }
 """
