@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "lean-ctx": {
+      "args": [],
+      "command": "/Users/vagner.silva/.local/bin/lean-ctx",
+      "env": {}
+    }
+  }
+}

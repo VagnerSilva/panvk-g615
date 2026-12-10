@@ -352,3 +352,10 @@ Before declaring a task complete:
 9. Present the changes for review; include a patch only for Mesa driver changes.
 
 Do not apply a Mesa patch, create a commit, or publish a release without the required explicit authorization.
+
+<!-- lean-ctx -->
+## lean-ctx
+
+lean-ctx is active — the MCP tools replace native equivalents.
+Full rules: LEAN-CTX.md (open on demand — do not auto-load).
+<!-- /lean-ctx -->
