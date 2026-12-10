@@ -10,6 +10,14 @@
 			"env": {
 				"PATH": "/opt/homebrew/bin:${PATH}"
 			}
+		},
+		"lean-ctx": {
+			"type": "stdio",
+			"command": "/Users/vagner.silva/.local/bin/lean-ctx",
+			"args": [],
+			"tools": [
+				"*"
+			]
 		}
 	}
 }

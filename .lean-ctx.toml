@@ -8,8 +8,8 @@ ignore = [
   "subprojects/**",
   ".git/**",
   "dist/**",
-  "graphyfy-out/**",
-  ".vscode/**"
+  "graphify-out/**",
+  ".vscode/**",
 
   # Outros drivers gráficos e frontends legados (não usados pelo PanVK)
   "work/mesa/src/amd/**",
@@ -48,10 +48,7 @@ ignore = [
 [shell]
 passthrough = [
   "adb",
-  "vulkaninfo",
-  "dmesg",
-  "meson",
-  "ninja"
+  "vulkaninfo"
 ]
 
 [mcp]
