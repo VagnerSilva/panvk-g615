@@ -1,0 +1,738 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Copilot <223556219+Copilot@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 01:30:00 -0300
+Subject: [PATCH] panvk: preserve direct constant-vp0 GS triangles
+
+Purpose: Restore the PATCH263 geometry-shader viewport passthrough and
+replace the unsafe viewport-run bypass with a proved direct path that reuses
+the GS triangle list/strip index stream and indirect draw only when every
+viewport write is constant zero. Keep the generic vp_runs normalizer for all
+other topologies, shaders and runtime shapes.
+Source/Reference: Mesa 651a12d357cefc7ee30f53f6bed0422d51202040;
+Moto G86 Mali-G615 MC2 FauxVulkanTest and Nyushu Resident Evil 0.
+Tested GPU: Moto G86 Mali-G615 MC2, Android 37.
+Tested Kbase UAPI: CSF 1.21.
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
+Dependencies: csf-v11/001..267
+Validation: exact 11fc3c1e64d6 ICD, Faux gs_side_effect_passthrough 3/3
+PASS (1871/1873/1982 us; median 1873 us, 1024/1024 writes, 0 wrong) versus
+generic control median 31452 us (94.0% reduction); Nyushu Resident Evil 0
+rendered and exited normally twice without a new ANR or device loss.
+Validation test: env PANVK_MESA_SOURCE=/path/to/applied/mesa python3 -m
+unittest tests.test_patch268_viewport_contract tests.test_patch268_nir_proof
+
+The NIR proof fails closed on every unrecognized viewport output write.
+Passthrough and the existing GS-to-VT handoff remain unchanged. The direct
+path is limited to triangle list/strip output with one instance, no XFB, no
+indirect source, no per-instance or PrimitiveID packing, and a worst-case
+output below the validated bound. It explicitly programs viewport-zero depth
+clamp state before submission; unsupported cases retain scalar vp_runs.
+
+---
+diff --git a/src/panfrost/libpan/draw_helper_vp.h b/src/panfrost/libpan/draw_helper_vp.h
+index ec8d4a247c586ee5cf3ebbe4c5382d2d12544e2b..1cac8066a3bdc24f9c091b8c7c44391f659fea59 100644
+--- a/src/panfrost/libpan/draw_helper_vp.h
++++ b/src/panfrost/libpan/draw_helper_vp.h
+@@ -21,6 +21,7 @@
+ #define PANLIB_VP_MAX_INPUT_INDICES (1u << 24)
+ #define PANLIB_VP_MAX_OUT_INDICES (1u << 24)
+ #define PANLIB_VP_MAX_RUNS ((UINT32_MAX - PANLIB_VP_RUN_HEADER_BYTES) / PANLIB_VP_RUN_BYTES)
++#define PANLIB_VP_CONST0_MAX_INPUT_INDICES 512u
+ 
+ struct panlib_vp_run {
+    uint32_t viewport;
+diff --git a/src/panfrost/libpan/tests/vp_runs.c b/src/panfrost/libpan/tests/vp_runs.c
+index 99cb5d0da4f38345007f24e1785b0bd39f232f87..6051292b3f4813c3218a3e82ce50b1a16c629dd7 100644
+--- a/src/panfrost/libpan/tests/vp_runs.c
++++ b/src/panfrost/libpan/tests/vp_runs.c
+@@ -46,6 +46,17 @@ typedef unsigned int uint;
+    } while (0)
+ 
+ #define STRIDE 512u
++#define TEST_MAX_OUT_INDICES 160u
++#define TEST_MAX_RUNS 8u
++#define TEST_CANARY 0xa5a5a5a5u
++
++struct vp_test_result {
++   uint32_t out[TEST_MAX_OUT_INDICES + 1];
++   struct {
++      struct panlib_vp_run_header h;
++      struct panlib_vp_run r[TEST_MAX_RUNS];
++   } b;
++};
+ 
+ static uint64_t
+ outputs_with_viewport(void)
+@@ -78,6 +89,142 @@ call(const uint32_t *idx, uint32_t nidx, const uint32_t *rec, uint64_t outputs,
+                   icap, rcap, out, hdr);
+ }
+ 
++static void
++call_result(struct vp_test_result *result, const uint32_t *idx,
++            uint32_t nidx, const uint32_t *rec, uint64_t outputs,
++            uint32_t vp_count, uint32_t prim, uint32_t prov_last,
++            uint32_t icap, uint32_t rcap)
++{
++   memset(result, TEST_CANARY, sizeof(*result));
++   panlib_vp_runs_n(idx, nidx, rec, STRIDE, outputs, vp_count, prim,
++                    prov_last, icap, rcap, result->out, &result->b.h, 1, 0,
++                    0, 0);
++}
++
++static void
++reference_const0(struct vp_test_result *result, const uint32_t *idx,
++                 uint32_t nidx, uint32_t prim, uint32_t prov_last,
++                 uint32_t icap, uint32_t rcap)
++{
++   bool accepted = prim == MESA_PRIM_POINTS || prim == MESA_PRIM_LINES ||
++                   prim == MESA_PRIM_LINE_STRIP || prim == MESA_PRIM_TRIANGLES ||
++                   prim == MESA_PRIM_TRIANGLE_STRIP ||
++                   prim == MESA_PRIM_TRIANGLE_FAN;
++   bool overflow = !accepted || nidx > icap ||
++                   icap > PANLIB_VP_MAX_OUT_INDICES ||
++                   rcap > PANLIB_VP_MAX_RUNS;
++   uint32_t nout = 0;
++
++   memset(result, TEST_CANARY, sizeof(*result));
++   for (uint32_t needle = 0; needle < nidx && !overflow;) {
++      uint32_t next = nidx;
++
++      for (uint32_t i = needle; i < nidx; i++) {
++         if (idx[i] == PANLIB_VP_RESTART) {
++            next = i;
++            break;
++         }
++      }
++
++      uint32_t len = next - needle;
++      uint32_t nprims =
++         u_decomposed_prims_for_vertices((enum mesa_prim)prim, (int)len);
++
++      for (uint32_t p = 0; p < nprims && !overflow; p++) {
++         uint32_t k = mesa_vertices_per_prim((enum mesa_prim)prim);
++         uint32_t vertices[3];
++
++         if (k == 0 || k > ARRAY_SIZE(vertices) ||
++             k > icap || nout > icap - k) {
++            overflow = true;
++            break;
++         }
++         if (!nout && !rcap) {
++            overflow = true;
++            break;
++         }
++
++         for (uint32_t v = 0; v < k; v++) {
++            uint32_t at = needle +
++               poly_vertex_id_for_topology((enum mesa_prim)prim,
++                                           !prov_last, p, v, nprims);
++            vertices[v] = idx[at];
++         }
++         for (uint32_t v = 0; v < k; v++)
++            result->out[nout++] = vertices[v];
++      }
++
++      needle = next == nidx ? nidx : next + 1;
++   }
++
++   result->b.h.index_count = overflow ? 0 : nout;
++   result->b.h.run_count = overflow || !nout ? 0 : 1;
++   result->b.h.overflow = overflow;
++   if (!overflow && nout) {
++      result->b.r[0].viewport = 0;
++      result->b.r[0].first_index = 0;
++      result->b.r[0].index_count = nout;
++   }
++}
++
++static void
++call_const0_result(struct vp_test_result *result, const uint32_t *idx,
++                   uint32_t nidx, uint32_t prim, uint32_t prov_last,
++                   uint32_t icap, uint32_t rcap)
++{
++   memset(result, TEST_CANARY, sizeof(*result));
++   panlib_vp_runs_const0_n(idx, nidx, prim, prov_last, icap, rcap,
++                           result->out, &result->b.h);
++}
++
++static int
++compare_const0_result(const struct vp_test_result *got,
++                      const struct vp_test_result *expected)
++{
++   CHECK(got->b.h.index_count == expected->b.h.index_count);
++   CHECK(got->b.h.run_count == expected->b.h.run_count);
++   CHECK(got->b.h.overflow == expected->b.h.overflow);
++   if (!got->b.h.overflow) {
++      for (uint32_t i = 0; i < got->b.h.index_count; i++) {
++         if (got->out[i] != expected->out[i])
++            fprintf(stderr, " const0 mismatch at out[%u]: %u != %u\n", i,
++                    got->out[i], expected->out[i]);
++         CHECK(got->out[i] == expected->out[i]);
++      }
++      if (got->out[got->b.h.index_count] !=
++          expected->out[expected->b.h.index_count])
++         fprintf(stderr, " const0 canary mismatch at %u: %#x != %#x "
++                         "(counts %u/%u)\n",
++                 got->b.h.index_count,
++                 got->out[got->b.h.index_count],
++                 expected->out[expected->b.h.index_count],
++                 got->b.h.index_count, expected->b.h.index_count);
++      CHECK(got->out[got->b.h.index_count] ==
++            expected->out[expected->b.h.index_count]);
++   }
++   for (uint32_t i = 0; i < got->b.h.run_count; i++) {
++      CHECK(got->b.r[i].viewport == expected->b.r[i].viewport);
++      CHECK(got->b.r[i].first_index == expected->b.r[i].first_index);
++      CHECK(got->b.r[i].index_count == expected->b.r[i].index_count);
++   }
++   if (!got->b.h.overflow) {
++      CHECK(got->b.r[got->b.h.run_count].viewport ==
++            expected->b.r[expected->b.h.run_count].viewport);
++      CHECK(got->b.r[got->b.h.run_count].first_index ==
++            expected->b.r[expected->b.h.run_count].first_index);
++      CHECK(got->b.r[got->b.h.run_count].index_count ==
++            expected->b.r[expected->b.h.run_count].index_count);
++   }
++   return 0;
++}
++
++static uint32_t
++test_rand_next(uint32_t *state)
++{
++   *state = *state * 1664525u + 1013904223u;
++   return *state;
++}
++
+ static int
+ one_mode(uint32_t *rec, uint32_t prim, uint32_t prov_last, uint32_t nprim,
+          const uint32_t *expect_idx, const uint32_t *expect_vp)
+@@ -320,6 +467,45 @@ main(void)
+       CHECK(buf.r[1].viewport == 0xa5a5a5a5u);
+    }
+ 
++   /* Triangle fan decomposition keeps the anchor and starts parity fresh
++    * after each restart-delimited segment.
++    */
++   {
++      uint32_t idx[] = {10, 11, 12, 13, PANLIB_VP_RESTART,
++                        14, 15, 16, 17};
++      const uint32_t expected[] = {
++         11, 12, 10, 12, 13, 10,
++         15, 16, 14, 16, 17, 14,
++      };
++      struct vp_test_result got, reference;
++
++      call_result(&got, idx, ARRAY_SIZE(idx), rec,
++                  VARYING_BIT_VIEWPORT, 1, MESA_PRIM_TRIANGLE_FAN, 0,
++                  TEST_MAX_OUT_INDICES, TEST_MAX_RUNS);
++      reference_const0(&reference, idx, ARRAY_SIZE(idx),
++                       MESA_PRIM_TRIANGLE_FAN, 0, TEST_MAX_OUT_INDICES,
++                       TEST_MAX_RUNS);
++      struct vp_test_result specialized;
++      call_const0_result(&specialized, idx, ARRAY_SIZE(idx),
++                         MESA_PRIM_TRIANGLE_FAN, 0, TEST_MAX_OUT_INDICES,
++                         TEST_MAX_RUNS);
++      if (compare_const0_result(&got, &reference) ||
++          compare_const0_result(&specialized, &got)) {
++         for (uint32_t i = 0; i < got.b.h.index_count; i++)
++            fprintf(stderr, " fan out[%u]=%u/%u", i, got.out[i],
++                    reference.out[i]);
++         fputc('\n', stderr);
++         return 1;
++      }
++      CHECK(got.b.h.index_count == ARRAY_SIZE(expected));
++      for (uint32_t i = 0; i < ARRAY_SIZE(expected); i++) {
++         if (got.out[i] != expected[i])
++            fprintf(stderr, " fan expected[%u]: %u != %u\n", i, got.out[i],
++                    expected[i]);
++         CHECK(got.out[i] == expected[i]);
++      }
++   }
++
+    /* limits: an output capacity past the documented bound discards the draw */
+    {
+       uint32_t idx[] = {10};
+@@ -396,6 +582,68 @@ main(void)
+       CHECK(!buf.h.overflow && out[0] == (20 | 0xffffu << 16) && out[1] == 21);
+    }
+ 
++   /* Deterministic constant-vp0 differential corpus: the production scalar
++    * walker must match a small topology-only reference for every supported
++    * topology, restart placement and bounded capacity.
++    */
++   {
++      const uint32_t prims[] = {
++         MESA_PRIM_POINTS,
++         MESA_PRIM_LINES,
++         MESA_PRIM_LINE_STRIP,
++         MESA_PRIM_TRIANGLES,
++         MESA_PRIM_TRIANGLE_STRIP,
++         MESA_PRIM_TRIANGLE_FAN,
++      };
++      uint32_t state = 0x26302630u;
++
++      for (uint32_t i = 0; i < 40; i++)
++         put_vp(rec, i, 0);
++
++      for (uint32_t test = 0; test < 10000; test++) {
++         struct vp_test_result got, reference;
++         uint32_t idx[40];
++         uint32_t n = test_rand_next(&state) % ARRAY_SIZE(idx);
++         uint32_t prim = prims[test_rand_next(&state) % ARRAY_SIZE(prims)];
++         uint32_t provoking_last = test_rand_next(&state) & 1;
++         uint32_t icap = test_rand_next(&state) % (TEST_MAX_OUT_INDICES + 1);
++         uint32_t rcap = test_rand_next(&state) % (TEST_MAX_RUNS + 1);
++
++         for (uint32_t i = 0; i < n; i++) {
++            idx[i] = test_rand_next(&state) % 40;
++            if ((test_rand_next(&state) & 7) == 0)
++               idx[i] = PANLIB_VP_RESTART;
++         }
++
++         call_result(&got, idx, n, rec, VARYING_BIT_VIEWPORT, 1, prim,
++                     provoking_last, icap, rcap);
++         reference_const0(&reference, idx, n, prim, provoking_last,
++                          icap, rcap);
++         struct vp_test_result specialized;
++         call_const0_result(&specialized, idx, n, prim, provoking_last,
++                            icap, rcap);
++         if (compare_const0_result(&got, &reference)) {
++            fprintf(stderr,
++                    "case=%u prim=%u provoking_last=%u n=%u icap=%u "
++                    "rcap=%u got=(%u,%u,%u) ref=(%u,%u,%u)\n",
++                    test, prim, provoking_last, n, icap, rcap,
++                    got.b.h.index_count, got.b.h.run_count, got.b.h.overflow,
++                    reference.b.h.index_count, reference.b.h.run_count,
++                    reference.b.h.overflow);
++            for (uint32_t i = 0; i < n; i++)
++               fprintf(stderr, " idx[%u]=%#x", i, idx[i]);
++            fputc('\n', stderr);
++            for (uint32_t i = 0;
++                 i < MAX2(got.b.h.index_count, reference.b.h.index_count); i++)
++               fprintf(stderr, " out[%u]=%#x/%#x", i, got.out[i],
++                       reference.out[i]);
++            fputc('\n', stderr);
++            return 1;
++         }
++         CHECK(compare_const0_result(&specialized, &got) == 0);
++      }
++   }
++
+    free(rec);
+    printf("vp_runs ok\n");
+    return 0;
+diff --git a/src/panfrost/libpan/vp_runs.cl b/src/panfrost/libpan/vp_runs.cl
+index 001eb37e2076e9ed4ee737d4b52afbba8ce5be74..422c3d63f7cefa2998f57c3b1c3d9da968afab8a 100644
+--- a/src/panfrost/libpan/vp_runs.cl
++++ b/src/panfrost/libpan/vp_runs.cl
+@@ -199,6 +199,99 @@ panlib_vp_runs_n(VP_CONST uint32_t *in_indices, uint32_t index_count,
+    header->overflow = overflow ? 1 : 0;
+ }
+ 
++#ifdef PANLIB_VP_HOST
++static void
++panlib_vp_runs_const0_n(VP_CONST uint32_t *in_indices, uint32_t index_count,
++                        uint32_t prim, uint32_t provoking_last,
++                        uint32_t index_capacity, uint32_t run_capacity,
++                        VP_GLOBAL uint32_t *out_indices,
++                        VP_GLOBAL struct panlib_vp_run_header *header)
++{
++   uint32_t segment_id[PANLIB_VP_CONST0_MAX_INPUT_INDICES] = {0};
++   uint32_t segment_start[PANLIB_VP_CONST0_MAX_INPUT_INDICES] = {0};
++   uint32_t segment_length[PANLIB_VP_CONST0_MAX_INPUT_INDICES] = {0};
++   uint32_t primitive_count[PANLIB_VP_CONST0_MAX_INPUT_INDICES] = {0};
++   uint32_t output_base[PANLIB_VP_CONST0_MAX_INPUT_INDICES] = {0};
++   bool overflow =
++      index_count > PANLIB_VP_CONST0_MAX_INPUT_INDICES ||
++      index_count > index_capacity ||
++      (prim != MESA_PRIM_POINTS && prim != MESA_PRIM_LINES &&
++       prim != MESA_PRIM_LINE_STRIP && prim != MESA_PRIM_TRIANGLES &&
++       prim != MESA_PRIM_TRIANGLE_STRIP &&
++       prim != MESA_PRIM_TRIANGLE_FAN);
++
++   if (overflow) {
++      header->index_count = 0;
++      header->run_count = 0;
++      header->overflow = 1;
++      return;
++   }
++
++   for (uint32_t i = 0; i < index_count; i++) {
++      bool valid = in_indices[i] != PANLIB_VP_RESTART;
++      bool start = i == 0 || in_indices[i - 1] == PANLIB_VP_RESTART;
++      segment_id[i] = valid && start;
++   }
++   for (uint32_t i = 1; i < index_count; i++)
++      segment_id[i] += segment_id[i - 1];
++
++   uint32_t segments = index_count ? segment_id[index_count - 1] : 0;
++   for (uint32_t i = 0; i < index_count; i++) {
++      bool valid = in_indices[i] != PANLIB_VP_RESTART;
++      bool start = i == 0 || in_indices[i - 1] == PANLIB_VP_RESTART;
++      if (valid && start)
++         segment_start[segment_id[i] - 1] = i;
++   }
++
++   uint32_t output_total = 0;
++   for (uint32_t s = 0; s < segments; s++) {
++      while (segment_start[s] + segment_length[s] < index_count &&
++             in_indices[segment_start[s] + segment_length[s]] !=
++                PANLIB_VP_RESTART)
++         segment_length[s]++;
++      primitive_count[s] =
++         u_decomposed_prims_for_vertices((enum mesa_prim)prim,
++                                         (int)segment_length[s]);
++      uint32_t output_count =
++         primitive_count[s] * mesa_vertices_per_prim((enum mesa_prim)prim);
++      if (vp_add_u32(output_total, output_count, &output_total))
++         output_base[s] = output_total;
++      else
++         overflow = true;
++   }
++   if (output_total > index_capacity || (output_total && !run_capacity))
++      overflow = true;
++
++   if (!overflow) {
++      for (uint32_t s = 0; s < segments; s++) {
++         uint32_t k = mesa_vertices_per_prim((enum mesa_prim)prim);
++         uint32_t base = output_base[s] - primitive_count[s] * k;
++         for (uint32_t p = 0; p < primitive_count[s]; p++) {
++            for (uint32_t v = 0; v < k; v++) {
++               uint32_t at =
++                  segment_start[s] +
++                  poly_vertex_id_for_topology(
++                     (enum mesa_prim)prim, !provoking_last, p, v,
++                     primitive_count[s]);
++               out_indices[base + p * k + v] = in_indices[at];
++            }
++         }
++      }
++   }
++
++   header->index_count = overflow ? 0 : output_total;
++   header->run_count = overflow || !output_total ? 0 : 1;
++   header->overflow = overflow ? 1 : 0;
++   if (!overflow && output_total) {
++      VP_GLOBAL struct panlib_vp_run *runs =
++         (VP_GLOBAL struct panlib_vp_run *)(header + 1);
++      runs[0].viewport = 0;
++      runs[0].first_index = 0;
++      runs[0].index_count = output_total;
++   }
++}
++#endif
++
+ __attribute__((unused)) static void
+ panlib_vp_runs(VP_CONST uint32_t *in_indices, uint32_t index_count,
+                VP_CONST uint32_t *records, uint32_t record_stride,
+diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
+index 72eb216c96b4261d9ca91c0d9b2702b151c22cd6..2dd593f2fe496f7e2293dc895263c7272fbb104f 100644
+--- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
+@@ -11,6 +11,7 @@
+  * SPDX-License-Identifier: MIT
+  */
+ 
++#include <inttypes.h>
+ #include <stdint.h>
+ #include "genxml/gen_macros.h"
+ 
+@@ -4221,6 +4222,70 @@ static bool gpu_prerast_chunk_wanted(const struct panvk_cmd_buffer *cmdbuf,
+ static void gpu_prerast_chunk_loop(struct panvk_cmd_buffer *cmdbuf,
+                                    const struct panvk_draw_info *draw);
+ 
++static bool
++gpu_prerast_use_const0_vp_runs(
++   const struct panvk_cmd_buffer *cmdbuf,
++   const struct panvk_draw_info *source,
++   const struct panlib_vp_runs_launch_args *args)
++{
++   const struct panvk_shader *gs = cmdbuf->state.gfx.gs.shader;
++   const struct panvk_gpu_prerast_gs_info *gsi =
++      gs ? &gs->gpu_prerast.gs : NULL;
++
++   if (!gsi)
++      return false;
++
++   const uint32_t primitive_count =
++      source->prim < MESA_PRIM_PATCHES
++         ? u_decomposed_prims_for_vertices(source->prim,
++                                           source->vertex.count)
++         : 0;
++   uint64_t max_indices = 0;
++   if (primitive_count)
++      max_indices = (uint64_t)primitive_count * gsi->invocations *
++                    ((uint64_t)gsi->max_vertices + 1);
++
++   if (!gsi->constant_viewport_index ||
++       gsi->viewport_index != 0 || gsi->xfb ||
++       source->indirect.buffer_dev_addr ||
++       source->indirect.count_buffer_dev_addr ||
++       source->instance.count != 1 ||
++       args->per_instance || args->pack_prim_id ||
++       source->prim >= MESA_PRIM_PATCHES)
++      return false;
++
++   if (__builtin_mul_overflow((uint64_t)primitive_count,
++                              (uint64_t)gsi->invocations, &max_indices) ||
++       __builtin_mul_overflow(max_indices,
++                              (uint64_t)gsi->max_vertices + 1, &max_indices))
++      return false;
++
++   const bool eligible =
++      max_indices <= PANLIB_VP_CONST0_MAX_INPUT_INDICES &&
++      args->run_capacity > 0;
++   return eligible;
++}
++
++static void
++gpu_prerast_launch_vp_runs(
++   struct panvk_precomp_ctx *ctx, struct panlib_precomp_grid grid,
++   enum panlib_barrier barrier,
++   const struct panlib_vp_runs_launch_args *args)
++{
++   panlib_vp_runs_launch_struct(ctx, grid, barrier, *args);
++}
++
++static bool
++gpu_prerast_direct_const0_triangles(
++   const struct panvk_cmd_buffer *cmdbuf,
++   const struct panvk_draw_info *source,
++   const struct panlib_vp_runs_launch_args *args)
++{
++   return (args->prim == MESA_PRIM_TRIANGLES ||
++           args->prim == MESA_PRIM_TRIANGLE_STRIP) &&
++          gpu_prerast_use_const0_vp_runs(cmdbuf, source, args);
++}
++
+ static void
+ gpu_prerast_wait_compute(struct panvk_cmd_buffer *cmdbuf)
+ {
+@@ -5323,6 +5388,27 @@ gpu_prerast_vp_runs(struct panvk_cmd_buffer *cmdbuf,
+    }
+ }
+ 
++static void
++gpu_prerast_vp_zero_depth(struct panvk_cmd_buffer *cmdbuf)
++{
++   float z_min, z_max;
++   panvk_viewport_depth_range(cmdbuf, 0, &z_min, &z_max);
++   struct cs_builder *b =
++      panvk_get_cs_builder(cmdbuf, PANVK_SUBQUEUE_VERTEX_TILER);
++#if PAN_ARCH < 12
++   struct cs_index z_lo = cs_sr_reg32(b, IDVS, LOW_DEPTH_CLAMP);
++   struct cs_index z_hi = cs_sr_reg32(b, IDVS, HIGH_DEPTH_CLAMP);
++#else
++   struct cs_index z_lo = cs_reg32(b, MALI_IDVS_SR_VIEWPORT_LOW);
++   struct cs_index z_hi = cs_reg32(b, MALI_IDVS_SR_VIEWPORT_LOW + 1);
++#endif
++
++   cs_update_vt_ctx(b) {
++      cs_move32_to(b, z_lo, fui(z_min));
++      cs_move32_to(b, z_hi, fui(z_max));
++   }
++}
++
+ /* Draws what gpu_prerast_vs() and gpu_prerast_gs_run() left in the arena. */
+ static void
+ gpu_prerast_draw_generated(struct panvk_cmd_buffer *cmdbuf,
+@@ -5415,6 +5501,36 @@ gpu_prerast_draw_generated(struct panvk_cmd_buffer *cmdbuf,
+                                         &owned))
+            return;
+ 
++        const bool use_const0 =
++           gpu_prerast_use_const0_vp_runs(cmdbuf, source, use);
++        const bool direct_triangles =
++           use_const0 && (use->prim == MESA_PRIM_TRIANGLES ||
++                          use->prim == MESA_PRIM_TRIANGLE_STRIP);
++        if (direct_triangles) {
++           generated.index.buffer_dev_addr = use->in_indices;
++           generated.index.buffer_size =
++              (uint64_t)use->index_bound * sizeof(uint32_t);
++           generated.index.restart_enable = true;
++           generated.vertex.count = 0;
++           generated.instance.base = 0;
++           generated.instance.count = 1;
++           generated.indirect.buffer_dev_addr = use->counts;
++           generated.indirect.count_buffer_dev_addr = 0;
++           generated.indirect.draw_count = 1;
++           generated.indirect.stride = sizeof(struct poly_indirect_draw);
++           generated.prim = use->prim;
++
++           gfx_state_set_dirty(cmdbuf, VS);
++           gfx_state_set_dirty(cmdbuf, VS_PUSH_UNIFORMS);
++           if (prepare_draw(cmdbuf, &generated) != VK_SUCCESS)
++              return;
++           gpu_prerast_vp_zero_depth(cmdbuf);
++           panvk_cmd_draw(cmdbuf, generated);
++           gfx_state_set_dirty(cmdbuf, VS);
++           gfx_state_set_dirty(cmdbuf, VS_PUSH_UNIFORMS);
++           return;
++        }
++
+         uint32_t vp_count = use->viewport_count ? use->viewport_count : 1;
+ 
+         generated.index.buffer_dev_addr = use->out_indices;
+@@ -5446,8 +5562,8 @@ gpu_prerast_draw_generated(struct panvk_cmd_buffer *cmdbuf,
+              */
+             cs_wait_slots(panvk_get_cs_builder(cmdbuf, PANVK_SUBQUEUE_COMPUTE),
+                           dev->csf.sb.all_iters_mask);
+-            panlib_vp_runs_launch_struct(&ctx, panlib_1d(1),
+-                                         PANLIB_BARRIER_CSF_SYNC, *use);
++            gpu_prerast_launch_vp_runs(
++               &ctx, panlib_1d(1), PANLIB_BARRIER_CSF_SYNC, use);
+             gpu_prerast_wait_compute(cmdbuf);
+          }
+         gfx_state_set_dirty(cmdbuf, VS);
+@@ -5716,19 +5832,11 @@ gpu_prerast_vp_prepare(struct panvk_cmd_buffer *cmdbuf, uint64_t arena,
+       return false;
+    }
+ 
+-   struct pan_ptr runs = panvk_cmd_alloc_dev_mem(cmdbuf, desc, run_bytes, 16);
+-   struct pan_ptr out = panvk_cmd_alloc_dev_mem(cmdbuf, desc, index_bytes, 16);
+-
+-   if (!runs.gpu || !out.gpu) {
+-      vk_command_buffer_set_error(&cmdbuf->vk, VK_ERROR_OUT_OF_DEVICE_MEMORY);
+-      return false;
+-   }
+-
+    *args = (struct panlib_vp_runs_launch_args) {
+       .in_indices = in_indices,
+       .records = records,
+-      .out_indices = out.gpu,
+-      .header = runs.gpu,
++      .out_indices = 0,
++      .header = 0,
+       .outputs_written = outputs,
+       .counts = counts,
+       .record_stride = record_stride,
+@@ -5749,6 +5857,20 @@ gpu_prerast_vp_prepare(struct panvk_cmd_buffer *cmdbuf, uint64_t arena,
+                       !(outputs & VARYING_BIT_PRIMITIVE_ID),
+       .prim_base = source->gpu_prerast_prim_base,
+    };
++
++   if (gpu_prerast_direct_const0_triangles(cmdbuf, source, args))
++      return true;
++
++   struct pan_ptr runs = panvk_cmd_alloc_dev_mem(cmdbuf, desc, run_bytes, 16);
++   struct pan_ptr out = panvk_cmd_alloc_dev_mem(cmdbuf, desc, index_bytes, 16);
++
++   if (!runs.gpu || !out.gpu) {
++      vk_command_buffer_set_error(&cmdbuf->vk, VK_ERROR_OUT_OF_DEVICE_MEMORY);
++      return false;
++   }
++
++   args->out_indices = out.gpu;
++   args->header = runs.gpu;
+    return true;
+ }
+ 
+@@ -6307,7 +6429,8 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
+            * the next TESS_FREE wait, and the vertex side waits for it
+            * before signalling that.
+            */
+-          if (vp_launch) {
++          if (vp_launch &&
++              !gpu_prerast_direct_const0_triangles(cmdbuf, &out, vp_launch)) {
+              struct cs_index pred =
+                 gpu_prerast_load_flag(b, pass_mem.gpu);
+              /* pred is scratch 0. gpu_prerast_load_flag keeps its pointer
+@@ -6333,8 +6456,8 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
+                 struct panvk_precomp_ctx vp_ctx =
+                    panvk_per_arch(precomp_cs)(cmdbuf);
+ 
+-                panlib_vp_runs_launch_struct(&vp_ctx, panlib_1d(1),
+-                                             PANLIB_BARRIER_NONE, *vp_launch);
++                gpu_prerast_launch_vp_runs(
++                   &vp_ctx, panlib_1d(1), PANLIB_BARRIER_NONE, vp_launch);
+              }
+              cs_wait_slots(b, dev->csf.sb.all_iters_mask);
+           }
+@@ -6724,11 +6847,12 @@ gpu_prerast_chunk_loop(struct panvk_cmd_buffer *cmdbuf,
+          gpu_prerast_xfb(cmdbuf, &chunk, arena, PANLIB_BARRIER_NONE);
+          cs_wait_slots(b, dev->csf.sb.all_iters_mask);
+       }
+-      if (vp_launch) {
++      if (vp_launch &&
++          !gpu_prerast_direct_const0_triangles(cmdbuf, &chunk, vp_launch)) {
+          struct panvk_precomp_ctx vp_ctx = panvk_per_arch(precomp_cs)(cmdbuf);
+ 
+-         panlib_vp_runs_launch_struct(&vp_ctx, panlib_1d(1),
+-                                      PANLIB_BARRIER_NONE, *vp_launch);
++         gpu_prerast_launch_vp_runs(
++            &vp_ctx, panlib_1d(1), PANLIB_BARRIER_NONE, vp_launch);
+          cs_wait_slots(b, dev->csf.sb.all_iters_mask);
+       }
+ 
+diff --git a/src/panfrost/vulkan/panvk_vX_shader.c b/src/panfrost/vulkan/panvk_vX_shader.c
+index b5f4454d911767735d6b9a07cdcf449eed8a68cb..2f5ab00e80ffc2b0960b7955fa826c7d18750271 100644
+--- a/src/panfrost/vulkan/panvk_vX_shader.c
++++ b/src/panfrost/vulkan/panvk_vX_shader.c
+@@ -85,24 +85,7 @@ panvk_gs_constant_viewport_index(nir_shader *nir, uint32_t *viewport)
+          continue;
+ 
+       nir_intrinsic_instr *intr = nir_instr_as_intrinsic(instr);
+-      if (intr->intrinsic == nir_intrinsic_store_output) {
+-         nir_io_semantics sem = nir_intrinsic_io_semantics(intr);
+-         if (sem.location != VARYING_SLOT_VIEWPORT)
+-            continue;
+-
+-         if ((sem.gs_streams & 0x3) != 0 ||
+-             !nir_src_is_const(intr->src[1]) ||
+-             nir_src_as_uint(intr->src[1]) != 0 ||
+-             !nir_src_is_const(intr->src[0]) ||
+-             intr->src[0].ssa->num_components != 1 ||
+-             intr->src[0].ssa->bit_size != 32 ||
+-             nir_intrinsic_component(intr) != 0 ||
+-             nir_intrinsic_write_mask(intr) != 1)
+-            return false;
+-
+-         current = nir_src_as_uint(intr->src[0]);
+-         have_value = true;
+-      } else if (intr->intrinsic == nir_intrinsic_emit_vertex) {
++      if (intr->intrinsic == nir_intrinsic_emit_vertex) {
+          if (nir_intrinsic_stream_id(intr) != 0 || !have_value)
+             return false;
+ 
+@@ -112,7 +95,31 @@ panvk_gs_constant_viewport_index(nir_shader *nir, uint32_t *viewport)
+          constant = current;
+          emitted = true;
+          have_value = false;
++         continue;
+       }
++
++      if (!nir_intrinsic_has_io_semantics(intr))
++         continue;
++
++      nir_io_semantics sem = nir_intrinsic_io_semantics(intr);
++      if (sem.location != VARYING_SLOT_VIEWPORT)
++         continue;
++
++      if (intr->intrinsic != nir_intrinsic_store_output)
++         return false;
++
++      if ((sem.gs_streams & 0x3) != 0 ||
++          !nir_src_is_const(intr->src[1]) ||
++          nir_src_as_uint(intr->src[1]) != 0 ||
++          !nir_src_is_const(intr->src[0]) ||
++          intr->src[0].ssa->num_components != 1 ||
++          intr->src[0].ssa->bit_size != 32 ||
++          nir_intrinsic_component(intr) != 0 ||
++          nir_intrinsic_write_mask(intr) != 1)
++         return false;
++
++      current = nir_src_as_uint(intr->src[0]);
++      have_value = true;
+    }
+ 
+    if (!emitted)
+@@ -4009,8 +4016,7 @@ panvk_compile_shader(struct panvk_device *dev,
+       struct panvk_shader_variant *pt =
+          &shader->variants[PANVK_GS_VARIANT_PASSTHROUGH];
+       if ((gs->outputs_written & VARYING_BIT_VIEWPORT) &&
+-          (gs->outputs_written & VARYING_BIT_POS) &&
+-          (!gs->constant_viewport_index || gs->viewport_index != 0))
++          (gs->outputs_written & VARYING_BIT_POS))
+          gs->scissor_clip_loc = panvk_prerast_scissor_slot(
+             gs->outputs_written & ~VARYING_BIT_VIEWPORT);
+       nir_shader *pt_nir = panvk_gpu_prerast_gs_passthrough_nir(
