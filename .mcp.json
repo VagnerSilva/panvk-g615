@@ -1,0 +1,15 @@
+{
+	"mcpServers": {
+		"adb": {
+			"type": "stdio",
+			"command": "/Users/vagner.silva/.local/bin/adb-mcp",
+			"args": [],
+			"tools": [
+				"*"
+			],
+			"env": {
+				"PATH": "/opt/homebrew/bin:${PATH}"
+			}
+		}
+	}
+}

@@ -9,6 +9,7 @@ build/android-bionic/
 build/linux-glibc/
 build/bcn-layer-android/
 ccache/
+/graphify-out/
 *.o
 *.so
 tests/vulkan-smoke/panvk-feature-dump
