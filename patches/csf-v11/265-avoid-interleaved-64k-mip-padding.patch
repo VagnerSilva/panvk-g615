@@ -29,7 +29,7 @@ diff --git a/src/panfrost/lib/pan_mod.c b/src/panfrost/lib/pan_mod.c
  
  static bool
  pan_mod_afbc_match(uint64_t mod)
-@@ -755,7 +756,25 @@
+@@ -765,7 +766,25 @@
            PAN_MOD_FORMAT_CAP_DEPTH_STENCIL_INTERLEAVED |
            PAN_MOD_FORMAT_CAP_SPARSE_MAP;
  }
@@ -55,7 +55,7 @@ diff --git a/src/panfrost/lib/pan_mod.c b/src/panfrost/lib/pan_mod.c
  static enum pan_mod_support
  pan_mod_interleaved_64k_test_props(const struct pan_kmod_dev_props *dprops,
                                     const struct pan_image_props *iprops,
-@@ -772,6 +791,53 @@
+@@ -782,6 +801,53 @@
      * even linear */
     if (iprops->extent_px.width < tile_extent_px.width / 2 ||
         iprops->extent_px.height < tile_extent_px.height / 2)

@@ -52,12 +52,16 @@ class ImagePaddingPolicyTests(unittest.TestCase):
             self.skipTest(f"pre-265 Mesa tree not present: {mesa}")
         result = subprocess.run(
             ["git", "-C", str(mesa), "apply", "--check",
-             "--whitespace=error", str(PATCH)],
+             "--whitespace=error", "-v", str(PATCH)],
             capture_output=True,
             text=True,
             timeout=30,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotRegex(
+            result.stdout + result.stderr, r"(?i)\boffset\b|\bfuzz\b",
+            "patch 265 must apply at its declared hunk positions",
+        )
 
     def test_faux_256_astc_mip_chain_exceeds_bounded_padding(self):
         packed, tiled = astc_64k_padding(256, 256, 9)

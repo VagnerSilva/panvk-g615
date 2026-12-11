@@ -428,3 +428,70 @@ Mesa 27 Large_Draw initializer correction:
 - Rebuild the host `panfrost_compile` tool before regenerating libpan kernels.
   Reusing a host-tool cache keyed only by the upstream Mesa commit can retain
   the old compiler even when the patch series changes.
+
+### Patch 266.1: private texel-buffer conversion flags
+
+Patch 266 is preserved. Its follow-up, `266.1-sanitize-texel-buffer-conversions.patch`,
+sorts after 266 and before 267. Common Panfrost load/store wrappers remove
+`PAN_VA_BUF_CVT_SW_MASK` at emission, while the original conversion word remains
+available to the RAW/SIGNED decisions. Ordinary integer loads and storage texel
+loads/stores use these wrappers; the float32 path no longer masks locally.
+Pre-Valhall LEA_ATTR conversions and generic LEA_TEX conversions retain their
+original contract. No format classification, compatibility policy, compiler
+backend, Kbase or UAPI changes are included.
+
+Run the host regressions against a disposable tree containing 266 and 266.1:
+
+```sh
+PANVK_MESA_SOURCE=/path/to/disposable/applied-mesa \
+  python3 -B -m unittest discover -s tests -p 'test_texel_buffer_bitcast.py' -v
+```
+
+The isolated C regression executes the actual wrapper bodies using a minimal
+emission harness. Its original-266 control fails with
+`load leaked metadata: 0x40412345`; the promoted 266.1 postimage passes.
+
+`tests/texel-buffer-conversion.c` is a separate real-NIR diagnostic. Link it
+against the same applied Mesa compiler, v11 format, NIR and utility libraries,
+with their generated headers and build configuration; do not mix host and
+Android archives.
+It covers integer/storage load/store emission, the actual Kraid float-result
+texture lowering, FLOAT/UNORM/SNORM conversion words and preserved metadata.
+`--dump` prints pre-lowering, emitted and optimized NIR; assertions remain enabled
+even when the linked driver libraries were built with `NDEBUG`.
+
+```sh
+PANVK_MESA_SOURCE=/path/to/disposable/applied-mesa \
+PANVK_BUFFER_CVT_TEST=/path/to/texel-buffer-conversion \
+  python3 -B -m unittest discover -s tests -p 'test_texel_buffer_bitcast.py' -v
+```
+
+Promotion evidence:
+
+- The focused Python suite passes 8/8, including a red-green original-266
+  control and seven real-NIR SINT/UINT, compatibility, FLOAT, UNORM and SNORM
+  cases.
+- A strict replay from the pinned Mesa base applies 001 through 266.1 without
+  offsets or fuzz.
+- The Android AArch64/Bionic ICD built successfully and passed ELF, dependency,
+  export, package and SHA-256 checks.
+- On Moto G86 / Mali-G615 MC2 / Kbase CSF 1.21, FauxVulkanTest
+  `compat.texel_buffer_type_punning` passed using ICD
+  `b443d069e87ed695c5b13624d5683f6607f76cbbfd562f16a6931ca62d340b7b`.
+  The complete report retained unrelated failures for `wsi.present_wait` and
+  `core.gs_side_effect_passthrough`; neither is attributed to 266.1.
+
+Patch 266.1 is promoted as the approved correction for its texel-buffer
+conversion path. Promotion does not certify the complete series, other
+warnings or unrelated Faux checks.
+
+Patch 265's hunks 2/3 were refreshed by changing only their declared positions
+by +10 lines; their bodies, all other hunks, the Mesa base and dependencies
+remain unchanged. The regression in `test_image_padding_policy.py` uses verbose
+`git apply --check` output and rejects offsets/fuzz even when the command returns
+success. Run it with `PANVK_PRE_265_MESA` pointing to a disposable tree applied
+strictly through 264.
+
+The fresh strict replay passes through 266.1. A later `267` hunk still applies
+only with an offset of -3 lines; that independent drift remains outside the
+266.1 promotion and must be resolved separately.
