@@ -31,15 +31,15 @@ ignore = [
   "work/mesa/src/vmware/**",
 
   # Outros drivers Vulkan fora do Panfrost
-  "src/vulkan/anti-lag-layer/**",
-  "src/vulkan/device-select-layer/**",
-  "src/vulkan/overlay-layer/**",
-  "src/vulkan/screenshot-layer/**",
+  "work/mesa/src/vulkan/anti-lag-layer/**",
+  "work/mesa/src/vulkan/device-select-layer/**",
+  "work/mesa/src/vulkan/overlay-layer/**",
+  "work/mesa/src/vulkan/screenshot-layer/**",
 
   # Compiladores e IRs específicos de outras GPUs
-  "src/compiler/clc/**",
-  "src/compiler/glsl/**",
-  "src/compiler/ptx/**",
+  "work/mesa/src/compiler/clc/**",
+  "work/mesa/src/compiler/glsl/**",
+  "work/mesa/src/compiler/ptx/**",
 
   # Documentação e testes de outros drivers
   "docs/drivers/**",
@@ -48,7 +48,10 @@ ignore = [
 [shell]
 passthrough = [
   "adb",
-  "vulkaninfo"
+  "vulkaninfo",
+   "dmesg",
+  "meson",
+  "ninja"
 ]
 
 [mcp]
