@@ -67,7 +67,7 @@ workgroups needed by a direct draw that fits in one chunk.
        /* PANVK_TESS_SETUP_STEP (default 1): panlib_tess_setup_step(). */
 --- a/src/panfrost/vulkan/panvk_vX_device.c
 +++ b/src/panfrost/vulkan/panvk_vX_device.c
-@@ -899,7 +899,7 @@
+@@ -896,7 +896,7 @@
     device->tess_opt.cpu_setup =
        debug_get_num_option("PANVK_TESS_CPU_SETUP", 1) != 0;
     device->tess_opt.fuse_gen_max =

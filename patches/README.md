@@ -492,6 +492,6 @@ remain unchanged. The regression in `test_image_padding_policy.py` uses verbose
 success. Run it with `PANVK_PRE_265_MESA` pointing to a disposable tree applied
 strictly through 264.
 
-The fresh strict replay passes through 266.1. A later `267` hunk still applies
-only with an offset of -3 lines; that independent drift remains outside the
-266.1 promotion and must be resolved separately.
+The fresh strict replay applies the complete series through 268 without
+offsets or fuzz. Patch 267's `panvk_vX_device.c` hunk was refreshed from line
+899 to 896; the patch body is unchanged.
