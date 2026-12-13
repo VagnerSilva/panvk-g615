@@ -43,12 +43,28 @@ class TessGenerationSplitTests(unittest.TestCase):
         self.assertIn("? (uint32_t)direct_patches", self.text)
         self.assertIn("DIV_ROUND_UP(tess_patches, 64)", self.text)
 
+    def test_patch_count_grid_has_zero_ps_and_single_chunk_guards(self):
+        self.assertIn("ps == 0", self.text)
+        self.assertIn("direct_patches > 0", self.text)
+        self.assertIn("const bool direct_single_chunk =", self.text)
+        self.assertIn("draw->instance.count <= PANLIB_CHUNK_MAX_INSTANCES", self.text)
+        self.assertIn("!nested", self.text)
+        self.assertIn(
+            "bool fuse_gen =",
+            self.text,
+        )
+        self.assertIn(
+            "fuse && direct_single_chunk",
+            self.text,
+        )
+
     def test_existing_empty_draw_and_dispatch_waits_are_not_changed(self):
         self.assertNotIn("-   if (!indirect &&", self.text)
         self.assertNotIn("-         cs_wait_slots(b", self.text)
         self.assertNotIn("-            panlib_tess_gen", self.text)
         self.assertNotIn("-         panlib_tess_gen", self.text)
         self.assertIn("bool fuse_gen = fuse", self.text)
+        self.assertIn("PANVK_CSF_BARRIER_WAIT", self.text)
 
     def test_patch_count_and_grid_edges(self):
         with tempfile.TemporaryDirectory(prefix="panvk-tess-split-") as temp:
@@ -65,17 +81,37 @@ class TessGenerationSplitTests(unittest.TestCase):
 #define DIV_ROUND_UP(x, d) (((x) + (d) - 1) / (d))
 
 static uint64_t
-direct_patches(uint32_t vertices, uint32_t instances, uint32_t ps)
+direct_patches(bool indirect, uint32_t vertices, uint32_t instances, uint32_t ps)
 {
+   if (indirect || ps == 0)
+      return UINT64_MAX;
    return (uint64_t)(vertices / ps) * instances;
 }
 
-static uint32_t
-tess_patches(bool indirect, uint64_t patches, uint32_t max_patches)
+static bool
+direct_single_chunk(bool indirect, uint64_t patches, uint32_t instances,
+                    uint32_t max_patches, bool nested)
 {
-   return !indirect && patches <= max_patches
+   return !indirect && patches > 0 && patches <= max_patches &&
+          instances <= 64 && !nested;
+}
+
+static uint32_t
+tess_patches(bool indirect, uint64_t patches, uint32_t instances,
+             uint32_t max_patches, bool nested)
+{
+   return direct_single_chunk(indirect, patches, instances, max_patches, nested)
       ? (uint32_t)patches
       : max_patches;
+}
+
+static bool
+fuse_gen(bool fuse, bool indirect, uint64_t patches, uint32_t instances,
+         uint32_t max_patches, bool nested, uint32_t fuse_gen_max)
+{
+   return fuse &&
+          direct_single_chunk(indirect, patches, instances, max_patches, nested) &&
+          patches <= fuse_gen_max;
 }
 
 static bool
@@ -90,13 +126,28 @@ main(void)
    assert(!empty_direct_draw(60, 1, 3));
    assert(empty_direct_draw(2, 1, 3));
    assert(empty_direct_draw(60, 0, 3));
-   assert(direct_patches(60, 1, 3) == 20);
-   assert(direct_patches(UINT32_MAX, UINT32_MAX, 1) <= UINT64_MAX);
-   assert(tess_patches(false, 20, 507) == 20);
-   assert(tess_patches(false, 508, 507) == 507);
-   assert(tess_patches(true, UINT64_MAX, 507) == 507);
-   assert(DIV_ROUND_UP(tess_patches(false, 20, 507), 64) == 1);
-   assert(DIV_ROUND_UP(tess_patches(false, 65, 507), 64) == 2);
+   assert(direct_patches(false, 60, 1, 3) == 20);
+   assert(direct_patches(false, UINT32_MAX, UINT32_MAX, 1) <= UINT64_MAX);
+   assert(direct_patches(false, 2, 1, 3) == 0);
+   assert(direct_patches(false, 60, 1, 0) == UINT64_MAX);
+   assert(direct_patches(true, 60, 1, 3) == UINT64_MAX);
+   assert(direct_patches(false, 60, 1, 3) == 20);
+   assert(tess_patches(false, 20, 1, 507, false) == 20);
+   assert(tess_patches(false, 507, 1, 507, false) == 507);
+   assert(tess_patches(false, 508, 1, 507, false) == 507);
+   assert(tess_patches(true, UINT64_MAX, 1, 507, false) == 507);
+   assert(tess_patches(false, 20, 65, 507, false) == 507);
+   assert(tess_patches(false, 20, 1, 507, true) == 507);
+   assert(tess_patches(false, 0, 1, 507, false) == 507);
+   assert(DIV_ROUND_UP(tess_patches(false, 20, 1, 507, false), 64) == 1);
+   assert(DIV_ROUND_UP(tess_patches(false, 65, 1, 507, false), 64) == 2);
+   assert(DIV_ROUND_UP(tess_patches(false, 508, 1, 507, false), 64) == 8);
+   assert(!fuse_gen(true, false, 20, 1, 507, false, 0));
+   assert(fuse_gen(true, false, 20, 1, 507, false, 64));
+   assert(!fuse_gen(true, false, 65, 1, 507, false, 64));
+   assert(!fuse_gen(true, false, 20, 65, 507, false, 64));
+   assert(!fuse_gen(true, false, 20, 1, 507, true, 64));
+   assert(!fuse_gen(true, true, UINT64_MAX, 1, 507, false, 64));
    return 0;
 }
 """
