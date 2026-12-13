@@ -22,6 +22,7 @@
 
 > [!NOTE]
 > **Testers wanted.**
+>
 > 1. On a supported G615 device, install [PanPlay](https://github.com/zenithblue-oss/panplay/releases/latest), select a G615 driver package and play your games.
 > 2. After **every** run, crashed or not, open the session logs screen and tap **Send to cloud** (or **Share as ZIP**).
 > 3. Send the link or ZIP to the [Telegram testers group](https://t.me/+E-NhUATmkqE5ODg1) with the game name, device, driver identity, the FPS you saw and any glitches.
@@ -34,9 +35,9 @@ A patch and build layer around pinned upstream Mesa 27 with the integrated Kraid
 
 ## Supported target
 
-| GPU | Architecture | Frontend | Kernel interface |
-|---|---|---|---|
-| Mali-G615 | v11 | CSF | `mali_kbase` |
+| GPU       | Architecture | Frontend | Kernel interface |
+| --------- | ------------ | -------- | ---------------- |
+| Mali-G615 | v11          | CSF      | `mali_kbase`     |
 
 Both the G615 product and an actual Kbase CSF context are required for device discovery. JM and other GPU products are rejected. G615 support does not guarantee compatibility with every device, kernel or application.
 
@@ -44,19 +45,19 @@ The profile records the Poco X6 Pro / G615 MC6. Moto G86 / G615 MC2 observations
 
 ## Apps
 
-| | App | What it is |
-|---|---|---|
+|                                                                                         | App                                 | What it is                                                                                                      |
+| --------------------------------------------------------------------------------------- | ----------------------------------- | --------------------------------------------------------------------------------------------------------------- |
 | <img src="apps/panvk-launcher/docs/panplay-logo-512.png" width="48" alt="PanPlay logo"> | **PanPlay** (`apps/panvk-launcher`) | Windows game launcher for Android: Wine/Proton with FEX-Emu, a built-in X server, and the PanVK driver bundled. |
-| <img src="apps/panvk-test/docs/panprobe-logo-512.png" width="48" alt="PanProbe logo"> | **PanProbe** (`apps/panvk-test`) | Vulkan feature, conformance-style and performance test app. 41 tests. |
+| <img src="apps/panvk-test/docs/panprobe-logo-512.png" width="48" alt="PanProbe logo">   | **PanProbe** (`apps/panvk-test`)    | Vulkan feature, conformance-style and performance test app. 41 tests.                                           |
 
 **Render paths offered by PanPlay**
 
-| API | Path |
-|---|---|
-| D3D9, D3D10, D3D11 | DXVK |
-| D3D12 | vkd3d-proton |
-| D3D9 to D3D11 | WineD3D through Zink and PanVK |
-| OpenGL | Mesa Zink |
+| API                | Path                           |
+| ------------------ | ------------------------------ |
+| D3D9, D3D10, D3D11 | DXVK                           |
+| D3D12              | vkd3d-proton                   |
+| D3D9 to D3D11      | WineD3D through Zink and PanVK |
+| OpenGL             | Mesa Zink                      |
 
 These are application render paths, not a guarantee of feature-level or game compatibility with every G615 build. Check the exact driver and workload against [`docs/APP-COMPATIBILITY.md`](docs/APP-COMPATIBILITY.md) and [`docs/RUNTIME-FEATURES.md`](docs/RUNTIME-FEATURES.md).
 
@@ -83,6 +84,83 @@ Recent user-reported G615 results for shared-group synchronization and memory bu
 Use [`tests/README.md`](tests/README.md) for bounded device tests. Existing release archives and [`worklogs/`](worklogs/) remain historical evidence only; their support and performance claims are not carried into this G615 series.
 
 ## Building
+
+For a disposable Ubuntu 24.04 build environment on Podman, the repository
+root is mounted read-only at `/source`. Build inputs and outputs live in a
+separate named volume at `/workspace`; the container has all Linux
+capabilities dropped and cannot gain new privileges.
+
+Before building, place the PEM-encoded Zscaler root certificate at
+`container-certs/zscaler.crt`. This local directory is excluded from Git and
+the build context. Set `ZSCALER_CERT` to a non-empty certificate file path
+to override this location.
+
+Set the path to your public CA certificate in a local `.env` file, which
+Compose reads automatically and Git ignores:
+
+```sh
+ZSCALER_CERT=/absolute/path/to/Zscaler-Root-CA.pem
+```
+
+The build checks that the certificate is parseable and unexpired and rejects
+private key material. No external fingerprint is required. TLS verification
+remains enabled.
+
+```sh
+PODMAN_COMPOSE_PROVIDER=/opt/homebrew/bin/podman-compose \
+  podman compose -f compose.yml up -d
+PODMAN_COMPOSE_PROVIDER=/opt/homebrew/bin/podman-compose \
+  podman compose -f compose.yml exec panvk-builder bash
+```
+
+Compose uses the default path when `ZSCALER_CERT` is unset or empty, so
+VS Code extensions can list containers without a terminal export. An export
+in a terminal does not update the environment of an already-running VS Code.
+The certificate file remains mandatory for building; the default path does
+not supply a certificate or disable certificate verification.
+
+The Zscaler root certificate is supplied as a Podman build secret and
+installed in the Ubuntu trust store in the image. Use native `podman build`
+for secret support; the external Docker Compose provider may require a
+separate BuildKit/buildx installation for `compose build`. Compose starts
+the resulting image without rebuilding it.
+
+The image is defined by [`Containerfile`](Containerfile) and includes the
+native and AArch64 build dependencies, Rust 1.85.1, bindgen 0.71.1,
+SPIRV-Tools at their pinned revisions and NDK r30. The build context includes
+only the Containerfile and its required NDK script; certificates and other
+repository files are not sent as ordinary build inputs. Do not publish the
+image without approval to distribute its installed corporate CA. Dependency
+versions remain pinned, but these controls do not establish full supply-chain
+verification of every downloaded installer and package.
+
+In the container, initialize an empty `/workspace` once, preserving current
+patches and scripts but not copying original `work/` or credentials:
+
+```sh
+cp -R /source/scripts /source/patches /source/profiles /source/meson \
+  /source/sources.lock /workspace/
+```
+
+Do not repeat this copy over existing work. Build from `/workspace` with
+the existing scripts:
+
+```sh
+./scripts/fetch-mesa.sh
+mkdir -p dist/android-g615-v11-csf
+./scripts/apply-patches.sh --profile g615-v11-csf \
+  --series-manifest dist/android-g615-v11-csf/series-manifest.json
+./scripts/build-android.sh --profile g615-v11-csf --api 35
+./scripts/build-glibc.sh --profile g615-v11-csf \
+  --cross-file "$PWD/meson/linux-aarch64-debian-cross.ini"
+```
+
+Stop and remove the container with `podman compose down`; the named volume
+preserves build outputs, workspaces and caches separately from the repository.
+Do not use `down --volumes` unless intentionally discarding those outputs.
+Extract selected artifacts to a new host destination when needed. The
+read-only `/source` mount prevents writes, not reads: keep credentials out
+of the repository exposed to the container.
 
 For behavior-preserving Mesa rebases, see the
 [migration guide and validated 2026-11-30 baseline](docs/MESA-MIGRATION.md).

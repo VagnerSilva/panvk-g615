@@ -34,6 +34,9 @@ tests/dxvk/vulkan/vert.spv
 tests/dxvk/vulkan/vulkan
 tests/dxvk/vulkan/vk_video
 # secrets / signing
+container-certs/
+.env
+.env.*
 *.keystore
 *.jks
 local.properties
@@ -46,4 +49,5 @@ apps/panvk-launcher/tests/samples/*
 *.ppm
 __pycache__/
 # logs
+logs/**
 !logs/**/*.sh

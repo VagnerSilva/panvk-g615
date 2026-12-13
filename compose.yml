@@ -1,0 +1,23 @@
+services:
+  panvk-builder:
+    image: localhost/panvk-g615-arm64:dev
+    platform: linux/arm64
+    pull_policy: never
+    working_dir: /workspace
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - type: bind
+        source: .
+        target: /workspace
+        bind:
+          create_host_path: false
+    tty: true
+    stdin_open: true
+    entrypoint: ["sleep"]
+    command: ["infinity"]
+
+volumes:
+  panvk-workspace:

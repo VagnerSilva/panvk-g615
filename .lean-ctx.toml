@@ -51,7 +51,9 @@ passthrough = [
   "vulkaninfo",
    "dmesg",
   "meson",
-  "ninja"
+  "ninja",
+  "llmv",
+  "podman"
 ]
 
 [mcp]

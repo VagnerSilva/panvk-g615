@@ -1,0 +1,46 @@
+# 1. Diretórios gigantes de SDK, NDK, builds e cópias temporárias de diagnóstico
+work/ndk/
+work/android-sdk/
+work/android-deps*/
+work/libdrm/
+work/faux-hwc-*/
+build/
+dist/
+*.so
+*.a
+*.o
+
+# 2. Caches e saídas internas do próprio Graphify (evita indexação recursiva)
+graphify-out/
+
+# 3. Logs históricos, capturas e snapshots pesados
+logs/
+worklogs/
+snapshots/
+validation/
+
+# 4. Gradle e caches de build dos apps Android
+apps/**/.gradle/
+apps/**/build/
+apps/**/runtimes/
+**/__pycache__/
+
+# 5. Dentro de work/mesa: bloqueia drivers de outras GPUs, mantendo panfrost/vulkan/util/compiler
+work/mesa/subprojects/
+work/mesa/docs/
+work/mesa/.gitlab*/
+work/mesa/src/amd/
+work/mesa/src/intel/
+work/mesa/src/nouveau/
+work/mesa/src/freedreno/
+work/mesa/src/asahi/
+work/mesa/src/etnaviv/
+work/mesa/src/lima/
+work/mesa/src/v3d/
+work/mesa/src/vc4/
+work/mesa/src/zink/
+work/mesa/src/gallium/drivers/radeonsi/
+work/mesa/src/gallium/drivers/iris/
+work/mesa/src/gallium/drivers/zink/
+work/mesa/src/gallium/drivers/llvmpipe/
+work/mesa/src/gallium/drivers/lavapipe/
