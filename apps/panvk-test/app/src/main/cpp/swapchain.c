@@ -235,12 +235,83 @@ ms_since(const struct timespec *a)
 static double g_present_ms;
 static int g_presents;
 
+struct latency_samples {
+    double values[PRESENT_WAIT_FRAMES];
+    unsigned count;
+};
+
 static double
 ms_exact(const struct timespec *a)
 {
     struct timespec b;
     clock_gettime(CLOCK_MONOTONIC, &b);
     return (b.tv_sec - a->tv_sec) * 1e3 + (b.tv_nsec - a->tv_nsec) / 1e6;
+}
+
+static void
+latency_reset(struct latency_samples *samples)
+{
+    samples->count = 0;
+}
+
+static void
+latency_add(struct latency_samples *samples, double ms)
+{
+    if (samples->count < PRESENT_WAIT_FRAMES)
+        samples->values[samples->count++] = ms;
+}
+
+static int
+latency_compare(const void *a, const void *b)
+{
+    const double av = *(const double *)a;
+    const double bv = *(const double *)b;
+    return (av > bv) - (av < bv);
+}
+
+static double
+latency_percentile(const double *sorted, unsigned count, unsigned percentile)
+{
+    return sorted[(unsigned)((uint64_t)(count - 1) * percentile / 100)];
+}
+
+static void
+latency_report(struct Ctx *c, const char *phase,
+               struct latency_samples *queue,
+               struct latency_samples *wait)
+{
+    double queue_sorted[PRESENT_WAIT_FRAMES];
+    double wait_sorted[PRESENT_WAIT_FRAMES];
+    double queue_sum = 0.0, wait_sum = 0.0;
+    for (unsigned i = 0; i < queue->count; i++) {
+        queue_sorted[i] = queue->values[i];
+        queue_sum += queue->values[i];
+    }
+    for (unsigned i = 0; i < wait->count; i++) {
+        wait_sorted[i] = wait->values[i];
+        wait_sum += wait->values[i];
+    }
+    qsort(queue_sorted, queue->count, sizeof queue_sorted[0],
+          latency_compare);
+    qsort(wait_sorted, wait->count, sizeof wait_sorted[0],
+          latency_compare);
+    lg(c,
+       "BENCH present_wait_latency phase=%s "
+       "queue_n=%u queue_mean_ms=%.3f queue_p50_ms=%.3f "
+       "queue_p90_ms=%.3f queue_p99_ms=%.3f queue_max_ms=%.3f "
+       "wait_n=%u wait_mean_ms=%.3f wait_p50_ms=%.3f "
+       "wait_p90_ms=%.3f wait_p99_ms=%.3f wait_max_ms=%.3f",
+       phase,
+       queue->count, queue_sum / queue->count,
+       latency_percentile(queue_sorted, queue->count, 50),
+       latency_percentile(queue_sorted, queue->count, 90),
+       latency_percentile(queue_sorted, queue->count, 99),
+       queue_sorted[queue->count - 1],
+       wait->count, wait_sum / wait->count,
+       latency_percentile(wait_sorted, wait->count, 50),
+       latency_percentile(wait_sorted, wait->count, 90),
+       latency_percentile(wait_sorted, wait->count, 99),
+       wait_sorted[wait->count - 1]);
 }
 
 #define LOAD_I(c, gipa, n)                                                     \
@@ -1110,7 +1181,8 @@ record_frame(struct Ctx *c, int slot, uint32_t img, int index)
 
 static int
 draw_frame(struct Ctx *c, int index, uint64_t present_id, int present_wait2,
-           int wait_now)
+           int wait_now, struct latency_samples *queue_latency,
+           struct latency_samples *wait_latency)
 {
     int slot = c->slot;
     uint32_t img = 0;
@@ -1175,8 +1247,11 @@ draw_frame(struct Ctx *c, int index, uint64_t present_id, int present_wait2,
         struct timespec pa;
         clock_gettime(CLOCK_MONOTONIC, &pa);
         r = c->vkQueuePresentKHR(c->queue, &pi);
-        g_present_ms += ms_exact(&pa);
+        double elapsed = ms_exact(&pa);
+        g_present_ms += elapsed;
         g_presents++;
+        if (queue_latency)
+            latency_add(queue_latency, elapsed);
     }
     c->slot = (slot + 1) % FRAMES;
     if (r == VK_ERROR_OUT_OF_DATE_KHR)
@@ -1184,19 +1259,26 @@ draw_frame(struct Ctx *c, int index, uint64_t present_id, int present_wait2,
     if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR)
         return fail(c, "vkQueuePresentKHR", r);
     if (present_id && wait_now) {
+        struct timespec wa;
+        clock_gettime(CLOCK_MONOTONIC, &wa);
         if (present_wait2) {
             VkPresentWait2InfoKHR info = {
                .sType = VK_STRUCTURE_TYPE_PRESENT_WAIT_2_INFO_KHR,
                .presentId = present_id,
                .timeout = WAIT_NS,
             };
-            if (!chk(c, "vkWaitForPresent2KHR",
-                     c->vkWaitForPresent2KHR(c->dev, c->sc.swap, &info)))
+            r = c->vkWaitForPresent2KHR(c->dev, c->sc.swap, &info);
+            if (wait_latency)
+                latency_add(wait_latency, ms_exact(&wa));
+            if (!chk(c, "vkWaitForPresent2KHR", r))
                 return 0;
-        } else if (!chk(c, "vkWaitForPresentKHR",
-                        c->vkWaitForPresentKHR(c->dev, c->sc.swap,
-                                               present_id, WAIT_NS))) {
-            return 0;
+        } else {
+            r = c->vkWaitForPresentKHR(c->dev, c->sc.swap,
+                                       present_id, WAIT_NS);
+            if (wait_latency)
+                latency_add(wait_latency, ms_exact(&wa));
+            if (!chk(c, "vkWaitForPresentKHR", r))
+                return 0;
         }
     }
     return 1;
@@ -1212,7 +1294,7 @@ present_n(struct Ctx *c, int frames, int kind)
     g_present_ms = 0;
     g_presents = 0;
     for (i = 0; i < frames; i++)
-        if (!draw_frame(c, i, 0, 0, 0))
+        if (!draw_frame(c, i, 0, 0, 0, NULL, NULL))
             return 0;
     if (kind < 0)
         return 1;
@@ -1234,39 +1316,60 @@ static int
 present_wait_probe(struct Ctx *c)
 {
     struct timespec start;
+    struct latency_samples queue_v1 = {0};
+    struct latency_samples wait_v1 = {0};
+    struct latency_samples queue_v2 = {0};
+    struct latency_samples wait_v2 = {0};
+    struct latency_samples queue_rapid = {0};
+    struct latency_samples wait_rapid = {0};
     clock_gettime(CLOCK_MONOTONIC, &start);
 
     set_phase("present_wait_v1");
+    latency_reset(&queue_v1);
+    latency_reset(&wait_v1);
     for (uint64_t i = 1; i <= PRESENT_WAIT_FRAMES; i++) {
-        if (!draw_frame(c, (int)i, i, 0, 1))
+        if (!draw_frame(c, (int)i, i, 0, 1, &queue_v1, &wait_v1))
             return 0;
     }
     lg(c, "PRESENT_WAIT_V1 %d/%d", PRESENT_WAIT_FRAMES,
        PRESENT_WAIT_FRAMES);
+    latency_report(c, "v1", &queue_v1, &wait_v1);
 
     set_phase("present_wait_v2");
+    latency_reset(&queue_v2);
+    latency_reset(&wait_v2);
     for (uint64_t i = 1; i <= PRESENT_WAIT_FRAMES; i++) {
         if (!draw_frame(c, (int)(PRESENT_WAIT_FRAMES + i),
-                        PRESENT_WAIT_FRAMES + i, 1, 1))
+                        PRESENT_WAIT_FRAMES + i, 1, 1,
+                        &queue_v2, &wait_v2))
             return 0;
     }
     lg(c, "PRESENT_WAIT_V2 %d/%d", PRESENT_WAIT_FRAMES,
        PRESENT_WAIT_FRAMES);
+    latency_report(c, "v2", &queue_v2, &wait_v2);
 
     set_phase("present_wait_rapid");
+    latency_reset(&queue_rapid);
+    latency_reset(&wait_rapid);
     for (uint64_t i = 1; i <= PRESENT_WAIT_FRAMES; i++) {
         if (!draw_frame(c, (int)(2 * PRESENT_WAIT_FRAMES + i),
-                        2 * PRESENT_WAIT_FRAMES + i, 0, 0))
+                        2 * PRESENT_WAIT_FRAMES + i, 0, 0,
+                        &queue_rapid, NULL))
             return 0;
     }
     for (uint64_t i = 1; i <= PRESENT_WAIT_FRAMES; i++) {
         uint64_t id = 2 * PRESENT_WAIT_FRAMES + i;
-        if (!chk(c, "vkWaitForPresentKHR rapid",
-                 c->vkWaitForPresentKHR(c->dev, c->sc.swap, id, WAIT_NS)))
+        struct timespec wa;
+        clock_gettime(CLOCK_MONOTONIC, &wa);
+        VkResult result =
+           c->vkWaitForPresentKHR(c->dev, c->sc.swap, id, WAIT_NS);
+        latency_add(&wait_rapid, ms_exact(&wa));
+        if (!chk(c, "vkWaitForPresentKHR rapid", result))
             return 0;
     }
     lg(c, "PRESENT_WAIT_RAPID %d/%d", PRESENT_WAIT_FRAMES,
        PRESENT_WAIT_FRAMES);
+    latency_report(c, "rapid", &queue_rapid, &wait_rapid);
     lg(c, "PHASE present_wait ms=%ld", ms_since(&start));
     return 1;
 }

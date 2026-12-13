@@ -203,6 +203,26 @@ int main(void)
         assert "PRESENT_WAIT_RAPID %d/%d" in source
         assert "PASS swapchain_present_wait" in source
 
+    def test_panprobe_reports_present_wait_latency_distribution(self):
+        source = (ROOT / "apps/panvk-test/app/src/main/cpp/swapchain.c").read_text()
+        self.assertIn("struct latency_samples", source)
+        self.assertIn("latency_add(", source)
+        self.assertIn("latency_report(", source)
+        self.assertIn("BENCH present_wait_latency", source)
+        self.assertIn("queue_mean_ms", source)
+        self.assertIn("queue_p50_ms", source)
+        self.assertIn("queue_p90_ms", source)
+        self.assertIn("queue_p99_ms", source)
+        self.assertIn("wait_mean_ms", source)
+        self.assertIn("wait_p50_ms", source)
+        self.assertIn("wait_p90_ms", source)
+        self.assertIn("wait_p99_ms", source)
+        self.assertGreaterEqual(
+            source.count('latency_report(c, "'),
+            3,
+            "v1, v2, and rapid phases need separate latency reports",
+        )
+
     def test_android_present_wait_uses_surface_control_completion(self):
         source = (MESA / "src/panfrost/vulkan/panvk_vX_physical_device.c").read_text()
         wsi = (MESA / "src/panfrost/vulkan/panvk_wsi.c").read_text()

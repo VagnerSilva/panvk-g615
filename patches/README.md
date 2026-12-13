@@ -203,8 +203,11 @@ See
 [the Moto G86 validation record](../worklogs/g615-dxvk/present-wait-259-moto-g86-2026-12-06.md).
 The isolated PanProbe real-swapchain test passed v1/v2 and rapid-present
 coverage in three fresh processes. FauxVulkanTest executes the extension but
-still reports `wsi.present_wait` as failed; that separate harness failure is
-retained for follow-up.
+still reports `wsi.present_wait` as failed. The 2026-12-13 dispatch probe
+confirmed that direct PanVK reaches its valid Android callback and tracker, while
+the Faux/adrenotools route reads `0xffffffffffffffff` from the swapchain
+callback field and fails before entering the PanVK backend. This is retained as
+an external wrapper-handle compatibility issue; no PanVK workaround was added.
 
 ### Patch 257: publish full Kbase ring before wait
 
