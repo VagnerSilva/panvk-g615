@@ -1,0 +1,89 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Copilot <223556219+Copilot@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 04:30:00 -0300
+Subject: [PATCH] panvk: split and size small tess generation work
+
+Purpose: Avoid the Kraid count+generation fusion on small direct tessellation
+draws, and avoid dispatching generation workgroups up to the arena's maximum
+patch capacity when the direct draw contains fewer patches.
+Source/Reference: Moto G86 Mali-G615 MC2, Mesa
+651a12d357cefc7ee30f53f6bed0422d51202040, PanProbe tess_perf.
+Tested GPU: Moto G86 Mali-G615 MC2, Android 37.
+Tested Kbase UAPI: 1.21.
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
+Dependencies: csf-v11/001..266
+Validation: exact candidate median 89.5 -> 73.7 us/draw for gs=0, L=1 in
+five runs with identical hashes. Faux full-run equivalent remained WARN at
+56.59/61.47 ms against a 39.11 ms limit.
+Validation test: python3 -m unittest discover -s tests -p
+'test_tess_generation_split.py'
+
+The Kraid fused count+generation variant uses 64 registers, spills, and more
+thread-local storage than the separate count and generation variants. Keep
+the override available, but split generation by default and launch only the
+workgroups needed by a direct draw that fits in one chunk.
+
+---
+--- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
+@@ -6018,8 +6018,19 @@
+       .indirect.buffer_dev_addr = TD(tcs_grid),
+       .barrier = PANVK_CSF_BARRIER_WAIT,
+    };
++   const uint64_t direct_patches =
++      ps == 0 || indirect ? UINT64_MAX
++                          : (uint64_t)(draw->vertex.count / ps) *
++                               draw->instance.count;
++   const bool direct_single_chunk =
++      ps > 0 && !indirect && direct_patches > 0 &&
++      direct_patches <= max_patches &&
++      draw->instance.count <= PANLIB_CHUNK_MAX_INSTANCES &&
++      !nested;
++   const uint32_t tess_patches =
++      direct_single_chunk ? (uint32_t)direct_patches : max_patches;
+    const struct panlib_precomp_grid tess_grid =
+-      panlib_1d(DIV_ROUND_UP(max_patches, 64));
++      panlib_1d(DIV_ROUND_UP(tess_patches, 64));
+    /* csf-v11 tess-fused: one workgroup counts, prefix sums and publishes the
+     * draw of a chunk (PANVK_TESS_FUSE=0 runs the COUNT pass and the serial
+     * panlib_tess_draw() instead). A direct draw the CPU knows to have at
+@@ -6027,10 +6038,9 @@
+     * workgroup: the separate WITH_COUNTS pass would be one workgroup too.
+     */
+    const bool fuse = dev->tess_opt.fuse;
+-   const uint64_t direct_patches =
+-      indirect ? UINT64_MAX
+-               : (uint64_t)(draw->vertex.count / ps) * draw->instance.count;
+-   bool fuse_gen = fuse && direct_patches <= dev->tess_opt.fuse_gen_max;
++   bool fuse_gen =
++      fuse && direct_single_chunk &&
++      direct_patches <= dev->tess_opt.fuse_gen_max;
+    /* csf-v11 tess-fuse-stack: the fused workgroup only tessellates while its
+     * kernel needs at most 4 KiB of stack per thread, as much as the largest
+     * other libpan kernel. With the two tessellator contexts it inlines, the
+--- a/src/panfrost/vulkan/panvk_device.h
++++ b/src/panfrost/vulkan/panvk_device.h
+@@ -180,8 +180,8 @@
+       /* PANVK_TESS_CPU_SETUP (default 1): record-time setup for direct,
+        * unconditional, single-chunk tessellation draws. */
+       bool cpu_setup;
+-      /* PANVK_TESS_FUSE_GEN_MAX (default 64): patches of a direct draw the
+-       * fused workgroup also tessellates. */
++      /* PANVK_TESS_FUSE_GEN_MAX (default 0, fused generation disabled):
++       * maximum patches a direct draw may tessellate in the fused workgroup. */
+       uint32_t fuse_gen_max;
+       /* PANVK_TESS_SETUP_STEP (default 1): panlib_tess_setup_step(). */
+       bool setup_in_step;
+--- a/src/panfrost/vulkan/panvk_vX_device.c
++++ b/src/panfrost/vulkan/panvk_vX_device.c
+@@ -896,7 +896,7 @@
+    device->tess_opt.cpu_setup =
+       debug_get_num_option("PANVK_TESS_CPU_SETUP", 1) != 0;
+    device->tess_opt.fuse_gen_max =
+-      debug_get_num_option("PANVK_TESS_FUSE_GEN_MAX", 64);
++      debug_get_num_option("PANVK_TESS_FUSE_GEN_MAX", 0);
+    device->tess_opt.setup_in_step =
+       debug_get_num_option("PANVK_TESS_SETUP_STEP", 1) != 0;
+    device->tess_opt.arenas =
+--
+2.55.0

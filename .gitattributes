@@ -1,0 +1,2 @@
+*.patch -whitespace
+graphify-out/graph.json merge=graphify

@@ -1,0 +1,142 @@
+From: PanVK Mali-G615 <panvk@localhost>
+Subject: [PATCH] panvk/android: match AFBC body layout to gralloc allocation
+
+Purpose: Select 4 KiB AFBC body alignment only when the explicit Android
+ gralloc/ANB/AHB plane size proves that the producer allocated the 4 KiB layout.
+ Keep the architectural 128 B alignment for native layouts and unknown or
+ non-matching external sizes. Preserve the validated MediaTek 1220x2712
+ 0x0800000000000072 layout while avoiding reinterpretation of unrelated
+ Android AFBC images.
+Source/Reference: u_gralloc fallback metadata decoding in
+ src/util/u_gralloc/u_gralloc_fallback.c, vk_gralloc_to_drm_explicit_layout()
+ in src/vulkan/runtime/vk_android.c, panvk_image_init_layouts() in
+ src/panfrost/vulkan/panvk_image.c, and pan_mod_afbc_init_slice_layout() in
+ src/panfrost/lib/pan_mod.c.
+Tested GPU: pending corrected hardware regression run; original 4 KiB layout
+ was validated on Moto G86 Mali-G615 MC2 with modifier 0x0800000000000072.
+Tested Kbase UAPI: CSF 1.21, Android SDK 37, page size 4096.
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
+Dependencies: patches/android/*, patches/common/*, patches/csf-v11/* through 263.
+Validation test: tests/test_android_afbc_body_align.py; strict apply via
+ scripts/apply-patches.sh --profile g615-v11-csf; Android build + ELF + ADPKG.
+
+--- a/src/panfrost/lib/pan_desc.c
++++ b/src/panfrost/lib/pan_desc.c
+@@ -286,8 +286,7 @@
+                                 : plane->layout.array_stride_B;
+ 
+    *row_stride = slayout->afbc.header.row_stride_B;
+-   *body_offset = pan_afbc_body_offset(PAN_ARCH, image->props.modifier,
+-                                       slayout->afbc.header.surface_size_B);
++   *body_offset = slayout->afbc.body_offset_B;
+    *header = plane->base + slayout->offset_B + (stride_B * layer_or_z_slice);
+ }
+ 
+@@ -870,8 +869,7 @@
+          &plane->layout.slices[iview->first_level];
+ 
+       cfg.body_size = slayout->afbc.surface_stride_B -
+-                      pan_afbc_body_offset(PAN_ARCH, image->props.modifier,
+-                                           slayout->afbc.header.surface_size_B);
++                      slayout->afbc.body_offset_B;
+       cfg.chunk_size = 9;
+       cfg.sparse = true;
+ #endif
+--- a/src/panfrost/lib/pan_layout.h
++++ b/src/panfrost/lib/pan_layout.h
+@@ -40,6 +40,9 @@
+        */
+       uint32_t surface_size_B;
+    } header;
++
++   /* Byte offset from the start of the AFBC header to the AFBC body. */
++   uint32_t body_offset_B;
+ 
+    /* For 3D textures, this is the stride in bytes between AFBC headers of two
+     * consecutive Z slices. For 2D, this is the total size of the 2D level.
+@@ -141,6 +144,11 @@
+    /* Array stride in bytes for explicit multi-layer imports. When non-zero
+     * and array_size > 1, used as array_stride_B directly. */
+    uint64_t wsi_array_pitch_B;
++
++   /* Size of the imported plane returned by the external allocator. Used to
++    * select the matching AFBC body alignment without reinterpreting layouts
++    * that use the architectural minimum. Zero means unknown. */
++   uint64_t external_size_B;
+ 
+    /* When true, AFBC/AFRC imports are stricter than they were when those
+     * modifiers where introduced. */
+--- a/src/panfrost/lib/pan_mod.c
++++ b/src/panfrost/lib/pan_mod.c
+@@ -162,16 +162,29 @@
+ 
+    uint64_t hdr_surf_size_B =
+       (uint64_t)surface_stride_sb * AFBC_HEADER_BYTES_PER_TILE;
+-   uint64_t body_offset_B =
+-      pan_afbc_body_offset(PAN_ARCH, props->modifier, hdr_surf_size_B);
+-   uint64_t surf_stride_B =
+-      body_offset_B + ((uint64_t)surface_stride_sb * afbc_tile_payload_size_B);
++   uint32_t body_align_B = pan_afbc_body_align(PAN_ARCH, props->modifier);
++   const uint64_t payload_size_B =
++      (uint64_t)surface_stride_sb * afbc_tile_payload_size_B;
++   if (layout_constraints && layout_constraints->external_size_B &&
++       props->nr_slices == 1 && props->array_size == 1 &&
++       mip_extent_px.depth == 1) {
++      const uint64_t candidate_4k_size_B =
++         ALIGN_POT(hdr_surf_size_B, 4096) + payload_size_B;
++      const uint64_t native_size_B =
++         ALIGN_POT(hdr_surf_size_B, body_align_B) + payload_size_B;
++      if (layout_constraints->external_size_B == candidate_4k_size_B &&
++          candidate_4k_size_B != native_size_B)
++         body_align_B = 4096;
++   }
++   uint64_t body_offset_B = ALIGN_POT(hdr_surf_size_B, body_align_B);
++   uint64_t surf_stride_B = body_offset_B + payload_size_B;
+ 
+    slayout->afbc.header.surface_size_B = hdr_surf_size_B;
++   slayout->afbc.body_offset_B = body_offset_B;
+    slayout->afbc.surface_stride_B = surf_stride_B;
+    slayout->size_B = surf_stride_B * mip_extent_px.depth;
+ 
+-   if (hdr_surf_size_B > UINT32_MAX)
++   if (hdr_surf_size_B > UINT32_MAX || body_offset_B > UINT32_MAX)
+       return false;
+ 
+    return true;
+--- a/src/panfrost/vulkan/panvk_image.c
++++ b/src/panfrost/vulkan/panvk_image.c
+@@ -609,6 +609,7 @@
+             .offset_B = explicit_info->pPlaneLayouts[plane].offset,
+             .wsi_row_pitch_B = explicit_info->pPlaneLayouts[plane].rowPitch,
+             .wsi_array_pitch_B = explicit_info->pPlaneLayouts[plane].arrayPitch,
++            .external_size_B = explicit_info->pPlaneLayouts[plane].size,
+             .strict = use_strict_import,
+          };
+       }
+--- a/src/util/u_gralloc/u_gralloc_fallback.c
++++ b/src/util/u_gralloc/u_gralloc_fallback.c
+@@ -532,6 +532,8 @@
+    if (rl || rf || rm || ra || rp || fr) return -EINVAL;
+    out->drm_fourcc = fourcc;
+    out->modifier = modifier;
++   out->alloc_size = allocation;
++   out->layer_count = layer_count;
+    mesa_logi("[P0A-V19-FULLPLANE] accepted fourcc=0x%08x modifier=0x%016llx planes=%d",
+              out->drm_fourcc, (unsigned long long)out->modifier, out->num_planes);
+    return 0;
+--- a/src/vulkan/runtime/vk_android.c
++++ b/src/vulkan/runtime/vk_android.c
+@@ -188,6 +188,11 @@
+    for (size_t i = 0; i < info.num_planes; i++) {
+       out_layouts[i].offset = info.offsets[i];
+       out_layouts[i].rowPitch = info.strides[i];
++      out_layouts[i].size =
++         info.offsets[i] >= 0 &&
++         info.alloc_size >= (uint64_t)info.offsets[i]
++            ? info.alloc_size - info.offsets[i]
++            : 0;
+    }
+ 
+    /* Compute arrayPitch for multi-layer buffers. The gralloc HAL does not
+--
+2.55.0

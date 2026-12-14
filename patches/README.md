@@ -45,7 +45,7 @@ The remaining 38 `jm-v9`/`jm-v7` patches have also been retired. Their
 dependencies extracted into 235-240 and the evidence for dropping each
 legacy implementation. Other architecture families are not selected.
 
-The G615-only series contains 199 patches by default, including sync
+The G615-only series contains 216 patches by default, including sync
 002-005, 007 and 008. PanVK builds only v11 and checks the actual Kbase CSF context in
 addition to the G615 product ID. The six replacement patches follow their
 late v11 prerequisites: Kbase/model APIs (235), varying architecture (236),
@@ -74,6 +74,208 @@ applied source with and without `VK_USE_PLATFORM_ANDROID_KHR` and compiles
 the resulting option helpers and their callers. The glibc build must also
 run with X11 and Wayland enabled, not `--headless`. Neither this regression
 nor a glibc build validates Android compilation or device presentation.
+
+### Patch 252: BC precision defaults
+
+BC emulation now defaults to decoded shadows without ETC2/EAC recompression
+or AFRC storage. Previously, `PANVK_BC_MODE=exact` alone still allowed lossy
+AFRC shadows. `PANVK_BC_MODE=lowmem` explicitly restores the lossy transcoder;
+`PANVK_BC_AFRC=16`, `24` or `32` explicitly enables lossy RGBA8 shadow storage
+where supported. Leave both options unset, or use `PANVK_BC_MODE=exact` and
+`PANVK_BC_AFRC=0`, for the corrected defaults. Restart the loading process
+after changing these options.
+
+The controls are independent: `exact` disables BC recompression, but does
+not guarantee lossless storage if AFRC is explicitly enabled. AFRC is not
+used on transcoded lowmem shadows. AFRC accepts only complete numeric values
+`0`, `16`, `24` and `32`, including equivalent base-0 forms such as `0x10`.
+Leading/trailing whitespace, empty, malformed, negative, overflowing and
+unsupported values warn and disable AFRC; they never wrap to another
+coding-unit size. The option is validated once on the first decoded-shadow
+query using Mesa's thread-safe `util_call_once`.
+The result is immutable for the process, including an invalid/off result;
+warnings are emitted once, not per image. Later environment changes require
+a process restart. `util_call_once` provides the cheap atomic fast path after
+the first initialization, so later shadow queries do not call C11 `call_once`.
+
+This changes defaults, not feature exposure or decoding algorithms. Decoded
+shadows can increase memory use; BC6H compact-format choices and existing
+raw-copy policies are unchanged. Earlier patch headers remain historical.
+
+The BC regressions in `tests/test_g615_shared_fixes.py` compile and execute
+the actual applied mode-selection, AFRC parsing and shadow-layout helpers,
+BC4/BC5 compact-format mappings, and modifier preference selection with
+controlled eligibility. Each AFRC string runs in an isolated child process
+with sixteen threads concurrently querying shadows. They verify one option
+read/validation and at most one warning, cached behavior after an environment
+change, CU 16/24/32, invalid input, hardware and cube guards, and
+AFBC/tiled/linear fallback without AFRC. They do not exercise
+GPU decoding or full image allocation/alignment. Device acceptance still
+requires the supplied BC1/BC3
+checks and `bc_decode.c` dumps verified by `bc_verify.py`, without relaxing
+error tolerances. Recheck memory pressure separately before release.
+
+The supplied BC252 retest identifies the previously generated ICD but ends
+before BC checks. It does not establish BC fidelity or validate this revised
+parser.
+
+Run the host regression against an authorized disposable tree with the
+complete series applied:
+
+```sh
+PANVK_MESA_SOURCE=/path/to/disposable/applied-mesa \
+  python3 -B -m unittest discover -s tests -p 'test_g615_shared_fixes.py'
+```
+
+The dump verifier now rejects empty, incomplete, extra, non-float4 and
+non-finite readbacks instead of reporting zero error. Its error units,
+sRGB conversion and fidelity tolerances are unchanged. With the verifier's
+Pillow dependency installed, run its host regressions:
+
+```sh
+python3 -B -m unittest discover -s tests/dxvk/vulkan/bc -p 'test_bc_verify.py'
+```
+
+### Patch 253: direct tessellation CPU setup
+
+Patch 253 removes the one-lane `panlib_tess_setup_step()` compute dispatch for
+direct, unconditional tessellation draws whose patches fit in one non-nested
+chunk. Those setup values are fully known while recording and are written into
+the command allocation; CS stores reset only the heap bottom and primitive
+cursor on each execution, preserving reusable command buffers.
+
+Zero-work, conditional, indirect, TCS-queried, nested, multi-chunk and
+simultaneous-use command buffers keep the existing dynamic setup kernel. `PANVK_TESS_CPU_SETUP=0`
+restores that path for the whole device.
+
+On Moto G86 / Mali-G615 MC2, same-binary A/B runs preserved the pixel hash and
+reduced the no-GS L1 256-draw workload from `107.8 us/draw` with the option off
+to `91.3-91.8 us/draw` with it on. The functional validation completed
+24/24 tessellation cases and 4/4 conditional-rendering cases with zero
+mismatch. This patch does not claim a presentation FPS gain or long-run
+stability.
+
+The benchmark was additionally modified only in the disposable validation
+workspace to compare the readback hash after every resubmission. Across 49
+L1 frames and hundreds of reference frames, the same command buffer produced
+the original hash every time. Command buffers with
+`VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT` deliberately use the original
+GPU setup path because their mutable tessellation state may overlap.
+
+### Patch 258: Android present-wait exposure
+
+Android `ANativeWindow_unlockAndPost` reports submission to SurfaceFlinger,
+not confirmed presentation. Patch 258 therefore does not synthesize a
+completed present ID. Android/Bionic builds stop advertising
+`VK_KHR_present_wait`, `VK_KHR_present_wait2`, and their device features;
+present IDs remain available. X11/glibc builds retain the implemented WSI
+present-wait paths.
+
+### Patch 259: Android SurfaceControl present completion
+
+Patch 259 supersedes the temporary exposure restriction when included.
+Android presents swapchain AHardwareBuffers through `ASurfaceControl`
+transactions after the corresponding Vulkan fence has signaled and records the
+completed present ID only from the transaction `OnComplete` callback. Ordered
+pending-present records prevent an out-of-order callback from advancing the
+completed prefix. Previous-buffer release fences are waited asynchronously,
+retrying `EINTR`, before an image becomes acquirable again. Detached pthread
+release workers avoid callback-thread waits; worker-creation and release-fence
+failures poison the tracker and retain the acquired AHardwareBuffer reference
+for conservative teardown. A bounded destroy path reparents the final
+SurfaceControl layer away, drains callbacks and release waiters, and turns
+unconfirmed drain failures into persistent tracker tombstones. Original
+swapchain AHardwareBuffer references transfer to that tombstone before Vulkan
+image and memory teardown. Image state distinguishes available, acquired and
+compositor-owned images, while zero-time acquisition returns `VK_NOT_READY`.
+The tracker, callback contexts and worker jobs retain independent references so
+late callbacks do not access freed state.
+`WaitForPresent` blocks on a monotonic condition until the ordered completion
+or its timeout. SurfaceControl symbols are weakly resolved: on Android 29 or
+newer systems where all required API 29 symbols exist, present-wait is exposed
+and the SurfaceControl path is used. On older Android systems, the ICD keeps
+the ANativeWindow compatibility path and does not expose present-wait. The
+per-image WSI fence is the normal path. Its absence uses a logged global-idle
+fallback, while a valid fence is always waited before SurfaceControl apply.
+Patch 258 remains the safe stopping point if the SurfaceControl path is not
+being shipped.
+See
+[the Moto G86 validation record](../worklogs/g615-dxvk/present-wait-259-moto-g86-2026-12-06.md).
+The isolated PanProbe real-swapchain test passed v1/v2 and rapid-present
+coverage in three fresh processes. FauxVulkanTest executes the extension but
+still reports `wsi.present_wait` as failed. The 2026-12-13 dispatch probe
+confirmed that direct PanVK reaches its valid Android callback and tracker, while
+the Faux/adrenotools route reads `0xffffffffffffffff` from the swapchain
+callback field and fails before entering the PanVK backend. This is retained as
+an external wrapper-handle compatibility issue; no PanVK workaround was added.
+
+### Patch 257: publish full Kbase ring before wait
+
+Large Kbase submissions can exhaust the 64 KiB userspace queue ring before
+the ordinary end-of-submit publication. Patch 257 publishes the current
+`CS_INSERT` before waiting for ring reclamation, allowing firmware to consume
+the emitted wrappers and advance extract/seqno. Small submissions retain their
+single end-of-submit publication.
+
+### Patch 260: wait for Kbase ring reclamation
+
+Seqno completion does not prove that firmware has advanced `CS_EXTRACT` far
+enough to reserve the next ring entry. After the PATCH257 publication, PATCH260
+continues through the existing bounded, fault-aware wait path until both the
+target seqno and the requested ring space are available. Once the seqno is
+complete, the helper blocks on CS events rather than repeatedly polling the
+already-complete CQS target. Other wait callers request no ring space and retain
+their original seqno-only completion behavior.
+
+### Patch 261: measured gpu_prerast arena sizing
+
+Small direct draws no longer commit the 64 MiB gpu_prerast draw arena before
+their first use. PATCH261 reserves a 2 MiB small arena when the exact VS and
+GS record/index layout fits, and retains a separate 64 MiB arena for indirect,
+nested or oversized draws. The selected GS layout is shared by the producer,
+XFB, generated draw and viewport-run paths. A release-safe regression checks
+that layout calculation is not hidden inside `assert()`.
+
+Moto G86 validation covered `gs_viewport_depth`, `vs_viewport_index`, XFB and
+FauxVulkanTest's 4096-CB submit. Three complete Faux runs reduced
+`stress.vp_index_draw_memory` from 112834 to 38 KiB per extra draw.
+
+### Patch 256: nested memory-map reference counting
+
+Kbase retains each BO's CPU mapping for its complete lifetime, while PanVK
+previously rejected a second Vulkan map of the same memory object. Patch 256
+returns the cached address plus the requested offset and reference-counts
+logical maps. Nested calls must retain the original placed/conventional mode;
+a repeated placed map must use the same address. The backend is unmapped only
+by the final Vulkan unmap. Reserve is accumulated until that final unmap so a
+request from any nested reference is honored. The final backend operation is
+transactional: reservation/unmap failure leaves `host`, `map_count`, mode and
+reserve state intact for retry.
+
+### Patch 255: masked MRT destination preservation
+
+Patch 255 treats every non-full color mask, including zero, as a destination
+read and keeps zero-mask MRTs in blend preparation. This emits a preserving
+fixed-function no-op instead of omitting the attachment descriptor.
+
+The regression extracts the actual `pan_blend_reads_dest()` helper and checks
+mask zero, partial masks and full RGBA. Hardware acceptance is
+`core.mrt_partial_kill`: RT1 must retain its value when its write mask is zero.
+
+### Patch 254: push descriptor storage stride
+
+Push descriptors count API descriptors, while combined image-sampler
+descriptors may consume multiple hardware descriptors. On Valhall/YUV paths,
+one combined descriptor can require three textures and three samplers. The
+embedded push set and its meta save/restore buffers held only 32 slots even
+though 32 pushed descriptors can require 192 slots, allowing writes outside
+the allocated object.
+
+Patch 254 sizes those three storages to the maximum expanded descriptor
+count, retains the advertised 32-descriptor API limit, and checks the push
+layout before writes. A host regression exercises all 192 slots with guards
+on both sides and verifies the meta copy/restore path. Hardware acceptance
+requires `push.max_combined_image_samplers` to return zero changed guard bytes.
 
 Patch 241 enables private BO accounting in the default memory budget and
 subtracts a configurable reserve before using 85% of the remaining available
@@ -229,3 +431,70 @@ Mesa 27 Large_Draw initializer correction:
 - Rebuild the host `panfrost_compile` tool before regenerating libpan kernels.
   Reusing a host-tool cache keyed only by the upstream Mesa commit can retain
   the old compiler even when the patch series changes.
+
+### Patch 266.1: private texel-buffer conversion flags
+
+Patch 266 is preserved. Its follow-up, `266.1-sanitize-texel-buffer-conversions.patch`,
+sorts after 266 and before 267. Common Panfrost load/store wrappers remove
+`PAN_VA_BUF_CVT_SW_MASK` at emission, while the original conversion word remains
+available to the RAW/SIGNED decisions. Ordinary integer loads and storage texel
+loads/stores use these wrappers; the float32 path no longer masks locally.
+Pre-Valhall LEA_ATTR conversions and generic LEA_TEX conversions retain their
+original contract. No format classification, compatibility policy, compiler
+backend, Kbase or UAPI changes are included.
+
+Run the host regressions against a disposable tree containing 266 and 266.1:
+
+```sh
+PANVK_MESA_SOURCE=/path/to/disposable/applied-mesa \
+  python3 -B -m unittest discover -s tests -p 'test_texel_buffer_bitcast.py' -v
+```
+
+The isolated C regression executes the actual wrapper bodies using a minimal
+emission harness. Its original-266 control fails with
+`load leaked metadata: 0x40412345`; the promoted 266.1 postimage passes.
+
+`tests/texel-buffer-conversion.c` is a separate real-NIR diagnostic. Link it
+against the same applied Mesa compiler, v11 format, NIR and utility libraries,
+with their generated headers and build configuration; do not mix host and
+Android archives.
+It covers integer/storage load/store emission, the actual Kraid float-result
+texture lowering, FLOAT/UNORM/SNORM conversion words and preserved metadata.
+`--dump` prints pre-lowering, emitted and optimized NIR; assertions remain enabled
+even when the linked driver libraries were built with `NDEBUG`.
+
+```sh
+PANVK_MESA_SOURCE=/path/to/disposable/applied-mesa \
+PANVK_BUFFER_CVT_TEST=/path/to/texel-buffer-conversion \
+  python3 -B -m unittest discover -s tests -p 'test_texel_buffer_bitcast.py' -v
+```
+
+Promotion evidence:
+
+- The focused Python suite passes 8/8, including a red-green original-266
+  control and seven real-NIR SINT/UINT, compatibility, FLOAT, UNORM and SNORM
+  cases.
+- A strict replay from the pinned Mesa base applies 001 through 266.1 without
+  offsets or fuzz.
+- The Android AArch64/Bionic ICD built successfully and passed ELF, dependency,
+  export, package and SHA-256 checks.
+- On Moto G86 / Mali-G615 MC2 / Kbase CSF 1.21, FauxVulkanTest
+  `compat.texel_buffer_type_punning` passed using ICD
+  `b443d069e87ed695c5b13624d5683f6607f76cbbfd562f16a6931ca62d340b7b`.
+  The complete report retained unrelated failures for `wsi.present_wait` and
+  `core.gs_side_effect_passthrough`; neither is attributed to 266.1.
+
+Patch 266.1 is promoted as the approved correction for its texel-buffer
+conversion path. Promotion does not certify the complete series, other
+warnings or unrelated Faux checks.
+
+Patch 265's hunks 2/3 were refreshed by changing only their declared positions
+by +10 lines; their bodies, all other hunks, the Mesa base and dependencies
+remain unchanged. The regression in `test_image_padding_policy.py` uses verbose
+`git apply --check` output and rejects offsets/fuzz even when the command returns
+success. Run it with `PANVK_PRE_265_MESA` pointing to a disposable tree applied
+strictly through 264.
+
+The fresh strict replay applies the complete series through 268 without
+offsets or fuzz. Patch 267's `panvk_vX_device.c` hunk was refreshed from line
+899 to 896; the patch body is unchanged.

@@ -8,11 +8,16 @@ Prerequisites (PRoot): `ccache ninja git meson python clang` + Android NDK
 (the original host setup used NDKs under `/opt/android-sdk/ndk/`, including
 version 30.0.14904198).
 
-On Linux x86_64, `./scripts/fetch-ndk.sh` downloads the official NDK r30
-(`30.0.16248370`) to `work/ndk/30.0.16248370`. It requires `curl`, `sha1sum`,
-and `unzip`, and checks Google's published SHA-1 before extraction. It refuses
-to replace an existing invalid destination. The official archive does not
-provide an ARM64 host toolchain; use a compatible NDK on an ARM64 build host.
+On Linux x86_64 or ARM64, `./scripts/fetch-ndk.sh` downloads the official
+NDK r31-beta1 (`31.0.16996043`) to `work/ndk/31.0.16996043`, selecting
+native host tools. Linux ARM64 host support is an early beta, not a runtime
+validation claim. It requires `curl`, `unzip`,
+and either `sha1sum` or `shasum`, and checks Google's published
+platform-specific SHA-1 before extraction. It refuses to replace an existing
+invalid or wrong-host destination. The legacy macOS fetch remains r30
+(`30.0.16248370`); select it explicitly with `--ndk`. Apple Silicon requires
+Rosetta for those x86_64 host tools. The supported build workflow uses Linux
+containers, not macOS host builds.
 Review the [Android SDK license](https://developer.android.com/studio/terms)
 before using the NDK. Downloading it does not install all build prerequisites.
 
@@ -21,7 +26,7 @@ Set `ANDROID_NDK_ROOT` to select another installation, or use `--ndk` to
 override both the environment and the default:
 
 ```sh
-./scripts/build-android.sh --profile g615-v11-csf --ndk "$PWD/work/ndk/30.0.16248370"
+./scripts/build-android.sh --profile g615-v11-csf --ndk "$PWD/work/ndk/31.0.16996043"
 ```
 
 ```sh
@@ -44,7 +49,8 @@ release candidate only after full gate set.
 ## GitHub Actions toolchain
 
 Development CI builds both ABIs on isolated Ubuntu 24.04 runners, with two
-parallel compiler jobs per ABI. It selects NDK `30.0.16248370` and Android API
+parallel compiler jobs per ABI. It selects NDK r31-beta1 (`31.0.16996043`),
+matching the Linux container, and Android API
 35 explicitly; this does not qualify API 29. Meson 1.9.1, Rust 1.85.1 and
 bindgen 0.71.1 are selected explicitly. LLVM/Clang 18 and a matching
 SPIRV-LLVM translator come from the runner's Ubuntu packages. Native

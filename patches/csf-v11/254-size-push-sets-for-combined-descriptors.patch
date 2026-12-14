@@ -1,0 +1,92 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Copilot <223556219+Copilot@users.noreply.github.com>
+Date: Sat, 5 Dec 2026 22:08:00 -0300
+Subject: [PATCH] panvk: size push sets for combined descriptors
+
+Purpose: Prevent writes past embedded push descriptor storage when the maximum number of combined image-sampler descriptors is used.
+Source/Reference: fauxvktest 1.36 push.max_combined_image_samplers; TESS253/BC252 Moto G86 report on Mesa 651a12d357cefc7ee30f53f6bed0422d51202040.
+Tested GPU: Static/build only for this revision; reproducing Moto G86 Mali-G615 MC2 report remains NOT EXECUTED.
+Tested Kbase UAPI: NOT EXECUTED.
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
+Dependencies: csf-v11/001..253
+Validation test: tests/test_g615_shared_fixes.py push-set capacity/guard regression; Android static build; strict apply-patches.sh replay; fauxvktest push.max_combined_image_samplers hardware rerun pending.
+
+MAX_PUSH_DESCS is a Vulkan API descriptor count, but one combined
+image-sampler descriptor can expand to three texture descriptors and three
+sampler descriptors for descriptor-buffer/YUV-compatible layouts. The push
+set, and the meta save/restore copies, allocated only 32 hardware slots, so
+32 API combined descriptors could write through the embedded object.
+
+Allocate enough embedded storage for the maximum 32 API descriptors times
+the maximum six hardware descriptors. Keep maxPushDescriptors unchanged and
+assert that a push layout fits the protected storage before writing it.
+
+---
+diff --git a/src/panfrost/vulkan/panvk_descriptor_set_layout.h b/src/panfrost/vulkan/panvk_descriptor_set_layout.h
+index 2d8c37103ef70982667f3aa9ee311843cef18395..ad977bc83d93171ff5dfa8a25d71ee7e7286bc52 100644
+--- a/src/panfrost/vulkan/panvk_descriptor_set_layout.h
++++ b/src/panfrost/vulkan/panvk_descriptor_set_layout.h
+@@ -23,6 +23,8 @@
+ #define MAX_DYNAMIC_UNIFORM_BUFFERS   16
+ #define MAX_DYNAMIC_STORAGE_BUFFERS   8
+ #define MAX_PUSH_DESCS                32
++/* Combined YCbCr descriptors can need three textures and three samplers. */
++#define MAX_PUSH_SET_DESCS            (MAX_PUSH_DESCS * 6)
+ #define MAX_INLINE_UNIFORM_BLOCK_SIZE (1 << 16)
+ #define MAX_DYNAMIC_BUFFERS                                                    \
+    (MAX_DYNAMIC_UNIFORM_BUFFERS + MAX_DYNAMIC_STORAGE_BUFFERS)
+diff --git a/src/panfrost/vulkan/panvk_cmd_desc_state.h b/src/panfrost/vulkan/panvk_cmd_desc_state.h
+index d807ea89a6e6889dcce8f9b531957c9bac32b224..6e57f329cc1f6c347ed896337b1f78326054163a 100644
+--- a/src/panfrost/vulkan/panvk_cmd_desc_state.h
++++ b/src/panfrost/vulkan/panvk_cmd_desc_state.h
+@@ -54,7 +54,7 @@ panvk_shader_res_table_count(struct panvk_shader_desc_state *shader_desc_state)
+ struct panvk_push_set {
+    struct panvk_cmd_pool_obj base;
+    struct panvk_descriptor_set set;
+-   struct panvk_opaque_desc descs[MAX_PUSH_DESCS];
++   struct panvk_opaque_desc descs[MAX_PUSH_SET_DESCS];
+ };
+
+ struct panvk_descriptor_buffer {
+diff --git a/src/panfrost/vulkan/panvk_cmd_meta.h b/src/panfrost/vulkan/panvk_cmd_meta.h
+index 6c6a0b209b19aba15801cfe5c58a2180838cdf42..55f782ec9d318511097beb857dd1c3d7c82fd18f 100644
+--- a/src/panfrost/vulkan/panvk_cmd_meta.h
++++ b/src/panfrost/vulkan/panvk_cmd_meta.h
+@@ -24,7 +24,7 @@ struct panvk_cmd_meta_compute_save_ctx {
+    } cs;
+    const struct panvk_descriptor_set *set0;
+    struct {
+-      struct panvk_opaque_desc desc_storage[MAX_PUSH_DESCS];
++      struct panvk_opaque_desc desc_storage[MAX_PUSH_SET_DESCS];
+       uint64_t descs_dev_addr;
+       uint32_t desc_count;
+       bool dirty;
+@@ -39,7 +39,7 @@ struct panvk_cmd_meta_graphics_save_ctx {
+    const struct panvk_graphics_pipeline *pipeline;
+    const struct panvk_descriptor_set *set0;
+    struct {
+-      struct panvk_opaque_desc desc_storage[MAX_PUSH_DESCS];
++      struct panvk_opaque_desc desc_storage[MAX_PUSH_SET_DESCS];
+       uint64_t descs_dev_addr;
+       uint32_t desc_count;
+       bool dirty;
+diff --git a/src/panfrost/vulkan/panvk_vX_cmd_desc_state.c b/src/panfrost/vulkan/panvk_vX_cmd_desc_state.c
+index 6be10131b343c4c4ebaab5e74da0edf6b0b667ad..113e6c4a161bc56e6e099f8f2a81f6b81cd7d438 100644
+--- a/src/panfrost/vulkan/panvk_vX_cmd_desc_state.c
++++ b/src/panfrost/vulkan/panvk_vX_cmd_desc_state.c
+@@ -394,6 +394,7 @@ push_desc_set_write(struct panvk_cmd_buffer *cmd,
+
+    const struct panvk_descriptor_set_layout *set_layout =
+       to_panvk_descriptor_set_layout(playout->set_layouts[info->set]);
++   assert(set_layout->desc_count <= MAX_PUSH_SET_DESCS);
+
+    struct panvk_descriptor_set *push_set =
+       cmd_get_push_desc_set(&cmd->vk, desc, info->set);
+@@ -446,6 +447,7 @@ panvk_per_arch(CmdPushDescriptorSetWithTemplate2KHR)(
+    const uint32_t set = pPushDescriptorSetWithTemplateInfo->set;
+    const struct panvk_descriptor_set_layout *set_layout =
+       to_panvk_descriptor_set_layout(playout->set_layouts[set]);
++   assert(set_layout->desc_count <= MAX_PUSH_SET_DESCS);
+    struct panvk_descriptor_state *desc_state =
+       panvk_cmd_get_desc_state(cmdbuf, template->bind_point);
+    struct panvk_descriptor_set *push_set =

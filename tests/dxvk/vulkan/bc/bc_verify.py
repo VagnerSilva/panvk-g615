@@ -98,10 +98,18 @@ def srgb_encode(v):
 
 def compare(name, dev, ref):
     """Max error in the unit the format is judged in."""
+    if not ref or len(dev) != len(ref):
+        raise ValueError(
+            "%s: expected %d nonempty texels, got %d" % (name, len(ref), len(dev)))
     worst = 0.0
     sq = 0.0
-    for d, r in zip(dev, ref):
+    for i, (d, r) in enumerate(zip(dev, ref)):
+        if len(d) != 4 or len(r) != 4:
+            raise ValueError("%s: texel %d is not float4" % (name, i))
         for c in range(4):
+            if not math.isfinite(d[c]) or not math.isfinite(r[c]):
+                raise ValueError(
+                    "%s: non-finite texel %d channel %d" % (name, i, c))
             if name.startswith("BC6H"):
                 err = abs(d[c] - r[c]) / max(1.0, abs(r[c]))
             elif name.endswith("SRGB") and c < 3:
@@ -112,7 +120,7 @@ def compare(name, dev, ref):
                 err = abs(d[c] - r[c]) * 255.0
             worst = max(worst, err)
             sq += err * err
-    return worst, sq / max(1, 4 * len(ref))
+    return worst, sq / (4 * len(ref))
 
 
 def tol(name):
@@ -149,7 +157,13 @@ def expected(name, blocks, sub, bc_ref):
 
 
 def load_f4(path):
-    raw = open(path, "rb").read()
+    with open(path, "rb") as dump:
+        raw = dump.read()
+    expected_bytes = LAYERS * sum(w * h for w, h, _, _ in MIPS) * 16
+    if len(raw) != expected_bytes:
+        raise ValueError(
+            "%s: expected %d readback bytes, got %d" %
+            (path, expected_bytes, len(raw)))
     f = struct.unpack("%df" % (len(raw) // 4), raw)
     return [list(f[i:i + 4]) for i in range(0, len(f), 4)]
 

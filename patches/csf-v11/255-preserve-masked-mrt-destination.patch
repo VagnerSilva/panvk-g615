@@ -1,0 +1,50 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Copilot <223556219+Copilot@users.noreply.github.com>
+Date: Sat, 5 Dec 2026 22:39:00 -0300
+Subject: [PATCH] panvk: preserve masked MRT destinations
+
+Purpose: Preserve an existing render-target value when its color write mask is zero while another MRT attachment is written.
+Source/Reference: fauxvktest 1.36 core.mrt_partial_kill on PUSH254, Moto G86 Mali-G615 MC2.
+Tested GPU: Static/build only; Moto fauxvktest rerun remains NOT EXECUTED.
+Tested Kbase UAPI: NOT EXECUTED.
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
+Dependencies: csf-v11/001..254
+Validation test: tests/test_g615_shared_fixes.py zero color-mask destination-dependency regression; Android static build; strict apply-patches.sh replay.
+
+pan_blend_reads_dest() treated mask zero as if no destination dependency
+existed, and panvk blend preparation skipped an RT with a zero write mask.
+That lets the masked attachment use an uninitialized/off blend path instead
+of preserving the loaded tile content.
+
+Treat every mask except full RGBA as destination-dependent and still emit
+the zero-mask RT. The fixed-function equation carries mask zero, producing a
+preserving no-op while keeping unmasked MRTs unchanged.
+
+---
+diff --git a/src/panfrost/lib/pan_blend.c b/src/panfrost/lib/pan_blend.c
+index d618d0bfa54c9d43c68d27aeffce0be90a925bb5..4f261b08c187d907f9ed966c20985702f8ae2b19 100644
+--- a/src/panfrost/lib/pan_blend.c
++++ b/src/panfrost/lib/pan_blend.c
+@@ -573,7 +573,7 @@ is_dest_factor(enum pipe_blendfactor factor, bool alpha)
+ bool
+ pan_blend_reads_dest(const struct pan_blend_equation equation)
+ {
+-   if (equation.color_mask && equation.color_mask != 0xF)
++   if (equation.color_mask != 0xF)
+       return true;
+
+    if (!equation.blend_enable)
+diff --git a/src/panfrost/vulkan/panvk_vX_blend.c b/src/panfrost/vulkan/panvk_vX_blend.c
+index e4fed48f67789ae7886ad88e3966125ece29f279..d26d04fab9b27afd9925fc9c58c9ab9101f1e610 100644
+--- a/src/panfrost/vulkan/panvk_vX_blend.c
++++ b/src/panfrost/vulkan/panvk_vX_blend.c
+@@ -327,9 +327,6 @@ panvk_per_arch(blend_emit_descs)(struct panvk_cmd_buffer *cmdbuf,
+       if (color_attachment_formats[i] == VK_FORMAT_UNDEFINED)
+          continue;
+
+-      if (!cb->attachments[i].write_mask)
+-         continue;
+-
+       rt->format = vk_format_to_pipe_format(color_attachment_formats[i]);
+
+       /* Disable blending for LOGICOP_NOOP unless the format is float/srgb */

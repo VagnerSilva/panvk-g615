@@ -1,0 +1,111 @@
+From: PanVK Mali-G615 <panvk@localhost>
+Subject: [PATCH] panvk: avoid interleaved 64k on mipmap padding outliers
+
+Purpose: Mark ARM interleaved 64K resources non-optimal when the complete
+ mipmap allocation exceeds either four times the tightly packed size or the
+ packed size plus 64 KiB, so the modifier selection falls back to a layout
+ with bounded padding for small mip tails.
+Source/Reference: src/panfrost/lib/pan_mod.c at Mesa
+ 651a12d357cefc7ee30f53f6bed0422d51202040; FauxVulkanTest
+ mem.image_padding report 8c1dbe910413-20261208T015057Z.
+Tested GPU: Moto G86 Mali-G615 MC2; FauxVulkanTest mem.image_padding changed
+ from 589824 B to 90112 B and passed with the corrected driver.
+Tested Kbase UAPI: CSF 1.21; report
+ d5684c14bdd7-20261208T022954Z.json completed without crash or device loss.
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
+Dependencies: patches/common/*, patches/android/*, patches/kbase-common/*,
+ patches/csf/*, patches/csf-v11/001..264.patch.
+Validation test: tests/test_image_padding_policy.py; strict patch check and
+ FauxVulkanTest mem.image_padding rerun completed on 2026-12-08.
+
+diff --git a/src/panfrost/lib/pan_mod.c b/src/panfrost/lib/pan_mod.c
+--- a/src/panfrost/lib/pan_mod.c
++++ b/src/panfrost/lib/pan_mod.c
+@@ -15,6 +15,7 @@
+ #include "pan_texture.h"
+ 
+ #include "util/format/u_format.h"
++#include "util/u_math.h"
+ 
+ static bool
+ pan_mod_afbc_match(uint64_t mod)
+@@ -765,7 +766,25 @@
+           PAN_MOD_FORMAT_CAP_DEPTH_STENCIL_INTERLEAVED |
+           PAN_MOD_FORMAT_CAP_SPARSE_MAP;
+ }
++
++static bool
++pan_mod_accumulate_layout_size(uint64_t *size, const uint64_t *factors,
++                               unsigned nr_factors)
++{
++   uint64_t contribution = 1;
++
++   for (unsigned i = 0; i < nr_factors; i++) {
++      if (contribution > UINT64_MAX / factors[i])
++         return false;
++      contribution *= factors[i];
++   }
+ 
++   if (*size > UINT64_MAX - contribution)
++      return false;
++   *size += contribution;
++   return true;
++}
++
+ static enum pan_mod_support
+ pan_mod_interleaved_64k_test_props(const struct pan_kmod_dev_props *dprops,
+                                    const struct pan_image_props *iprops,
+@@ -782,6 +801,53 @@
+     * even linear */
+    if (iprops->extent_px.width < tile_extent_px.width / 2 ||
+        iprops->extent_px.height < tile_extent_px.height / 2)
++      return PAN_MOD_NOT_OPTIMAL;
++
++   uint64_t packed_size_B = 0;
++   uint64_t tiled_size_B = 0;
++   struct pan_image_extent mip_extent_px = iprops->extent_px;
++   const unsigned block_width_px = util_format_get_blockwidth(iprops->format);
++   const unsigned block_height_px = util_format_get_blockheight(iprops->format);
++   const unsigned block_size_B =
++      pan_format_get_plane_blocksize(iprops->format, 0);
++
++   for (unsigned level = 0; level < iprops->nr_slices; level++) {
++      const uint64_t packed_factors[] = {
++         DIV_ROUND_UP((uint64_t)mip_extent_px.width, block_width_px),
++         DIV_ROUND_UP((uint64_t)mip_extent_px.height, block_height_px),
++         mip_extent_px.depth,
++         block_size_B,
++         iprops->nr_samples,
++      };
++      const uint64_t tiled_factors[] = {
++         DIV_ROUND_UP((uint64_t)mip_extent_px.width,
++                      tile_extent_px.width),
++         DIV_ROUND_UP((uint64_t)mip_extent_px.height,
++                      tile_extent_px.height),
++         mip_extent_px.depth,
++         65536,
++         iprops->nr_samples,
++      };
++
++      if (!pan_mod_accumulate_layout_size(&packed_size_B, packed_factors,
++                                         ARRAY_SIZE(packed_factors)) ||
++          !pan_mod_accumulate_layout_size(&tiled_size_B, tiled_factors,
++                                         ARRAY_SIZE(tiled_factors)))
++         return PAN_MOD_NOT_OPTIMAL;
++
++      mip_extent_px.width = u_minify(mip_extent_px.width, 1);
++      mip_extent_px.height = u_minify(mip_extent_px.height, 1);
++      mip_extent_px.depth = u_minify(mip_extent_px.depth, 1);
++   }
++
++   const bool exceeds_4x =
++      packed_size_B <= UINT64_MAX / 4 &&
++      tiled_size_B > 4 * packed_size_B;
++   const bool exceeds_64k_padding =
++      packed_size_B <= UINT64_MAX - 65536 &&
++      tiled_size_B > packed_size_B + 65536;
++
++   if (exceeds_4x || exceeds_64k_padding)
+       return PAN_MOD_NOT_OPTIMAL;
+ 
+    return PAN_MOD_OPTIMAL;

@@ -42,10 +42,10 @@ Rebase validation: historical results retain their original scope; hardware not 
  1 file changed, 6 insertions(+)
 
 diff --git a/src/panfrost/vulkan/panvk_physical_device.c b/src/panfrost/vulkan/panvk_physical_device.c
-index b7a061a67f65d4302f8cbbeafba7a30dde5a5830..1052fa89c9a4c572f7826b3d0824ebf852db08a3 100644
+index 5b356a0f4291c48736544311e8893bf95bfe43e2..3bb70517b2b4000345662c6a1a1f2f87dd81d58b 100644
 --- a/src/panfrost/vulkan/panvk_physical_device.c
 +++ b/src/panfrost/vulkan/panvk_physical_device.c
-@@ -692,6 +692,7 @@
+@@ -692,6 +692,7 @@ kbase_cpu_sync_signal(UNUSED struct vk_device *device, struct vk_sync *sync,
  {
     struct kbase_cpu_sync *ks = container_of(sync, struct kbase_cpu_sync, sync);
     mtx_lock(&ks->mutex);
@@ -53,7 +53,7 @@ index b7a061a67f65d4302f8cbbeafba7a30dde5a5830..1052fa89c9a4c572f7826b3d0824ebf8
     ks->state = KBASE_CPU_SYNC_SIGNALED;
     ks->result = VK_SUCCESS;
     ks->pending_data = NULL;
-@@ -707,6 +708,7 @@
+@@ -707,6 +708,7 @@ kbase_cpu_sync_reset(UNUSED struct vk_device *device, struct vk_sync *sync)
     struct kbase_cpu_sync *ks = container_of(sync, struct kbase_cpu_sync, sync);
     mtx_lock(&ks->mutex);
     assert(ks->state != KBASE_CPU_SYNC_WAITING);
@@ -61,7 +61,7 @@ index b7a061a67f65d4302f8cbbeafba7a30dde5a5830..1052fa89c9a4c572f7826b3d0824ebf8
     ks->state = KBASE_CPU_SYNC_RESET;
     ks->result = VK_SUCCESS;
     ks->pending_data = NULL;
-@@ -738,6 +740,7 @@
+@@ -738,6 +740,7 @@ panvk_kbase_sync_set_pending(
      * (e.g. a reused WSI semaphore that was CPU-waited) is legal.  Only an
      * in-progress wait on the old payload would be a genuine bug. */
     assert(ks->state != KBASE_CPU_SYNC_WAITING);
@@ -69,8 +69,8 @@ index b7a061a67f65d4302f8cbbeafba7a30dde5a5830..1052fa89c9a4c572f7826b3d0824ebf8
     ks->pending_data = data;
     ks->pending_wait = wait;
     memcpy(ks->targets, targets, sizeof(ks->targets));
-@@ -865,12 +868,14 @@
-
+@@ -865,12 +868,14 @@ kbase_cpu_sync_wait_one(struct vk_device *device, struct kbase_cpu_sync *ks,
+ 
           mtx_lock(&ks->mutex);
           if (result == VK_SUCCESS) {
 +            kbase_sync_file_waiter_free(ks);
@@ -84,11 +84,13 @@ index b7a061a67f65d4302f8cbbeafba7a30dde5a5830..1052fa89c9a4c572f7826b3d0824ebf8
              ks->state = KBASE_CPU_SYNC_FAILED;
              ks->result = result;
           }
-@@ -958,6 +963,7 @@
+@@ -958,6 +963,7 @@ kbase_cpu_sync_move(UNUSED struct vk_device *device, struct vk_sync *dst,
     assert(ks_src->state != KBASE_CPU_SYNC_WAITING);
     assert(ks_dst->state != KBASE_CPU_SYNC_WAITING);
-
+ 
 +   kbase_sync_file_waiter_free(ks_dst);
     ks_dst->state = ks_src->state;
     ks_dst->result = ks_src->result;
     ks_dst->pending_data = ks_src->pending_data;
+-- 
+2.51.0

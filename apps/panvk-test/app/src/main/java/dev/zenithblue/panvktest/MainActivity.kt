@@ -156,7 +156,8 @@ class MainActivity : ComponentActivity() {
         TestCase("d3d_fl", isDraw = false),
         TestCase("vkd3d_heap", isDraw = false),
         TestCase("vkd3d_timeline", isDraw = false),
-        TestCase("swapchain_lifecycle", isDraw = true)
+        TestCase("swapchain_lifecycle", isDraw = true),
+        TestCase("swapchain_present_wait", isDraw = true)
     )
 
     // Sparse-on-kbase S0 probe (tests/kbase-probe/sparse_kbase.c): own /dev/mali0 context, no GPU jobs. Not a suite
@@ -991,7 +992,8 @@ class MainActivity : ComponentActivity() {
 
 
     private suspend fun executeTest(test: TestCase): TestResult = withContext(Dispatchers.IO) {
-        if (test.name == "swapchain_lifecycle") return@withContext executeSwapchainTest()
+        if (test.name == "swapchain_lifecycle" || test.name == "swapchain_present_wait")
+            return@withContext executeSwapchainTest(test.name == "swapchain_present_wait")
         val t0 = System.currentTimeMillis()
         val logFile = createLogFile(test.name)
         val libPath = File(applicationInfo.nativeLibraryDir, "libt_${test.name}.so").absolutePath
@@ -1069,11 +1071,12 @@ class MainActivity : ComponentActivity() {
         )
     }
 
-    private suspend fun executeSwapchainTest(): TestResult = withContext(Dispatchers.IO) {
+    private suspend fun executeSwapchainTest(presentWaitMode: Boolean = false): TestResult = withContext(Dispatchers.IO) {
+        val testName = if (presentWaitMode) "swapchain_present_wait" else "swapchain_lifecycle"
         val t0 = System.currentTimeMillis()
         if (hungSwapThread?.isAlive == true) {
             return@withContext TestResult(
-                name = "swapchain_lifecycle",
+                name = testName,
                 status = "FAIL",
                 durationMs = System.currentTimeMillis() - t0,
                 lastLines = listOf("FAIL previous swapchain run still hung")
@@ -1082,7 +1085,7 @@ class MainActivity : ComponentActivity() {
 
         // Show the card (creates the SurfaceView), wait for surfaceCreated, then let the expand animation settle.
         withContext(Dispatchers.Main) { selectedTabState.intValue = 2 }  // Tests tab hosts the SurfaceView card
-        surfaceTestState.value = "swapchain_lifecycle"
+        surfaceTestState.value = testName
         val surfaceWaitEnd = System.currentTimeMillis() + 20_000L
         var surface = swapSurface
         while (surface == null && System.currentTimeMillis() < surfaceWaitEnd) {
@@ -1092,7 +1095,7 @@ class MainActivity : ComponentActivity() {
         if (surface == null) {
             surfaceTestState.value = null
             return@withContext TestResult(
-                name = "swapchain_lifecycle",
+                name = testName,
                 status = "SKIP",
                 durationMs = System.currentTimeMillis() - t0,
                 lastLines = listOf("SKIP no surface: the live surface was not created in 20s (app in background, screen off or another tab open). Keep the app in front and rerun.")
@@ -1101,7 +1104,7 @@ class MainActivity : ComponentActivity() {
         Thread.sleep(400)
         val boundSurface = swapSurface ?: surface
 
-        val logFile = createLogFile("swapchain_lifecycle")
+        val logFile = createLogFile(testName)
         val holder = object {
             @Volatile var result: String? = null
         }
@@ -1109,7 +1112,8 @@ class MainActivity : ComponentActivity() {
             holder.result = Native.swapchainTest(
                 getDriverPath(driverTypeState.value),
                 boundSurface,
-                logFile.absolutePath
+                logFile.absolutePath,
+                presentWaitMode
             )
         }, "swapchain-test")
         thread.isDaemon = true
@@ -1139,6 +1143,7 @@ class MainActivity : ComponentActivity() {
 
         val result = holder.result ?: ""
         var hasFail = false
+        var skipped = false
         var surfaceLost = false // -ENODEV: the Android surface was destroyed mid-test (app backgrounded)
         var fps: String? = null
         var resized: String? = null
@@ -1149,6 +1154,7 @@ class MainActivity : ComponentActivity() {
         val last40 = ArrayDeque<String>(40)
         if (logFile.exists()) scanLog(logFile) { line ->
             if (line.trimStart().startsWith("FAIL")) hasFail = true
+            if (line.trimStart().startsWith("SKIP")) skipped = true
             if (line.contains("ANativeWindow_getWidth res=-19")) surfaceLost = true
             if (fps == null) fps = fpsRegex.find(line)?.groupValues?.get(1)
             if (resized == null) resized = resizedRegex.find(line)?.groupValues?.get(1)
@@ -1158,7 +1164,8 @@ class MainActivity : ComponentActivity() {
             if (last40.size == 40) last40.removeFirst()
             last40.addLast(line)
         }
-        val status = if (hangPhase == null && result == "exit:0" && !hasFail) "PASS"
+        val status = if (hangPhase == null && result == "exit:0" && !hasFail && skipped) "SKIP"
+            else if (hangPhase == null && result == "exit:0" && !hasFail) "PASS"
             else if (surfaceLost && hangPhase == null) "SKIP" else "FAIL"
         val extra = (if (hangPhase != null) "hang in $hangPhase | " else "") +
             (if (status == "SKIP") "SKIP surface lost mid-test (app backgrounded?) | " else "") +
@@ -1166,7 +1173,7 @@ class MainActivity : ComponentActivity() {
 
         refreshLogsList()
         TestResult(
-            name = "swapchain_lifecycle",
+            name = testName,
             status = status,
             fps = fps,
             durationMs = System.currentTimeMillis() - t0,

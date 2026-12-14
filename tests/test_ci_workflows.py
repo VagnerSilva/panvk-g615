@@ -92,6 +92,33 @@ class WorkflowTests(unittest.TestCase):
         uploads = [step for step in steps if step.get("uses", "").startswith("actions/upload-artifact@")]
         self.assertTrue(any("g615-dev-" in step["with"]["name"] for step in uploads))
 
+    def test_android_ndk_setup_exports_linux_revision_only_after_fetch_succeeds(self):
+        steps = self.workflow("build.yml")["jobs"]["build"]["steps"]
+        command = next(step["run"] for step in steps
+                       if step.get("name") == "Prepare Android NDK")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "scripts").mkdir()
+            script = root / "scripts/fetch-ndk.sh"
+            script.write_text('#!/bin/sh\nexit "$FETCH_STATUS"\n')
+            script.chmod(0o755)
+            environment_file = root / "github-env"
+            for status in ("0", "47"):
+                with self.subTest(fetch_status=status):
+                    environment_file.unlink(missing_ok=True)
+                    result = subprocess.run(
+                        ["bash", "-e", "-o", "pipefail", "-c", command],
+                        cwd=root, env=dict(os.environ, FETCH_STATUS=status,
+                                           GITHUB_ENV=str(environment_file)),
+                        text=True, capture_output=True,
+                    )
+                    self.assertEqual(result.returncode, int(status), result.stderr)
+                    if status == "0":
+                        self.assertEqual(environment_file.read_text(),
+                                         f"ANDROID_NDK_ROOT={root.resolve()}/work/ndk/31.0.16996043\n")
+                    else:
+                        self.assertFalse(environment_file.exists())
+
     def test_release_is_manual_downloads_selected_run_and_validates_before_publish(self):
         workflow = self.workflow("release.yml")
         self.assertEqual(set(workflow["on"]), {"workflow_dispatch"})

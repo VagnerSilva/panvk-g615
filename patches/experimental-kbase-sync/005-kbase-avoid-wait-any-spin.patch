@@ -13,7 +13,7 @@ Rebase target: 651a12d357cefc7ee30f53f6bed0422d51202040
 Rebase validation: historical results retain their original scope; hardware not revalidated.
 
 diff --git a/src/panfrost/vulkan/panvk_physical_device.c b/src/panfrost/vulkan/panvk_physical_device.c
-index 1052fa89c9a4c572f7826b3d0824ebf852db08a3..f6e333ff0b56169e694528bd01d965aabdd1d41d 100644
+index 3bb70517b2b4000345662c6a1a1f2f87dd81d58b..d653a89e19259c51967a5819d8256435338436b5 100644
 --- a/src/panfrost/vulkan/panvk_physical_device.c
 +++ b/src/panfrost/vulkan/panvk_physical_device.c
 @@ -19,6 +19,7 @@
@@ -24,12 +24,15 @@ index 1052fa89c9a4c572f7826b3d0824ebf852db08a3..f6e333ff0b56169e694528bd01d965aa
  #include <unistd.h>
  #include "util/timespec.h"
  #endif
-@@ -930,3 +931,4 @@ kbase_cpu_sync_wait_many(struct vk_device *device,
+@@ -927,6 +928,7 @@ kbase_cpu_sync_wait_many(struct vk_device *device,
+       return VK_SUCCESS;
+    }
+ 
 +   uint64_t sleep_ns = 50000ULL;
     while (true) {
        for (uint32_t i = 0; i < wait_count; i++) {
           struct kbase_cpu_sync *ks =
-@@ -937,8 +939,17 @@ kbase_cpu_sync_wait_many(struct vk_device *device,
+@@ -937,9 +939,18 @@ kbase_cpu_sync_wait_many(struct vk_device *device,
           if (result != VK_TIMEOUT)
              return result;
        }
@@ -49,3 +52,6 @@ index 1052fa89c9a4c572f7826b3d0824ebf852db08a3..f6e333ff0b56169e694528bd01d965aa
 +      sleep_ns = MIN2(sleep_ns * 2, 1000000ULL);
     }
  }
+ 
+-- 
+2.51.0

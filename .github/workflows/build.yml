@@ -30,8 +30,10 @@ jobs:
           PANVK_MESA_SOURCE: work/mesa
         run: |
           python3 -m unittest discover -s tests -p 'test_g615_*.py'
+          python3 -m unittest discover -s tests -p 'test_android_afbc_body_align.py'
           python3 -m unittest discover -s tests -p 'test_ci_*.py'
           python3 -m unittest discover -s tests -p 'test_build_glibc_cross.py'
+          python3 -m unittest discover -s tests/scripts -p 'test_fetch_ndk.py'
           python3 -m unittest discover -s tests -p 'test_package_*.py'
           python3 tests/validate-package-selfcheck.py
           git diff --check
@@ -106,7 +108,7 @@ jobs:
         if: matrix.abi == 'android'
         run: |
           ./scripts/fetch-ndk.sh
-          echo "ANDROID_NDK_ROOT=$PWD/work/ndk/30.0.16248370" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$PWD/work/ndk/31.0.16996043" >> "$GITHUB_ENV"
       - name: Prepare glibc AArch64 dependencies
         if: matrix.abi == 'glibc'
         run: |

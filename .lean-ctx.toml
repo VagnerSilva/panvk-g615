@@ -1,0 +1,60 @@
+# ~/repo/panvk-g615/.lean-ctx.toml
+
+[index]
+ignore = [
+  # Builds e dependências externas
+  "build/**",
+  "build-*/**",
+  "subprojects/**",
+  ".git/**",
+  "dist/**",
+  "graphify-out/**",
+  ".vscode/**",
+
+  # Outros drivers gráficos e frontends legados (não usados pelo PanVK)
+  "work/mesa/src/amd/**",
+  "work/mesa/src/asahi/**",
+  "work/mesa/src/broadcom/**",
+  "work/mesa/src/etnaviv/**",
+  "work/mesa/src/freedreno/**",
+  "work/mesa/src/gallium/**",
+  "work/mesa/src/gfxstream/**",
+  "work/mesa/src/imagination/**",
+  "work/mesa/src/intel/**",
+  "work/mesa/src/kosmickrisp/**",
+  "work/mesa/src/lima/**",
+  "work/mesa/src/mapi/**",
+  "work/mesa/src/mesa/**",
+  "work/mesa/src/microsoft/**",
+  "work/mesa/src/nouveau/**",
+  "work/mesa/src/virtio/**",
+  "work/mesa/src/vmware/**",
+
+  # Outros drivers Vulkan fora do Panfrost
+  "work/mesa/src/vulkan/anti-lag-layer/**",
+  "work/mesa/src/vulkan/device-select-layer/**",
+  "work/mesa/src/vulkan/overlay-layer/**",
+  "work/mesa/src/vulkan/screenshot-layer/**",
+
+  # Compiladores e IRs específicos de outras GPUs
+  "work/mesa/src/compiler/clc/**",
+  "work/mesa/src/compiler/glsl/**",
+  "work/mesa/src/compiler/ptx/**",
+
+  # Documentação e testes de outros drivers
+  "docs/drivers/**",
+]
+
+[shell]
+passthrough = [
+  "adb",
+  "vulkaninfo",
+   "dmesg",
+  "meson",
+  "ninja",
+  "llmv",
+  "podman"
+]
+
+[mcp]
+tool_profile = "lean"

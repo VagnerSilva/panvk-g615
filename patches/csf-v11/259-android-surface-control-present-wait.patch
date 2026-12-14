@@ -1,0 +1,1598 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Copilot <223556219+Copilot@users.noreply.github.com>
+Date: Sun, 6 Dec 2026 23:55:00 -0300
+Subject: [PATCH] panvk: track Android present completion with SurfaceControl
+
+Purpose: Implement Android present-wait using compositor completion callbacks.
+Source/Reference: NDK ASurfaceControl OnComplete API; fauxvktest wsi.present_wait on RING257.
+Tested GPU: NOT EXECUTED; requires Moto G86 SurfaceControl hardware rerun.
+Tested Kbase UAPI: NOT EXECUTED.
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
+Dependencies: csf-v11/258-disable-unimplemented-android-present-wait.patch
+Validation test: tests/test_g615_shared_fixes.py Android SurfaceControl present-wait regression; direct NDK compile of panvk_wsi.c.
+
+Replace the Android ANativeWindow CPU-copy present path with an ASurfaceControl
+transaction. Wait for the Vulkan submission fence (or device idle) before the
+SurfaceFlinger submission, then advance completed IDs from OnComplete through
+an ordered pending-present list. Presentations without an ID consume their
+queue slot without changing the watermark, and completed IDs only increase it.
+This preserves the continuous completion prefix when callbacks arrive out
+of order. Previous buffer release fences are
+waited asynchronously, retrying EINTR, before images become acquirable again, and acquired
+surface controls plus a reference-counted tracker keep late callbacks safe
+after swapchain destruction. Present-wait v1 and v2 are both registered.
+
+The preceding patch 258 remains the safe baseline for series that stop before
+this change. Applying 259 re-enables Android present-wait with completion
+tracking and removes the previous unlock-and-post evidence-as-completion path.
+
+---
+diff --git a/src/panfrost/vulkan/panvk_wsi.c b/src/panfrost/vulkan/panvk_wsi.c
+--- a/src/panfrost/vulkan/panvk_wsi.c
++++ b/src/panfrost/vulkan/panvk_wsi.c
+@@ -63,27 +63,166 @@
+    return debug_get_option_panvk_wsi_sw_defer_reply();
+ }
+
++#ifndef VK_USE_PLATFORM_ANDROID_KHR
++bool
++panvk_wsi_present_wait_available(void)
++{
++   return true;
++}
++#endif
++
+ #ifdef VK_USE_PLATFORM_ANDROID_KHR
+ #include <android/native_window.h>
+ #include <android/hardware_buffer.h>
++#include <android/surface_control.h>
++#include <android/sync.h>
++#include <errno.h>
++#include <pthread.h>
++#include <unistd.h>
+ #include "wsi_common_private.h"
+ #include "panvk_android.h"
+ #include "panvk_device.h"
+ #include "panvk_entrypoints.h"
+ #include "panvk_image.h"
++#include "util/cnd_monotonic.h"
++#include "util/os_time.h"
++#include "util/timespec.h"
++#include "util/u_atomic.h"
+ #include "vk_object.h"
+ #include "vk_android.h"
++
++extern __attribute__((weak)) bool panvk_android_surface_control_stub(void);
++extern __attribute__((weak)) ASurfaceControl *
++ASurfaceControl_createFromWindow(ANativeWindow *parent, const char *debug_name);
++extern __attribute__((weak)) void
++ASurfaceControl_release(ASurfaceControl *surface_control);
++extern __attribute__((weak)) ASurfaceTransaction *
++ASurfaceTransaction_create(void);
++extern __attribute__((weak)) void
++ASurfaceTransaction_delete(ASurfaceTransaction *transaction);
++extern __attribute__((weak)) void
++ASurfaceTransaction_reparent(ASurfaceTransaction *transaction,
++                             ASurfaceControl *surface_control,
++                             ASurfaceControl *new_parent);
++extern __attribute__((weak)) void
++ASurfaceTransaction_setBuffer(ASurfaceTransaction *transaction,
++                              ASurfaceControl *surface_control,
++                              AHardwareBuffer *buffer, int acquire_fence_fd);
++extern __attribute__((weak)) void
++ASurfaceTransaction_setOnComplete(
++   ASurfaceTransaction *transaction, void *context,
++   ASurfaceTransaction_OnComplete func);
++extern __attribute__((weak)) void
++ASurfaceTransaction_apply(ASurfaceTransaction *transaction);
++extern __attribute__((weak)) int
++ASurfaceTransactionStats_getPreviousReleaseFenceFd(
++   ASurfaceTransactionStats *stats, ASurfaceControl *surface_control);
++
++bool
++panvk_wsi_present_wait_available(void)
++{
++   return (!panvk_android_surface_control_stub ||
++           !panvk_android_surface_control_stub()) &&
++          ASurfaceControl_createFromWindow &&
++          ASurfaceControl_release &&
++          ASurfaceTransaction_create &&
++          ASurfaceTransaction_delete &&
++          ASurfaceTransaction_reparent &&
++          ASurfaceTransaction_setBuffer &&
++          ASurfaceTransaction_setOnComplete &&
++          ASurfaceTransaction_apply &&
++          ASurfaceTransactionStats_getPreviousReleaseFenceFd;
++}
+
+ struct panvk_android_swapchain_image {
+    struct wsi_image base;
+    AHardwareBuffer *ahb;
+ };
+
++enum panvk_android_image_state {
++   PANVK_ANDROID_IMAGE_AVAILABLE,
++   PANVK_ANDROID_IMAGE_ACQUIRED,
++   PANVK_ANDROID_IMAGE_COMPOSITOR,
++};
++
++enum panvk_android_surface_job_type {
++   PANVK_ANDROID_SURFACE_JOB_PRESENT,
++   PANVK_ANDROID_SURFACE_JOB_DESTROY,
++};
++
++struct panvk_android_surface_job {
++   struct panvk_android_surface_job *next;
++   enum panvk_android_surface_job_type type;
++   struct panvk_android_present_context *context;
++   AHardwareBuffer *buffer;
++   uint32_t image_index;
++   bool applied;
++   VkResult result;
++   int refcount;
++   enum {
++      PANVK_ANDROID_JOB_QUEUED,
++      PANVK_ANDROID_JOB_PROCESSING,
++      PANVK_ANDROID_JOB_DONE,
++   } state;
++   bool producer_abandoned;
++};
++
++struct panvk_android_present_tracker {
++   mtx_t mutex;
++   struct u_cnd_monotonic cond;
++   ASurfaceControl *surface_control;
++   uint64_t completed_present_id;
++   bool has_completed_present;
++   enum panvk_android_image_state image_state[4];
++   VkResult error;
++   struct panvk_android_present_context *pending_head;
++   struct panvk_android_present_context *pending_tail;
++   uint32_t pending_contexts;
++   uint32_t release_waiters;
++   uint32_t active_operations;
++   bool destroying;
++   bool drain_failed;
++   bool tombstoned;
++   pthread_t worker_thread;
++   pthread_attr_t worker_attr;
++   bool worker_started;
++   bool worker_stopping;
++   struct panvk_android_surface_job *job_head;
++   struct panvk_android_surface_job *job_tail;
++   AHardwareBuffer *owned_ahbs[4];
++   uint32_t owned_ahb_count;
++   struct panvk_android_release_fence_context *retained_releases;
++   struct panvk_android_present_context *teardown_context;
++
++   int refcount;
++};
++
++struct panvk_android_present_context {
++   struct panvk_android_present_tracker *tracker;
++   struct panvk_android_present_context *next;
++   AHardwareBuffer *released_ahb;
++   uint64_t present_id;
++   uint32_t released_image_index;
++   bool complete;
++   bool embedded;
++};
++
++struct panvk_android_release_fence_context {
++   struct panvk_android_release_fence_context *next;
++   struct panvk_android_present_tracker *tracker;
++   AHardwareBuffer *released_ahb;
++   uint32_t image_index;
++   int fence_fd;
++};
++
+ struct panvk_android_swapchain {
+    struct wsi_swapchain base;
+    ANativeWindow *window;
++   ASurfaceControl *surface_control;
++   mtx_t submit_mutex;
+    uint32_t next_image;
+-   uint64_t completed_present_id;
++   uint32_t displayed_image_index;
++   struct panvk_android_present_tracker *present_tracker;
+    struct panvk_android_swapchain_image images[4];
+ };
+
+@@ -236,16 +375,122 @@
+ }
+
+ static VkResult
++panvk_android_operation_begin(struct panvk_android_present_tracker *tracker)
++{
++   mtx_lock(&tracker->mutex);
++   if (tracker->destroying) {
++      mtx_unlock(&tracker->mutex);
++      return VK_ERROR_OUT_OF_DATE_KHR;
++   }
++   if (tracker->error != VK_SUCCESS) {
++      VkResult result = tracker->error;
++      mtx_unlock(&tracker->mutex);
++      return result;
++   }
++   tracker->active_operations++;
++   mtx_unlock(&tracker->mutex);
++   return VK_SUCCESS;
++}
++
++static void
++panvk_android_operation_end(struct panvk_android_present_tracker *tracker)
++{
++   mtx_lock(&tracker->mutex);
++   assert(tracker->active_operations > 0);
++   tracker->active_operations--;
++   u_cnd_monotonic_broadcast(&tracker->cond);
++   mtx_unlock(&tracker->mutex);
++}
++
++static void
++panvk_android_tracker_tombstone(struct panvk_android_present_tracker *tracker)
++{
++   mtx_lock(&tracker->mutex);
++   if (!tracker->tombstoned) {
++      tracker->tombstoned = true;
++      p_atomic_inc(&tracker->refcount);
++   }
++   mtx_unlock(&tracker->mutex);
++}
++
++static VkResult
+ panvk_android_swapchain_acquire_next_image(
+    struct wsi_swapchain *swapchain,
+    const VkAcquireNextImageInfoKHR *info,
+    uint32_t *image_index)
+ {
+    struct panvk_android_swapchain *chain = (struct panvk_android_swapchain *)swapchain;
+-    uint32_t idx = chain->next_image;
+-    chain->next_image = (chain->next_image + 1) % chain->base.image_count;
+-    *image_index = idx;
+-    return VK_SUCCESS;
++   struct panvk_android_present_tracker *tracker = chain->present_tracker;
++   struct timespec deadline = {0};
++   const bool has_deadline = info->timeout != UINT64_MAX;
++   VK_FROM_HANDLE(vk_device, dev, swapchain->device);
++   VkResult operation_result =
++      panvk_android_operation_begin(tracker);
++   if (operation_result != VK_SUCCESS)
++      return operation_result;
++
++   if (has_deadline) {
++      const uint64_t now = os_time_get_nano();
++      const uint64_t absolute_timeout =
++         info->timeout > UINT64_MAX - now ? UINT64_MAX : now + info->timeout;
++      timespec_from_nsec(&deadline, absolute_timeout);
++   }
++
++   mtx_lock(&tracker->mutex);
++   while (true) {
++      if (tracker->destroying) {
++         mtx_unlock(&tracker->mutex);
++         panvk_android_operation_end(tracker);
++         return VK_ERROR_OUT_OF_DATE_KHR;
++      }
++      if (tracker->error != VK_SUCCESS) {
++         const VkResult result = tracker->error;
++         mtx_unlock(&tracker->mutex);
++         panvk_android_operation_end(tracker);
++         return result;
++      }
++
++      for (uint32_t offset = 0; offset < chain->base.image_count; offset++) {
++         const uint32_t index =
++            (chain->next_image + offset) % chain->base.image_count;
++         if (tracker->image_state[index] != PANVK_ANDROID_IMAGE_AVAILABLE)
++            continue;
++
++         tracker->image_state[index] = PANVK_ANDROID_IMAGE_ACQUIRED;
++         chain->next_image = (index + 1) % chain->base.image_count;
++         *image_index = index;
++         mtx_unlock(&tracker->mutex);
++         panvk_android_operation_end(tracker);
++         return VK_SUCCESS;
++      }
++
++      if (info->timeout == 0) {
++         mtx_unlock(&tracker->mutex);
++         panvk_android_operation_end(tracker);
++         return VK_NOT_READY;
++      }
++
++      if (!has_deadline) {
++         int ret = u_cnd_monotonic_wait(&tracker->cond, &tracker->mutex);
++         if (ret == thrd_success)
++            continue;
++      } else {
++         int ret = u_cnd_monotonic_timedwait(&tracker->cond, &tracker->mutex,
++                                              &deadline);
++         if (ret == thrd_success)
++            continue;
++         if (ret == thrd_timedout) {
++            mtx_unlock(&tracker->mutex);
++            panvk_android_operation_end(tracker);
++            return VK_TIMEOUT;
++         }
++      }
++
++      mtx_unlock(&tracker->mutex);
++      panvk_android_operation_end(tracker);
++      return vk_errorf(dev, VK_ERROR_UNKNOWN,
++                       "Android acquire condition wait failed");
++   }
+ }
+
+ static VkResult
+@@ -253,14 +498,466 @@
+                                        uint32_t count,
+                                        const uint32_t *indices)
+ {
++   struct panvk_android_swapchain *chain =
++      (struct panvk_android_swapchain *)swapchain;
++   struct panvk_android_present_tracker *tracker = chain->present_tracker;
++   VkResult operation_result =
++      panvk_android_operation_begin(tracker);
++   if (operation_result != VK_SUCCESS)
++      return operation_result;
++
++   bool seen[4] = {0};
+    for (uint32_t i = 0; i < count; i++) {
+       if (indices[i] >= swapchain->image_count)
++      {
++         panvk_android_operation_end(tracker);
+          return VK_ERROR_OUT_OF_DATE_KHR;
+-
++      }
++      if (seen[indices[i]])
++      {
++         panvk_android_operation_end(tracker);
++         return VK_ERROR_OUT_OF_DATE_KHR;
++      }
++      seen[indices[i]] = true;
++   }
++
++   mtx_lock(&tracker->mutex);
++   for (uint32_t i = 0; i < count; i++) {
++      if (tracker->image_state[indices[i]] != PANVK_ANDROID_IMAGE_ACQUIRED) {
++         mtx_unlock(&tracker->mutex);
++         panvk_android_operation_end(tracker);
++         return VK_ERROR_OUT_OF_DATE_KHR;
++      }
++   }
++   for (uint32_t i = 0; i < count; i++) {
++      tracker->image_state[indices[i]] = PANVK_ANDROID_IMAGE_AVAILABLE;
+       swapchain->get_wsi_image(swapchain, indices[i])->acquired = false;
+    }
++   u_cnd_monotonic_broadcast(&tracker->cond);
++   mtx_unlock(&tracker->mutex);
++   panvk_android_operation_end(tracker);
+
+    return VK_SUCCESS;
++}
++
++static void
++panvk_android_present_tracker_unref(struct panvk_android_present_tracker *tracker)
++{
++   if (!tracker || !p_atomic_dec_zero(&tracker->refcount))
++      return;
++
++   for (uint32_t i = 0; i < tracker->owned_ahb_count; i++)
++      if (tracker->owned_ahbs[i])
++         AHardwareBuffer_release(tracker->owned_ahbs[i]);
++   while (tracker->retained_releases) {
++      struct panvk_android_release_fence_context *retained =
++         tracker->retained_releases;
++      tracker->retained_releases = retained->next;
++      if (retained->fence_fd >= 0) {
++         close(retained->fence_fd);
++         retained->fence_fd = -1;
++      }
++      if (retained->released_ahb)
++         AHardwareBuffer_release(retained->released_ahb);
++      free(retained);
++   }
++   if (tracker->teardown_context &&
++       tracker->teardown_context->released_ahb)
++      AHardwareBuffer_release(tracker->teardown_context->released_ahb);
++   free(tracker->teardown_context);
++   if (tracker->surface_control)
++      ASurfaceControl_release(tracker->surface_control);
++   u_cnd_monotonic_destroy(&tracker->cond);
++   mtx_destroy(&tracker->mutex);
++   free(tracker);
++}
++
++static struct panvk_android_present_tracker *
++panvk_android_present_tracker_create(uint32_t image_count)
++{
++   struct panvk_android_present_tracker *tracker = calloc(1, sizeof(*tracker));
++   if (!tracker)
++      return NULL;
++
++   if (mtx_init(&tracker->mutex, mtx_plain) != thrd_success) {
++      free(tracker);
++      return NULL;
++   }
++
++   if (u_cnd_monotonic_init(&tracker->cond) != thrd_success) {
++      mtx_destroy(&tracker->mutex);
++      free(tracker);
++      return NULL;
++   }
++
++   p_atomic_set(&tracker->refcount, 1);
++   tracker->teardown_context = calloc(1, sizeof(*tracker->teardown_context));
++   if (!tracker->teardown_context) {
++      u_cnd_monotonic_destroy(&tracker->cond);
++      mtx_destroy(&tracker->mutex);
++      free(tracker);
++      return NULL;
++   }
++   for (uint32_t i = 0; i < image_count; i++)
++      tracker->image_state[i] = PANVK_ANDROID_IMAGE_AVAILABLE;
++   return tracker;
++}
++
++static bool
++panvk_android_complete_release(int fence_fd, uint32_t image_index,
++                               AHardwareBuffer *released_ahb,
++                               struct panvk_android_present_tracker *tracker)
++{
++   bool released = true;
++   while (sync_wait(fence_fd, -1) != 0) {
++      if (errno == EINTR)
++         continue;
++      mtx_lock(&tracker->mutex);
++      tracker->error = VK_ERROR_DEVICE_LOST;
++      u_cnd_monotonic_broadcast(&tracker->cond);
++      mtx_unlock(&tracker->mutex);
++      released = false;
++      break;
++   }
++   close(fence_fd);
++
++   mtx_lock(&tracker->mutex);
++   if (released && tracker->error == VK_SUCCESS)
++      tracker->image_state[image_index] = PANVK_ANDROID_IMAGE_AVAILABLE;
++   if (released && released_ahb)
++      AHardwareBuffer_release(released_ahb);
++   u_cnd_monotonic_broadcast(&tracker->cond);
++   mtx_unlock(&tracker->mutex);
++   return released;
++}
++
++static void *
++panvk_android_release_fence_thread(void *data)
++{
++   struct panvk_android_release_fence_context *context = data;
++   bool released = panvk_android_complete_release(
++      context->fence_fd, context->image_index,
++      context->released_ahb, context->tracker);
++   context->fence_fd = -1;
++   mtx_lock(&context->tracker->mutex);
++   if (!released) {
++      context->next = context->tracker->retained_releases;
++      context->tracker->retained_releases = context;
++   }
++   context->tracker->release_waiters--;
++   u_cnd_monotonic_broadcast(&context->tracker->cond);
++   mtx_unlock(&context->tracker->mutex);
++   panvk_android_present_tracker_unref(context->tracker);
++   if (released)
++      free(context);
++   return NULL;
++}
++
++static void
++panvk_android_remove_pending_context(
++   struct panvk_android_present_context *context,
++   bool transaction_applied)
++{
++   struct panvk_android_present_tracker *tracker = context->tracker;
++
++   mtx_lock(&tracker->mutex);
++   struct panvk_android_present_context **link = &tracker->pending_head;
++   struct panvk_android_present_context *previous = NULL;
++   while (*link && *link != context) {
++      previous = *link;
++      link = &(*link)->next;
++   }
++   if (*link == context) {
++      *link = context->next;
++      if (tracker->pending_tail == context)
++         tracker->pending_tail = previous;
++      tracker->pending_contexts--;
++   }
++   if (!tracker->pending_head)
++      tracker->pending_tail = NULL;
++
++   if (!transaction_applied && context->released_ahb) {
++      AHardwareBuffer_release(context->released_ahb);
++      context->released_ahb = NULL;
++   }
++
++   tracker->error = VK_ERROR_DEVICE_LOST;
++   u_cnd_monotonic_broadcast(&tracker->cond);
++   mtx_unlock(&tracker->mutex);
++   panvk_android_present_tracker_unref(tracker);
++
++   if (!context->embedded)
++      free(context);
++}
++
++static void
++panvk_android_present_complete(void *data,
++                               ASurfaceTransactionStats *stats)
++{
++   struct panvk_android_present_context *context = data;
++   struct panvk_android_present_tracker *tracker = context->tracker;
++   int release_fence_fd = -1;
++   bool release_wait_started = false;
++   bool release_fence_thread_failed = false;
++
++   if (context->released_image_index != UINT32_MAX)
++      release_fence_fd =
++         ASurfaceTransactionStats_getPreviousReleaseFenceFd(
++            stats, tracker->surface_control);
++   if (release_fence_fd >= 0) {
++      struct panvk_android_release_fence_context *release_context =
++         malloc(sizeof(*release_context));
++      if (release_context) {
++         release_context->tracker = tracker;
++         release_context->released_ahb = context->released_ahb;
++         release_context->image_index = context->released_image_index;
++         release_context->fence_fd = release_fence_fd;
++         release_context->next = NULL;
++         p_atomic_inc(&tracker->refcount);
++         pthread_t thread;
++         pthread_attr_t attr;
++         int pthread_result = -1;
++         bool attr_initialized = false;
++         mtx_lock(&tracker->mutex);
++         tracker->release_waiters++;
++         mtx_unlock(&tracker->mutex);
++         pthread_result = pthread_attr_init(&attr);
++         attr_initialized = pthread_result == 0;
++         if (pthread_result == 0)
++            pthread_result =
++               pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
++         if (pthread_result == 0)
++            pthread_result = pthread_create(
++               &thread, &attr, panvk_android_release_fence_thread,
++               release_context);
++         if (attr_initialized)
++            pthread_attr_destroy(&attr);
++         if (pthread_result == 0) {
++            release_wait_started = true;
++            context->released_ahb = NULL;
++         } else {
++            close(release_context->fence_fd);
++            release_context->fence_fd = -1;
++            release_fence_fd = -1;
++            release_fence_thread_failed = true;
++            mtx_lock(&tracker->mutex);
++            tracker->release_waiters--;
++            u_cnd_monotonic_broadcast(&tracker->cond);
++            mtx_unlock(&tracker->mutex);
++            mtx_lock(&tracker->mutex);
++            release_context->next = tracker->retained_releases;
++            tracker->retained_releases = release_context;
++            tracker->error = VK_ERROR_DEVICE_LOST;
++            mtx_unlock(&tracker->mutex);
++            panvk_android_present_tracker_unref(tracker);
++            context->released_ahb = NULL;
++         }
++      }
++   }
++
++   mtx_lock(&tracker->mutex);
++   if (release_fence_fd >= 0 && !release_wait_started) {
++      tracker->error = VK_ERROR_DEVICE_LOST;
++      if (release_fence_fd >= 0)
++         close(release_fence_fd);
++      if (context->released_ahb) {
++         AHardwareBuffer_release(context->released_ahb);
++         context->released_ahb = NULL;
++      }
++   } else if (!release_fence_thread_failed &&
++              context->released_image_index != UINT32_MAX &&
++              release_fence_fd == -1) {
++      if (tracker->error == VK_SUCCESS)
++         tracker->image_state[context->released_image_index] =
++            PANVK_ANDROID_IMAGE_AVAILABLE;
++      if (context->released_ahb)
++         AHardwareBuffer_release(context->released_ahb);
++      context->released_ahb = NULL;
++      context->released_ahb = NULL;
++   }
++
++   context->complete = true;
++   while (tracker->pending_head && tracker->pending_head->complete) {
++      struct panvk_android_present_context *complete = tracker->pending_head;
++      tracker->pending_head = complete->next;
++      if (!tracker->pending_head)
++         tracker->pending_tail = NULL;
++      if (complete->present_id &&
++          (!tracker->has_completed_present ||
++           complete->present_id > tracker->completed_present_id)) {
++         tracker->completed_present_id = complete->present_id;
++         tracker->has_completed_present = true;
++      }
++      if (!complete->embedded)
++         free(complete);
++      tracker->pending_contexts--;
++   }
++   u_cnd_monotonic_broadcast(&tracker->cond);
++   mtx_unlock(&tracker->mutex);
++
++   panvk_android_present_tracker_unref(tracker);
++}
++
++static void *
++panvk_android_surface_worker(void *data)
++{
++   struct panvk_android_present_tracker *tracker = data;
++
++   while (true) {
++      struct panvk_android_surface_job *job = NULL;
++      mtx_lock(&tracker->mutex);
++      while (!tracker->job_head && !tracker->worker_stopping)
++         u_cnd_monotonic_wait(&tracker->cond, &tracker->mutex);
++      job = tracker->job_head;
++      if (job) {
++         tracker->job_head = job->next;
++         if (!tracker->job_head)
++            tracker->job_tail = NULL;
++         job->state = PANVK_ANDROID_JOB_PROCESSING;
++      }
++      if (!job && tracker->worker_stopping) {
++         mtx_unlock(&tracker->mutex);
++         break;
++      }
++      mtx_unlock(&tracker->mutex);
++
++      ASurfaceTransaction *transaction =
++         ASurfaceTransaction_create();
++      if (!transaction) {
++         job->result = VK_ERROR_OUT_OF_HOST_MEMORY;
++      } else if (job->type == PANVK_ANDROID_SURFACE_JOB_PRESENT) {
++         ASurfaceTransaction_setBuffer(
++            transaction, tracker->surface_control, job->buffer, -1);
++         ASurfaceTransaction_setOnComplete(
++            transaction, job->context, panvk_android_present_complete);
++         ASurfaceTransaction_apply(transaction);
++         job->result = VK_SUCCESS;
++      } else {
++         ASurfaceTransaction_reparent(
++            transaction, tracker->surface_control, NULL);
++         ASurfaceTransaction_setOnComplete(
++            transaction, job->context, panvk_android_present_complete);
++         ASurfaceTransaction_apply(transaction);
++         job->result = VK_SUCCESS;
++      }
++      if (transaction)
++         ASurfaceTransaction_delete(transaction);
++
++      bool reconcile_abandoned_failure = false;
++      mtx_lock(&tracker->mutex);
++      if (job->type == PANVK_ANDROID_SURFACE_JOB_DESTROY)
++         tracker->worker_stopping = true;
++      if (job->result != VK_SUCCESS && job->producer_abandoned) {
++         reconcile_abandoned_failure = true;
++      } else if (job->result != VK_SUCCESS) {
++         tracker->error = VK_ERROR_DEVICE_LOST;
++      }
++      job->applied = true;
++      job->state = PANVK_ANDROID_JOB_DONE;
++      u_cnd_monotonic_broadcast(&tracker->cond);
++      mtx_unlock(&tracker->mutex);
++      if (reconcile_abandoned_failure)
++         panvk_android_remove_pending_context(job->context, false);
++      if (p_atomic_dec_zero(&job->refcount))
++         free(job);
++   }
++
++   panvk_android_present_tracker_unref(tracker);
++   return NULL;
++}
++
++static VkResult
++panvk_android_enqueue_surface_job(
++   struct panvk_android_present_tracker *tracker,
++   enum panvk_android_surface_job_type type,
++   struct panvk_android_present_context *context,
++   AHardwareBuffer *buffer,
++   uint32_t image_index,
++   bool *applied_out,
++   uint64_t timeout)
++{
++   struct timespec deadline = {0};
++   const bool has_deadline = timeout != UINT64_MAX;
++   if (has_deadline)
++      timespec_from_nsec(
++         &deadline, os_time_get_absolute_timeout(timeout));
++
++   *applied_out = true;
++   struct panvk_android_surface_job *job = calloc(1, sizeof(*job));
++   if (!job)
++      return VK_ERROR_OUT_OF_HOST_MEMORY;
++   p_atomic_set(&job->refcount, 2);
++   job->type = type;
++   job->context = context;
++   job->buffer = buffer;
++   job->image_index = image_index;
++   job->state = PANVK_ANDROID_JOB_QUEUED;
++
++   mtx_lock(&tracker->mutex);
++   if (!tracker->worker_started || tracker->worker_stopping ||
++       (tracker->destroying && type == PANVK_ANDROID_SURFACE_JOB_PRESENT)) {
++      mtx_unlock(&tracker->mutex);
++      free(job);
++      return VK_ERROR_OUT_OF_DATE_KHR;
++   }
++
++   job->next = NULL;
++   if (tracker->job_tail)
++      tracker->job_tail->next = job;
++   else
++      tracker->job_head = job;
++   tracker->job_tail = job;
++   *applied_out = false;
++   u_cnd_monotonic_broadcast(&tracker->cond);
++   while (!job->applied) {
++      int ret = has_deadline
++         ? u_cnd_monotonic_timedwait(
++              &tracker->cond, &tracker->mutex, &deadline)
++         : u_cnd_monotonic_wait(&tracker->cond, &tracker->mutex);
++      if (ret != thrd_success) {
++         if (job->state == PANVK_ANDROID_JOB_QUEUED) {
++            struct panvk_android_surface_job **link = &tracker->job_head;
++            struct panvk_android_surface_job *previous = NULL;
++            while (*link && *link != job) {
++               previous = *link;
++               link = &(*link)->next;
++            }
++            if (*link == job) {
++               *link = job->next;
++               if (tracker->job_tail == job)
++                  tracker->job_tail = previous;
++               job->applied = true;
++               job->state = PANVK_ANDROID_JOB_DONE;
++               job->result = VK_ERROR_DEVICE_LOST;
++               if (job->type == PANVK_ANDROID_SURFACE_JOB_DESTROY)
++                  tracker->worker_stopping = true;
++               u_cnd_monotonic_broadcast(&tracker->cond);
++               if (p_atomic_dec_zero(&job->refcount)) {
++                  mtx_unlock(&tracker->mutex);
++                  free(job);
++                  return VK_ERROR_DEVICE_LOST;
++               }
++            }
++         } else {
++            job->producer_abandoned = true;
++            tracker->error = VK_ERROR_DEVICE_LOST;
++            *applied_out = true;
++            u_cnd_monotonic_broadcast(&tracker->cond);
++            mtx_unlock(&tracker->mutex);
++            if (p_atomic_dec_zero(&job->refcount))
++               free(job);
++            return VK_SUCCESS;
++         }
++         u_cnd_monotonic_broadcast(&tracker->cond);
++         break;
++      }
++   }
++   VkResult result = job->result;
++   *applied_out = true;
++   mtx_unlock(&tracker->mutex);
++   if (p_atomic_dec_zero(&job->refcount))
++      free(job);
++   return result;
+ }
+
+ static VkResult
+@@ -270,17 +967,74 @@
+ {
+    struct panvk_android_swapchain *chain =
+       (struct panvk_android_swapchain *)swapchain;
+-
+-   return present_id <= chain->completed_present_id ? VK_SUCCESS : VK_TIMEOUT;
+-}
+-
+-DEBUG_GET_ONCE_BOOL_OPTION(panvk_android_present_fence,
+-                           "PANVK_ANDROID_PRESENT_FENCE", true);
+-
+-static bool
+-panvk_android_present_fence_enabled(void)
+-{
+-   return debug_get_option_panvk_android_present_fence();
++   struct panvk_android_present_tracker *tracker = chain->present_tracker;
++   VK_FROM_HANDLE(vk_device, dev, swapchain->device);
++   struct timespec deadline = {0};
++   const bool has_deadline = timeout != UINT64_MAX;
++   if (has_deadline) {
++      const uint64_t now = os_time_get_nano();
++      const uint64_t absolute_timeout =
++         timeout > UINT64_MAX - now ? UINT64_MAX : now + timeout;
++      timespec_from_nsec(&deadline, absolute_timeout);
++   }
++
++   mtx_lock(&tracker->mutex);
++   if (tracker->has_completed_present &&
++       present_id <= tracker->completed_present_id) {
++      mtx_unlock(&tracker->mutex);
++      return VK_SUCCESS;
++   }
++   if (tracker->destroying) {
++      mtx_unlock(&tracker->mutex);
++      return VK_ERROR_OUT_OF_DATE_KHR;
++   }
++   if (tracker->error != VK_SUCCESS) {
++      VkResult result = tracker->error;
++      mtx_unlock(&tracker->mutex);
++      return result;
++   }
++   tracker->active_operations++;
++   VkResult operation_result = VK_SUCCESS;
++   while (!tracker->has_completed_present ||
++          present_id > tracker->completed_present_id) {
++      if (tracker->destroying) {
++         mtx_unlock(&tracker->mutex);
++         panvk_android_operation_end(tracker);
++         return VK_ERROR_OUT_OF_DATE_KHR;
++      }
++      if (tracker->error != VK_SUCCESS) {
++         const VkResult result = tracker->error;
++         mtx_unlock(&tracker->mutex);
++         panvk_android_operation_end(tracker);
++         return result;
++      }
++
++      if (!has_deadline) {
++         int ret = u_cnd_monotonic_wait(&tracker->cond, &tracker->mutex);
++         if (ret == thrd_success)
++            continue;
++      } else {
++         int ret = u_cnd_monotonic_timedwait(&tracker->cond, &tracker->mutex,
++                                               &deadline);
++         if (ret == thrd_success)
++            continue;
++         if (ret == thrd_timedout) {
++            mtx_unlock(&tracker->mutex);
++            panvk_android_operation_end(tracker);
++            return VK_TIMEOUT;
++         }
++      }
++
++      mtx_unlock(&tracker->mutex);
++      operation_result = vk_errorf(
++         dev, VK_ERROR_UNKNOWN, "Android present condition wait failed");
++      panvk_android_operation_end(tracker);
++      return operation_result;
++   }
++   mtx_unlock(&tracker->mutex);
++   panvk_android_operation_end(tracker);
++
++   return VK_SUCCESS;
+ }
+
+ static VkResult
+@@ -293,40 +1047,196 @@
+    struct panvk_android_swapchain *chain = (struct panvk_android_swapchain *)swapchain;
+    if (image_index >= chain->base.image_count)
+       return VK_ERROR_OUT_OF_DATE_KHR;
++   VkResult operation_result =
++      panvk_android_operation_begin(chain->present_tracker);
++   if (operation_result != VK_SUCCESS)
++      return operation_result;
+
+    VK_FROM_HANDLE(vk_device, dev, swapchain->device);
+-   if (panvk_android_present_fence_enabled() && swapchain->fences &&
+-       swapchain->fences[image_index] != VK_NULL_HANDLE) {
+-      dev->dispatch_table.WaitForFences(swapchain->device, 1,
+-                                        &swapchain->fences[image_index],
+-                                        VK_TRUE, UINT64_MAX);
++   if (!swapchain->fences ||
++       swapchain->fences[image_index] == VK_NULL_HANDLE) {
++      mesa_logw_once("PanVK: Android present image fence unavailable; "
++                     "using exceptional DeviceWaitIdle fallback");
++      VkResult result = dev->dispatch_table.DeviceWaitIdle(swapchain->device);
++      if (result != VK_SUCCESS) {
++         mtx_lock(&chain->present_tracker->mutex);
++         chain->present_tracker->error = result;
++         u_cnd_monotonic_broadcast(&chain->present_tracker->cond);
++         mtx_unlock(&chain->present_tracker->mutex);
++         panvk_android_operation_end(chain->present_tracker);
++         return result;
++      }
+    } else {
+-      dev->dispatch_table.DeviceWaitIdle(swapchain->device);
+-   }
+-
+-   if (chain->window && chain->images[image_index].ahb) {
++      VkResult fence_result =
++         dev->dispatch_table.WaitForFences(swapchain->device, 1,
++                                           &swapchain->fences[image_index],
++                                           VK_TRUE, UINT64_MAX);
++      if (fence_result != VK_SUCCESS) {
++         mtx_lock(&chain->present_tracker->mutex);
++         chain->present_tracker->error = fence_result;
++         u_cnd_monotonic_broadcast(&chain->present_tracker->cond);
++         mtx_unlock(&chain->present_tracker->mutex);
++         panvk_android_operation_end(chain->present_tracker);
++         return fence_result;
++      }
++   }
++
++   if (!panvk_wsi_present_wait_available()) {
+       ANativeWindow_Buffer win_buf;
+-      if (ANativeWindow_lock(chain->window, &win_buf, NULL) == 0) {
++      VkResult result = VK_SUCCESS;
++      if (ANativeWindow_lock(chain->window, &win_buf, NULL) != 0) {
++         result = VK_ERROR_SURFACE_LOST_KHR;
++      } else {
+          void *ahb_data = NULL;
+          AHardwareBuffer_Desc desc;
+          AHardwareBuffer_describe(chain->images[image_index].ahb, &desc);
+-         if (AHardwareBuffer_lock(chain->images[image_index].ahb,
+-                                  AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN, -1, NULL, &ahb_data) == 0) {
+-            uint32_t copy_h = win_buf.height < (int)desc.height ? (uint32_t)win_buf.height : desc.height;
+-            uint32_t copy_w = win_buf.width < (int)desc.width ? (uint32_t)win_buf.width : desc.width;
++         if (AHardwareBuffer_lock(
++                chain->images[image_index].ahb,
++                AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN, -1, NULL,
++                &ahb_data) == 0) {
++            uint32_t copy_h =
++               MIN2((uint32_t)win_buf.height, desc.height);
++            uint32_t copy_w =
++               MIN2((uint32_t)win_buf.width, desc.width);
+             for (uint32_t y = 0; y < copy_h; y++) {
+                memcpy((char *)win_buf.bits + y * win_buf.stride * 4,
+                       (char *)ahb_data + y * desc.stride * 4,
+                       copy_w * 4);
+             }
+             AHardwareBuffer_unlock(chain->images[image_index].ahb, NULL);
++         } else {
++            result = VK_ERROR_SURFACE_LOST_KHR;
+          }
+-         ANativeWindow_unlockAndPost(chain->window);
+-      }
+-   }
+-
+-   chain->completed_present_id = MAX2(chain->completed_present_id, present_id);
+-
++         if (ANativeWindow_unlockAndPost(chain->window) != 0)
++            result = VK_ERROR_SURFACE_LOST_KHR;
++      }
++
++      mtx_lock(&chain->present_tracker->mutex);
++      chain->present_tracker->image_state[image_index] =
++         result == VK_SUCCESS ? PANVK_ANDROID_IMAGE_AVAILABLE
++                              : PANVK_ANDROID_IMAGE_COMPOSITOR;
++      if (result != VK_SUCCESS)
++         chain->present_tracker->error = result;
++      u_cnd_monotonic_broadcast(&chain->present_tracker->cond);
++      mtx_unlock(&chain->present_tracker->mutex);
++      panvk_android_operation_end(chain->present_tracker);
++      return result;
++   }
++
++   mtx_lock(&chain->present_tracker->mutex);
++   if (chain->present_tracker->destroying ||
++       chain->present_tracker->error != VK_SUCCESS ||
++       chain->present_tracker->image_state[image_index] !=
++          PANVK_ANDROID_IMAGE_ACQUIRED) {
++      VkResult result = chain->present_tracker->destroying
++         ? VK_ERROR_OUT_OF_DATE_KHR : chain->present_tracker->error;
++      if (result == VK_SUCCESS)
++         result = VK_ERROR_OUT_OF_DATE_KHR;
++      mtx_unlock(&chain->present_tracker->mutex);
++      panvk_android_operation_end(chain->present_tracker);
++      return result;
++   }
++   mtx_unlock(&chain->present_tracker->mutex);
++
++   struct panvk_android_present_context *context = malloc(sizeof(*context));
++   if (!context) {
++      swapchain->get_wsi_image(swapchain, image_index)->acquired = false;
++      mtx_lock(&chain->present_tracker->mutex);
++      chain->present_tracker->image_state[image_index] =
++         PANVK_ANDROID_IMAGE_AVAILABLE;
++      u_cnd_monotonic_broadcast(&chain->present_tracker->cond);
++      mtx_unlock(&chain->present_tracker->mutex);
++      panvk_android_operation_end(chain->present_tracker);
++      return VK_ERROR_OUT_OF_HOST_MEMORY;
++   }
++
++   mtx_lock(&chain->submit_mutex);
++   mtx_lock(&chain->present_tracker->mutex);
++   if (chain->present_tracker->destroying ||
++       chain->present_tracker->error != VK_SUCCESS ||
++       chain->present_tracker->image_state[image_index] !=
++          PANVK_ANDROID_IMAGE_ACQUIRED) {
++      VkResult result = chain->present_tracker->destroying
++         ? VK_ERROR_OUT_OF_DATE_KHR : chain->present_tracker->error;
++      if (result == VK_SUCCESS)
++         result = VK_ERROR_OUT_OF_DATE_KHR;
++      mtx_unlock(&chain->present_tracker->mutex);
++      mtx_unlock(&chain->submit_mutex);
++      free(context);
++      panvk_android_operation_end(chain->present_tracker);
++      return result;
++   }
++   mtx_unlock(&chain->present_tracker->mutex);
++   context->tracker = chain->present_tracker;
++   context->present_id = present_id;
++   context->released_image_index = chain->displayed_image_index;
++   context->released_ahb = NULL;
++   context->embedded = false;
++   if (context->released_image_index != UINT32_MAX) {
++      context->released_ahb =
++         chain->images[context->released_image_index].ahb;
++      AHardwareBuffer_acquire(context->released_ahb);
++   }
++   context->next = NULL;
++   context->complete = false;
++   chain->displayed_image_index = image_index;
++   p_atomic_inc(&context->tracker->refcount);
++
++   mtx_lock(&context->tracker->mutex);
++   context->tracker->pending_contexts++;
++   context->tracker->image_state[image_index] =
++      PANVK_ANDROID_IMAGE_COMPOSITOR;
++   if (context->tracker->pending_tail)
++      context->tracker->pending_tail->next = context;
++   else
++      context->tracker->pending_head = context;
++   context->tracker->pending_tail = context;
++   mtx_unlock(&context->tracker->mutex);
++
++   bool job_applied;
++   VkResult result =
++      panvk_android_enqueue_surface_job(
++         chain->present_tracker, PANVK_ANDROID_SURFACE_JOB_PRESENT,
++         context, chain->images[image_index].ahb, image_index, &job_applied,
++         UINT64_MAX);
++   if (result != VK_SUCCESS && job_applied) {
++      mtx_lock(&context->tracker->mutex);
++      struct panvk_android_present_context **link =
++         &context->tracker->pending_head;
++      struct panvk_android_present_context *previous = NULL;
++      while (*link && *link != context) {
++         previous = *link;
++         link = &(*link)->next;
++      }
++      if (*link == context) {
++         *link = context->next;
++         if (context->tracker->pending_tail == context)
++            context->tracker->pending_tail = previous;
++         context->tracker->pending_contexts--;
++      }
++      if (context->tracker->pending_head == NULL)
++         context->tracker->pending_tail = NULL;
++      if (context->released_ahb)
++         AHardwareBuffer_release(context->released_ahb);
++      context->tracker->image_state[image_index] =
++         PANVK_ANDROID_IMAGE_AVAILABLE;
++      swapchain->get_wsi_image(swapchain, image_index)->acquired = false;
++      context->complete = true;
++      chain->displayed_image_index = context->released_image_index;
++      mtx_unlock(&context->tracker->mutex);
++      panvk_android_present_tracker_unref(context->tracker);
++      free(context);
++      mtx_unlock(&chain->submit_mutex);
++      panvk_android_operation_end(chain->present_tracker);
++      return result;
++   }
++   if (result != VK_SUCCESS) {
++      mtx_unlock(&chain->submit_mutex);
++      panvk_android_operation_end(chain->present_tracker);
++      return result;
++   }
++   mtx_unlock(&chain->submit_mutex);
++   panvk_android_operation_end(chain->present_tracker);
+    return VK_SUCCESS;
+ }
+
+@@ -337,19 +1247,172 @@
+ {
+    struct panvk_android_swapchain *chain = (struct panvk_android_swapchain *)swapchain;
+    VK_FROM_HANDLE(vk_device, dev, swapchain->device);
++   struct panvk_android_present_tracker *tracker = chain->present_tracker;
++
++   if (!tracker) {
++      vk_android_set_owned_ahb(NULL);
++      for (uint32_t i = 0; i < chain->base.image_count; i++) {
++         if (chain->images[i].base.image != VK_NULL_HANDLE)
++            dev->dispatch_table.DestroyImage(
++               swapchain->device, chain->images[i].base.image, pAllocator);
++         if (chain->images[i].base.memory != VK_NULL_HANDLE)
++            dev->dispatch_table.FreeMemory(
++               swapchain->device, chain->images[i].base.memory, pAllocator);
++         if (chain->images[i].ahb)
++            AHardwareBuffer_release(chain->images[i].ahb);
++      }
++      wsi_swapchain_finish(&chain->base);
++      mtx_destroy(&chain->submit_mutex);
++      vk_free2(&dev->alloc, pAllocator, chain);
++      return VK_SUCCESS;
++   }
++
++   mtx_lock(&chain->submit_mutex);
++   mtx_lock(&tracker->mutex);
++   tracker->destroying = true;
++   u_cnd_monotonic_broadcast(&tracker->cond);
++   mtx_unlock(&tracker->mutex);
++   mtx_unlock(&chain->submit_mutex);
++
++   struct timespec active_deadline;
++   timespec_from_nsec(
++      &active_deadline,
++      os_time_get_absolute_timeout(2ull * 1000000000ull));
++   mtx_lock(&tracker->mutex);
++   while (tracker->active_operations) {
++      int ret = u_cnd_monotonic_timedwait(
++         &tracker->cond, &tracker->mutex, &active_deadline);
++      if (ret == thrd_timedout || ret != thrd_success) {
++         tracker->drain_failed = true;
++         tracker->error = VK_ERROR_DEVICE_LOST;
++         mtx_unlock(&tracker->mutex);
++         panvk_android_tracker_tombstone(tracker);
++         mesa_loge("PanVK: Android swapchain destruction timed out waiting "
++                   "for active operations; retaining the swapchain.");
++         return VK_SUCCESS;
++      }
++   }
++   mtx_unlock(&tracker->mutex);
++
++   if (!tracker->worker_started) {
++      vk_android_set_owned_ahb(NULL);
++      for (uint32_t i = 0; i < chain->base.image_count; i++) {
++         if (chain->images[i].base.image != VK_NULL_HANDLE)
++            dev->dispatch_table.DestroyImage(
++               swapchain->device, chain->images[i].base.image, pAllocator);
++         if (chain->images[i].base.memory != VK_NULL_HANDLE)
++            dev->dispatch_table.FreeMemory(
++               swapchain->device, chain->images[i].base.memory, pAllocator);
++         if (chain->images[i].ahb)
++            AHardwareBuffer_release(chain->images[i].ahb);
++      }
++      wsi_swapchain_finish(&chain->base);
++      panvk_android_present_tracker_unref(tracker);
++      mtx_destroy(&chain->submit_mutex);
++      vk_free2(&dev->alloc, pAllocator, chain);
++      return VK_SUCCESS;
++   }
++
++   mtx_lock(&chain->submit_mutex);
++   if (chain->surface_control) {
++      struct panvk_android_present_context *context =
++         tracker->teardown_context;
++      context->tracker = tracker;
++      context->embedded = true;
++      context->present_id = 0;
++      context->released_image_index = chain->displayed_image_index;
++      context->released_ahb = NULL;
++      if (context->released_image_index != UINT32_MAX) {
++         context->released_ahb =
++            chain->images[context->released_image_index].ahb;
++         AHardwareBuffer_acquire(context->released_ahb);
++      }
++      p_atomic_inc(&tracker->refcount);
++      mtx_lock(&tracker->mutex);
++      tracker->pending_contexts++;
++      if (tracker->pending_tail)
++         tracker->pending_tail->next = context;
++      else
++         tracker->pending_head = context;
++      tracker->pending_tail = context;
++      mtx_unlock(&tracker->mutex);
++      bool job_applied;
++      VkResult teardown_result = panvk_android_enqueue_surface_job(
++         tracker, PANVK_ANDROID_SURFACE_JOB_DESTROY,
++         context, NULL, context->released_image_index, &job_applied,
++         2ull * 1000000000ull);
++      if (teardown_result != VK_SUCCESS && job_applied) {
++         mtx_lock(&tracker->mutex);
++         tracker->error = VK_ERROR_DEVICE_LOST;
++         struct panvk_android_present_context **link =
++            &tracker->pending_head;
++         struct panvk_android_present_context *previous = NULL;
++         while (*link && *link != context) {
++            previous = *link;
++            link = &(*link)->next;
++         }
++         if (*link == context) {
++            *link = context->next;
++            if (tracker->pending_tail == context)
++               tracker->pending_tail = previous;
++            tracker->pending_contexts--;
++         }
++         if (!tracker->pending_head)
++            tracker->pending_tail = NULL;
++         if (context->released_ahb) {
++            AHardwareBuffer_release(context->released_ahb);
++            context->released_ahb = NULL;
++         }
++         u_cnd_monotonic_broadcast(&tracker->cond);
++         mtx_unlock(&tracker->mutex);
++         panvk_android_present_tracker_unref(tracker);
++      }
++   }
++   mtx_unlock(&chain->submit_mutex);
++
++   if (tracker) {
++      struct timespec deadline;
++      timespec_from_nsec(&deadline,
++                         os_time_get_absolute_timeout(2ull * 1000000000ull));
++      mtx_lock(&tracker->mutex);
++      while (tracker->pending_contexts || tracker->release_waiters) {
++         int ret = u_cnd_monotonic_timedwait(
++            &tracker->cond, &tracker->mutex, &deadline);
++         if (ret == thrd_timedout || ret != thrd_success) {
++            tracker->drain_failed = true;
++            tracker->error = VK_ERROR_DEVICE_LOST;
++            break;
++         }
++      }
++      mtx_unlock(&tracker->mutex);
++
++      if (tracker->drain_failed || tracker->error != VK_SUCCESS) {
++         panvk_android_tracker_tombstone(tracker);
++         mesa_loge("PanVK: Android swapchain destruction could not confirm "
++                   "all compositor releases; retaining AHardwareBuffers in "
++                   "the final tracker tombstone.");
++      }
++   }
+
+    vk_android_set_owned_ahb(NULL);
++   tracker->owned_ahb_count = chain->base.image_count;
++   for (uint32_t i = 0; i < tracker->owned_ahb_count; i++) {
++      tracker->owned_ahbs[i] = chain->images[i].ahb;
++      chain->images[i].ahb = NULL;
++   }
+    for (uint32_t i = 0; i < chain->base.image_count; i++) {
+       if (chain->images[i].base.image != VK_NULL_HANDLE)
+-         dev->dispatch_table.DestroyImage(swapchain->device, chain->images[i].base.image, pAllocator);
++         dev->dispatch_table.DestroyImage(
++            swapchain->device, chain->images[i].base.image, pAllocator);
+       if (chain->images[i].base.memory != VK_NULL_HANDLE)
+-         dev->dispatch_table.FreeMemory(swapchain->device, chain->images[i].base.memory, pAllocator);
+-      if (chain->images[i].ahb)
+-         AHardwareBuffer_release(chain->images[i].ahb);
++         dev->dispatch_table.FreeMemory(
++            swapchain->device, chain->images[i].base.memory, pAllocator);
+    }
+
+    wsi_swapchain_finish(&chain->base);
++   mtx_destroy(&chain->submit_mutex);
+    vk_free2(&dev->alloc, pAllocator, chain);
++   panvk_android_present_tracker_unref(tracker);
+    return VK_SUCCESS;
+ }
+
+@@ -364,14 +1427,35 @@
+ {
+     VK_FROM_HANDLE(vk_device, dev, device);
+     VkResult result;
++
++   if (pCreateInfo->oldSwapchain != VK_NULL_HANDLE) {
++      struct panvk_android_swapchain *old_chain =
++         (struct panvk_android_swapchain *)
++            wsi_swapchain_from_handle(pCreateInfo->oldSwapchain);
++      if (old_chain->present_tracker) {
++         mtx_lock(&old_chain->present_tracker->mutex);
++         old_chain->present_tracker->destroying = true;
++         u_cnd_monotonic_broadcast(&old_chain->present_tracker->cond);
++         mtx_unlock(&old_chain->present_tracker->mutex);
++      }
++   }
++
++    if (pCreateInfo->minImageCount >
++        ARRAY_SIZE(((struct panvk_android_swapchain *)NULL)->images))
++       return VK_ERROR_INITIALIZATION_FAILED;
++
+     uint32_t num_images = pCreateInfo->minImageCount < 2 ? 2 : pCreateInfo->minImageCount;
+-    if (num_images > 4) num_images = 4;
+
+     struct panvk_android_swapchain *chain = vk_zalloc2(
+        &dev->alloc, pAllocator, sizeof(*chain), 8,
+        VK_SYSTEM_ALLOCATION_SCOPE_OBJECT);
+     if (!chain)
+        return VK_ERROR_OUT_OF_HOST_MEMORY;
++
++    if (mtx_init(&chain->submit_mutex, mtx_plain) != thrd_success) {
++       vk_free2(&dev->alloc, pAllocator, chain);
++       return VK_ERROR_INITIALIZATION_FAILED;
++    }
+
+     vk_object_base_init(dev, &chain->base.base, VK_OBJECT_TYPE_SWAPCHAIN_KHR);
+     chain->base.wsi = wsi_device;
+@@ -382,18 +1466,56 @@
+     chain->base.get_wsi_image = panvk_android_swapchain_get_wsi_image;
+    chain->base.acquire_next_image = panvk_android_swapchain_acquire_next_image;
+    chain->base.queue_present = panvk_android_swapchain_queue_present;
++   chain->base.wait_for_present = panvk_android_swapchain_wait_for_present2;
+    chain->base.wait_for_present2 = panvk_android_swapchain_wait_for_present2;
+    chain->base.release_images = panvk_android_swapchain_release_images;
+    chain->base.image_count = num_images;
+    chain->next_image = 0;
++   chain->displayed_image_index = UINT32_MAX;
+
+    VkIcdSurfaceAndroid *android_surface = (VkIcdSurfaceAndroid *)surface;
+    chain->window = android_surface->window;
+-   if (chain->window) {
+-      ANativeWindow_setBuffersGeometry(chain->window,
+-                                       pCreateInfo->imageExtent.width,
+-                                       pCreateInfo->imageExtent.height,
+-                                       WINDOW_FORMAT_RGBA_8888);
++   if (!chain->window) {
++      panvk_android_swapchain_destroy(&chain->base, pAllocator);
++      return VK_ERROR_SURFACE_LOST_KHR;
++   }
++
++   chain->present_tracker = panvk_android_present_tracker_create(num_images);
++   if (!chain->present_tracker) {
++      panvk_android_swapchain_destroy(&chain->base, pAllocator);
++      return VK_ERROR_OUT_OF_HOST_MEMORY;
++   }
++
++   if (panvk_wsi_present_wait_available()) {
++      chain->surface_control =
++         ASurfaceControl_createFromWindow(chain->window, "PanVK swapchain");
++      if (!chain->surface_control) {
++         panvk_android_swapchain_destroy(&chain->base, pAllocator);
++         return VK_ERROR_INITIALIZATION_FAILED;
++      }
++      chain->present_tracker->surface_control = chain->surface_control;
++      int pthread_result = pthread_attr_init(
++         &chain->present_tracker->worker_attr);
++      bool worker_attr_initialized = pthread_result == 0;
++      if (pthread_result == 0)
++         pthread_result = pthread_attr_setdetachstate(
++            &chain->present_tracker->worker_attr, PTHREAD_CREATE_DETACHED);
++      if (pthread_result == 0) {
++         p_atomic_inc(&chain->present_tracker->refcount);
++         pthread_result = pthread_create(
++            &chain->present_tracker->worker_thread,
++            &chain->present_tracker->worker_attr,
++            panvk_android_surface_worker, chain->present_tracker);
++         chain->present_tracker->worker_started = pthread_result == 0;
++         if (pthread_result != 0)
++            panvk_android_present_tracker_unref(chain->present_tracker);
++      }
++      if (worker_attr_initialized)
++         pthread_attr_destroy(&chain->present_tracker->worker_attr);
++      if (pthread_result != 0) {
++         panvk_android_swapchain_destroy(&chain->base, pAllocator);
++         return VK_ERROR_INITIALIZATION_FAILED;
++      }
+    }
+
+    for (uint32_t i = 0; i < num_images; i++) {
+@@ -404,6 +1526,7 @@
+          .format = AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM,
+          .usage = AHARDWAREBUFFER_USAGE_GPU_COLOR_OUTPUT |
+                   AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE |
++                  AHARDWAREBUFFER_USAGE_COMPOSER_OVERLAY |
+                   AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN,
+       };
+       if (AHardwareBuffer_allocate(&desc, &chain->images[i].ahb) != 0 || !chain->images[i].ahb) {
+diff --git a/src/panfrost/vulkan/panvk_wsi.h b/src/panfrost/vulkan/panvk_wsi.h
+--- a/src/panfrost/vulkan/panvk_wsi.h
++++ b/src/panfrost/vulkan/panvk_wsi.h
+@@ -6,11 +6,13 @@
+ #ifndef PANVK_WSI_H
+ #define PANVK_WSI_H
+
++#include <stdbool.h>
+ #include <vulkan/vulkan_core.h>
+
+ struct panvk_physical_device;
+
+ VkResult panvk_wsi_init(struct panvk_physical_device *physical_device);
+ void panvk_wsi_finish(struct panvk_physical_device *physical_device);
++bool panvk_wsi_present_wait_available(void);
+
+ #endif
+diff --git a/src/panfrost/vulkan/panvk_vX_physical_device.c b/src/panfrost/vulkan/panvk_vX_physical_device.c
+--- a/src/panfrost/vulkan/panvk_vX_physical_device.c
++++ b/src/panfrost/vulkan/panvk_vX_physical_device.c
+@@ -129,10 +129,8 @@
+       .KHR_incremental_present = true,
+       .KHR_present_id = true,
+       .KHR_present_id2 = true,
+-#ifndef VK_USE_PLATFORM_ANDROID_KHR
+-      .KHR_present_wait = true,
+-      .KHR_present_wait2 = true,
+-#endif
++      .KHR_present_wait = panvk_wsi_present_wait_available(),
++      .KHR_present_wait2 = panvk_wsi_present_wait_available(),
+       .KHR_swapchain = true,
+       .KHR_swapchain_mutable_format = true,
+       .KHR_swapchain_maintenance1 = true,
+@@ -785,14 +783,10 @@
+       .presentId2 = true,
+
+       /* VK_KHR_present_wait */
+-#ifndef VK_USE_PLATFORM_ANDROID_KHR
+-      .presentWait = true,
+-#endif
++      .presentWait = panvk_wsi_present_wait_available(),
+
+       /* VK_KHR_present_wait2 */
+-#ifndef VK_USE_PLATFORM_ANDROID_KHR
+-      .presentWait2 = true,
+-#endif
++      .presentWait2 = panvk_wsi_present_wait_available(),
+ #endif
+
+       /* VK_EXT_device_address_binding_report */
+diff --git a/src/panfrost/vulkan/meson.build b/src/panfrost/vulkan/meson.build
+--- a/src/panfrost/vulkan/meson.build
++++ b/src/panfrost/vulkan/meson.build
+@@ -205,6 +205,24 @@
+
+ if with_platform_android
+   libpanvk_files += files('panvk_android.c')
++  panvk_deps += dep_android
++  if not with_android_stub
++    panvk_deps += cc.find_library('android', required : true)
++  endif
++endif
++
++panvk_link_args = [
++  vulkan_icd_link_args,
++  ld_args_bsymbolic,
++  ld_args_gc_sections,
++  ld_args_build_id,
++]
++if with_platform_android
++  panvk_link_args += [
++    '-Wl,--no-as-needed',
++    '-l:libandroid.so',
++    '-Wl,--as-needed',
++  ]
+ endif
+
+ libvulkan_panfrost = shared_library(
+@@ -239,7 +257,7 @@
+     idep_mesautil,
+   ],
+   c_args : [no_override_init_args, panvk_flags, soong_compat_c_args],
+-  link_args : [vulkan_icd_link_args, ld_args_bsymbolic, ld_args_gc_sections, ld_args_build_id],
++  link_args : panvk_link_args,
+   link_depends: vulkan_icd_link_depends,
+   gnu_symbol_visibility : 'hidden',
+   install : true,
+diff --git a/src/android_stub/meson.build b/src/android_stub/meson.build
+--- a/src/android_stub/meson.build
++++ b/src/android_stub/meson.build
+@@ -1,6 +1,6 @@
+ if with_android_stub
+   stub_libs = []
+-  lib_names = ['log', 'nativewindow', 'sync']
++  lib_names = ['android', 'log', 'nativewindow', 'sync']
+
+   if with_libbacktrace
+     lib_names += ['backtrace']
+diff --git a/include/android_stub/android/surface_control.h b/include/android_stub/android/surface_control.h
+new file mode 100644
+--- /dev/null
++++ b/include/android_stub/android/surface_control.h
+@@ -0,0 +1,40 @@
++#ifndef ANDROID_SURFACE_CONTROL_H
++#define ANDROID_SURFACE_CONTROL_H
++
++#include <android/hardware_buffer.h>
++#include <android/native_window.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++typedef struct ASurfaceControl ASurfaceControl;
++typedef struct ASurfaceTransaction ASurfaceTransaction;
++typedef struct ASurfaceTransactionStats ASurfaceTransactionStats;
++
++typedef void (*ASurfaceTransaction_OnComplete)(
++   void *context, ASurfaceTransactionStats *stats);
++
++ASurfaceControl *ASurfaceControl_createFromWindow(ANativeWindow *parent,
++                                                  const char *debug_name);
++void ASurfaceControl_release(ASurfaceControl *surface_control);
++ASurfaceTransaction *ASurfaceTransaction_create(void);
++void ASurfaceTransaction_delete(ASurfaceTransaction *transaction);
++void ASurfaceTransaction_reparent(ASurfaceTransaction *transaction,
++                                  ASurfaceControl *surface_control,
++                                  ASurfaceControl *new_parent);
++void ASurfaceTransaction_setBuffer(ASurfaceTransaction *transaction,
++                                   ASurfaceControl *surface_control,
++                                   AHardwareBuffer *buffer, int acquire_fence_fd);
++void ASurfaceTransaction_setOnComplete(
++   ASurfaceTransaction *transaction, void *context,
++   ASurfaceTransaction_OnComplete func);
++void ASurfaceTransaction_apply(ASurfaceTransaction *transaction);
++int ASurfaceTransactionStats_getPreviousReleaseFenceFd(
++   ASurfaceTransactionStats *stats, ASurfaceControl *surface_control);
++
++#ifdef __cplusplus
++}
++#endif
++
++#endif
+diff --git a/src/android_stub/android_stub.cpp b/src/android_stub/android_stub.cpp
+new file mode 100644
+--- /dev/null
++++ b/src/android_stub/android_stub.cpp
+@@ -0,0 +1,66 @@
++#include <android/surface_control.h>
++
++extern "C" {
++
++bool
++panvk_android_surface_control_stub(void)
++{
++   return true;
++}
++
++ASurfaceControl *
++ASurfaceControl_createFromWindow(ANativeWindow *parent, const char *debug_name)
++{
++   return nullptr;
++}
++
++void
++ASurfaceControl_release(ASurfaceControl *surface_control)
++{
++}
++
++ASurfaceTransaction *
++ASurfaceTransaction_create(void)
++{
++   return nullptr;
++}
++
++void
++ASurfaceTransaction_delete(ASurfaceTransaction *transaction)
++{
++}
++
++void
++ASurfaceTransaction_reparent(ASurfaceTransaction *transaction,
++                             ASurfaceControl *surface_control,
++                             ASurfaceControl *new_parent)
++{
++}
++
++void
++ASurfaceTransaction_setBuffer(ASurfaceTransaction *transaction,
++                              ASurfaceControl *surface_control,
++                              AHardwareBuffer *buffer, int acquire_fence_fd)
++{
++}
++
++void
++ASurfaceTransaction_setOnComplete(
++   ASurfaceTransaction *transaction, void *context,
++   ASurfaceTransaction_OnComplete func)
++{
++}
++
++void
++ASurfaceTransaction_apply(ASurfaceTransaction *transaction)
++{
++}
++
++int
++ASurfaceTransactionStats_getPreviousReleaseFenceFd(
++   ASurfaceTransactionStats *stats, ASurfaceControl *surface_control)
++{
++   return -1;
++}
++
++}
+--
+2.50.1

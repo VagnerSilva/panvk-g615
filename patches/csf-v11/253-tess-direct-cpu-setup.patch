@@ -1,0 +1,158 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Copilot <223556219+Copilot@users.noreply.github.com>
+Date: Sat, 5 Dec 2026 21:08:00 -0300
+Subject: [PATCH] panvk: avoid setup dispatch for direct tess draws
+
+Purpose: Reduce fixed compute submission cost for direct, unconditional tessellation draws whose patches fit in one non-nested chunk.
+Source/Reference: csf-v11/213, 214, 215, 219 on Mesa 651a12d357cefc7ee30f53f6bed0422d51202040; Moto G86 R4 tessellation small-draw investigation.
+Tested GPU: Moto G86 Mali-G615 MC2, Android 17; candidate from the 252 series.
+Tested Kbase UAPI: NOT RECORDED; Kbase CSF was used by the functional and benchmark processes.
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
+Dependencies: csf-v11/001..252
+Validation: R4 candidate Android build; 24/24 tessellation cases; 4/4 conditional-rendering cases; per-submission readback comparison over repeated command-buffer reuse; same-binary PANVK_TESS_CPU_SETUP on/off A/B, identical hashes; L1 91.3-91.8 us/draw on vs 107.8 us/draw off in three alternating runs.
+
+Direct draws already expose their counts and offsets at command recording
+time. When the draw is unconditional, non-nested, has no TCS patch query,
+and fits in one tessellation chunk, initialize the panlib_tess_draw setup
+state in command memory instead of dispatching a one-lane setup/step kernel.
+
+The heap allocator bottom and primitive cursor are execution state, so reset
+them with command-stream stores for reusable command buffers. Zero-work,
+conditional, indirect, TCS-query, nested, multi-chunk and simultaneous-use draws retain the existing
+dynamic setup kernel. PANVK_TESS_CPU_SETUP=0 restores that path.
+
+No feature bits, shaders, synchronization semantics, query accounting or
+Mesa revision are changed.
+
+---
+diff --git a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
+index d619f6facdf8701b2ee7d32ef5483ff4e41ffb1e..8695a25c85e2a9fdcce91c45d592efd56a012eb0 100644
+--- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
+@@ -5707,6 +5707,58 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
+    const uint64_t tcs_stat = panvk_pstats_counter_addr(
+       pstats, VK_QUERY_PIPELINE_STATISTIC_TESSELLATION_CONTROL_SHADER_PATCHES_BIT,
+       true);
++   /* Direct, unconditional draws that fit in one non-nested chunk have all
++    * setup inputs at record time. Avoid a one-lane GPU setup/step dispatch
++    * per draw; zero-work, conditional, indirect, queried, multi-chunk and
++    * simultaneous-use paths retain the dynamic setup kernel.
++    */
++   const bool setup_on_cpu =
++      dev->tess_opt.cpu_setup &&
++      !(cmdbuf->flags & VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT) &&
++      !indirect && !nested &&
++      !cmdbuf->state.cond_render.enabled &&
++      !cmdbuf->state.cond_render.inherited &&
++      direct_patches > 0 &&
++      direct_patches <= max_patches &&
++      draw->instance.count <= PANLIB_CHUNK_MAX_INSTANCES &&
++      !tcs_stat;
++
++   if (setup_on_cpu) {
++      const uint32_t ppi = draw->vertex.count / ps;
++      const uint32_t instances = draw->instance.count;
++      const uint32_t patches = direct_patches;
++
++      t->in_draw[0] = draw->vertex.count;
++      t->in_draw[1] = instances;
++      if (indexed) {
++         t->in_draw[2] = draw->index.offset;
++         t->in_draw[3] = draw->vertex.base;
++         t->in_draw[4] = draw->instance.base;
++      } else {
++         t->in_draw[2] = draw->vertex.base;
++         t->in_draw[3] = draw->instance.base;
++         t->in_draw[4] = 0;
++      }
++      t->patches_per_instance = ppi;
++      t->instances = instances;
++      t->new_chunk = 1;
++      t->chunk_patches = patches;
++      t->prim_base = 0;
++      t->prims_done = 0;
++      t->more = 0;
++      t->vs_draw[0] = draw->vertex.count;
++      t->vs_draw[1] = instances;
++      memcpy(&t->vs_draw[2], &t->in_draw[2], 3 * sizeof(t->vs_draw[2]));
++      t->chunk_vertex = 0;
++      t->chunk_instance = 0;
++      t->tcs_grid[0] = ppi;
++      t->tcs_grid[1] = instances;
++      t->tcs_grid[2] = 1;
++      t->total_patches = patches;
++      t->next_patch = patches;
++      t->p.patches_per_instance = ppi;
++      t->p.nr_patches = patches;
++   }
+
+    /* Compute queue: the draw owns both arenas until the vertex/tiler loop
+     * ends. No CSF_SYNC barrier in the loop: it would bump the compute
+@@ -5748,7 +5800,7 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
+    const uint32_t draw_index =
+       draw->indirect.buffer_dev_addr ? draw->indirect.draw_index : 0;
+
+-   if (!setup_in_step) {
++   if (!setup_on_cpu && !setup_in_step) {
+       panlib_tess_setup(&ctx, panlib_1d(1), PANLIB_BARRIER_NONE, td.gpu, src,
+                         count_buf, draw_index);
+       cs_wait_slots(b, dev->csf.sb.all_iters_mask);
+@@ -5766,7 +5818,7 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
+        * the predicate says not to render. Later iterations already see
+        * total_patches == 0. pass_mem[1] is the once-only flag.
+        */
+-      if (!setup_in_step) {
++      if (!setup_on_cpu && !setup_in_step) {
+          struct cs_index once = gpu_prerast_load_flag(b, pass_mem.gpu + 4);
+          struct cs_index zero = cs_scratch_reg32(b, 2);
+          struct cs_index dst = cs_scratch_reg64(b, 4);
+@@ -5802,7 +5854,21 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
+       }
+
+       /* panlib_* launchers are brace-block macros: no bare if/else. */
+-      if (setup_in_step) {
++      if (setup_on_cpu) {
++         /* The heap and primitive cursor are execution state and must be reset
++          * for reusable command buffers. */
++         struct cs_index zero = cs_scratch_reg32(b, 2);
++         struct cs_index heap = cs_scratch_reg64(b, 4);
++
++         cs_move32_to(b, zero, 0);
++         cs_move64_to(b, heap, td.gpu + offsetof(struct panlib_tess_draw,
++                                                  heap) +
++                                   offsetof(struct poly_heap, bottom));
++         cs_store32(b, zero, heap, 0);
++         cs_move64_to(b, heap, TD(prims_done));
++         cs_store32(b, zero, heap, 0);
++         cs_flush_stores(b);
++      } else if (setup_in_step) {
+          panlib_tess_setup_step(&ctx, panlib_1d(1), PANLIB_BARRIER_NONE,
+                                 td.gpu, tcs_stat, src, count_buf, draw_index,
+                                 pass_mem.gpu);
+diff --git a/src/panfrost/vulkan/panvk_device.h b/src/panfrost/vulkan/panvk_device.h
+index 7a83e7dd4f2bbefebf58c1c6e1902f07ef178ed2..0d6dda3ae099530b2acb9f235bc8d2e196169c93 100644
+--- a/src/panfrost/vulkan/panvk_device.h
++++ b/src/panfrost/vulkan/panvk_device.h
+@@ -162,6 +162,9 @@ struct panvk_device {
+    struct {
+       /* PANVK_TESS_FUSE (default 1): panlib_tess_count_draw(). */
+       bool fuse;
++      /* PANVK_TESS_CPU_SETUP (default 1): record-time setup for direct,
++       * unconditional, single-chunk tessellation draws. */
++      bool cpu_setup;
+       /* PANVK_TESS_FUSE_GEN_MAX (default 64): patches of a direct draw the
+        * fused workgroup also tessellates. */
+       uint32_t fuse_gen_max;
+diff --git a/src/panfrost/vulkan/panvk_vX_device.c b/src/panfrost/vulkan/panvk_vX_device.c
+index 7478ba2f0f48faf8b9f831d754bbb6c6b7f3499b..5f0bf49e372d2cb0f3a8a32ba5e7a32e9b13b799 100644
+--- a/src/panfrost/vulkan/panvk_vX_device.c
++++ b/src/panfrost/vulkan/panvk_vX_device.c
+@@ -793,6 +793,8 @@ panvk_per_arch(create_device)(struct panvk_physical_device *physical_device,
+       device->vk.enabled_features.tessellationShader;
+    simple_mtx_init(&device->gpu_prerast_lock, mtx_plain);
+    device->tess_opt.fuse = debug_get_num_option("PANVK_TESS_FUSE", 1) != 0;
++   device->tess_opt.cpu_setup =
++      debug_get_num_option("PANVK_TESS_CPU_SETUP", 1) != 0;
+    device->tess_opt.fuse_gen_max =
+       debug_get_num_option("PANVK_TESS_FUSE_GEN_MAX", 64);
+    device->tess_opt.setup_in_step =

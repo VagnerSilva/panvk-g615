@@ -16,10 +16,11 @@ diff --git a/src/panfrost/lib/kmod/kbase_kmod.c b/src/panfrost/lib/kmod/kbase_km
 index 052eb9c0196f6085d18f1039c7919b2a986e7c27..388da70258f8212cd6477c5084892f1510f8de71 100644
 --- a/src/panfrost/lib/kmod/kbase_kmod.c
 +++ b/src/panfrost/lib/kmod/kbase_kmod.c
-@@ -2222,36 +2222,101 @@
+@@ -2221,36 +2221,101 @@ kbase_kmod_cs_event_signal(struct pan_kmod_dev *dev)
+    return 0;
  }
-
- static int
+ 
++static int
 +kbase_kmod_emit_mem_sync(struct pan_kmod_dev *dev,
 +                         const struct pan_kmod_deferred_bo_sync *sync)
 +{
@@ -50,7 +51,7 @@ index 052eb9c0196f6085d18f1039c7919b2a986e7c27..388da70258f8212cd6477c5084892f15
 +   return 0;
 +}
 +
-+static int
+ static int
  kbase_kmod_flush_bo_map_syncs(struct pan_kmod_dev *dev)
  {
 -   util_dynarray_foreach(&dev->pending_bo_syncs.array,
@@ -64,6 +65,14 @@ index 052eb9c0196f6085d18f1039c7919b2a986e7c27..388da70258f8212cd6477c5084892f15
 -       * BASE_MEM_COHERENT_SYSTEM) need no MEM_SYNC; the ioctl rejects
 -       * them with EINVAL. */
 -      if (kbase_bo->cpu_gpu_coherent)
+-         continue;
+-
+-      struct kbase_ioctl_mem_sync req = {
+-         .handle = kbase_bo->gpu_va,
+-         .user_addr = (uintptr_t)kbase_bo->cpu_ptr + sync->start,
+-         .size = sync->size,
+-         .type = flush ? BASE_SYNCSET_OP_MSYNC : BASE_SYNCSET_OP_CSYNC,
+-      };
 +#define KBASE_MEM_SYNC_STACK_CAP 64
 +   uint32_t count = util_dynarray_num_elements(&dev->pending_bo_syncs.array,
 +                                               struct pan_kmod_deferred_bo_sync);
@@ -108,19 +117,10 @@ index 052eb9c0196f6085d18f1039c7919b2a986e7c27..388da70258f8212cd6477c5084892f15
 +            uint64_t end = cur_end > next_end ? cur_end : next_end;
 +            cur->start = start;
 +            cur->size = end - start;
--         continue;
 +            continue;
--
--      struct kbase_ioctl_mem_sync req = {
--         .handle = kbase_bo->gpu_va,
--         .user_addr = (uintptr_t)kbase_bo->cpu_ptr + sync->start,
--         .size = sync->size,
--         .type = flush ? BASE_SYNCSET_OP_MSYNC : BASE_SYNCSET_OP_CSYNC,
--      };
--
--      int ret = pan_kmod_ioctl(dev->fd, KBASE_IOCTL_MEM_SYNC, &req);
 +         }
-+
+ 
+-      int ret = pan_kmod_ioctl(dev->fd, KBASE_IOCTL_MEM_SYNC, &req);
 +      }
 +      ops[merged_count++] = *next;
 +   }
@@ -133,13 +133,12 @@ index 052eb9c0196f6085d18f1039c7919b2a986e7c27..388da70258f8212cd6477c5084892f15
 +            free(ops);
           return -1;
        }
--   }
-+   }
+    }
 -
--   return 0;
 +   if (ops != stack_ops)
 +      free(ops);
-+   return 0;
+    return 0;
  }
-
- /* Eviction hints — kbase does not expose a madvise ioctl in the userspace
+ 
+-- 
+2.51.0

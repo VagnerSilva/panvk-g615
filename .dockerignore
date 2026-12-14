@@ -1,0 +1,5 @@
+**
+!Containerfile
+!scripts/
+scripts/**
+!scripts/fetch-ndk.sh

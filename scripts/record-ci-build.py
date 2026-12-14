@@ -39,8 +39,12 @@ def main():
     if args.abi == "android":
         ndk = Path(os.environ["ANDROID_NDK_ROOT"])
         api = int(os.environ["ANDROID_API"])
-        compiler = str(ndk / "toolchains/llvm/prebuilt/linux-x86_64/bin" /
-                       f"aarch64-linux-android{api}-clang")
+        name = f"aarch64-linux-android{api}-clang"
+        matches = list(ndk.glob(f"toolchains/llvm/prebuilt/*/bin/{name}"))
+        matches += list(ndk.glob(f"*/toolchains/llvm/prebuilt/*/bin/{name}"))
+        if not matches:
+            raise SystemExit(f"NDK compiler not found for Android API {api}: {ndk}")
+        compiler = str(matches[0])
     tools = {
         name: command(*cmd) for name, cmd in {
             "compiler": (compiler, "--version"),

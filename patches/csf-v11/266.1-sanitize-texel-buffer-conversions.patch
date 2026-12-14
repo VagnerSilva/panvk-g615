@@ -1,0 +1,131 @@
+From: PanVK Mali-G615 <panvk@localhost>
+Subject: [PATCH] panvk: sanitize texel buffer conversions at common emission
+
+Purpose: Keep private SIGNED and NO_ALPHA flags out of LD_CVT and ST_CVT
+ arguments, including ordinary integer loads and storage texel buffer
+ loads/stores. Preserve RAW and the original word for compatibility decisions.
+Source/Reference: Mesa 651a12d357cefc7ee30f53f6bed0422d51202040;
+ patch 266 metadata-consumer audit and tests/texel-buffer-conversion.c.
+Tested GPU: Moto G86 Mali-G615 MC2; FauxVulkanTest
+ compat.texel_buffer_type_punning passed with Pankv 266.1 ICD hash
+ b443d069e87ed695c5b13624d5683f6607f76cbbfd562f16a6931ca62d340b7b.
+Tested Kbase UAPI: CSF 1.21; no kernel/UAPI changes.
+Mesa base range: 651a12d357cefc7ee30f53f6bed0422d51202040
+Dependencies: patches/common/*, patches/android/*, patches/kbase-common/*,
+ patches/csf/*, patches/csf-v11/001..266.patch.
+Validation test: tests/test_texel_buffer_bitcast.py (isolated C helper
+ red-green regression and consumer audit), 8/8 passing;
+ tests/texel-buffer-conversion.c (real NIR), 7/7 passing; strict pre-267
+ replay, Android AArch64 build/static validation and focused Faux validation
+ passed. The complete Faux report retains unrelated wsi.present_wait and
+ core.gs_side_effect_passthrough failures. Runtime approval is limited to this
+ texel-buffer conversion path.
+
+diff --git a/src/panfrost/compiler/bifrost/bifrost_nir.c b/src/panfrost/compiler/bifrost/bifrost_nir.c
+index c0b3f179887be329fec736452ddd09bb7a65af68..8b410bba2558e1fa3d8f255251bf00107bc1e905 100644
+--- a/src/panfrost/compiler/bifrost/bifrost_nir.c
++++ b/src/panfrost/compiler/bifrost/bifrost_nir.c
+@@ -1351,16 +1351,15 @@ lower_buf_image_access(nir_builder *b, nir_intrinsic_instr *intr, void *data)
+       nir_def_replace(&intr->def, texel_addr);
+       break;
+    case nir_intrinsic_image_load: {
+-      nir_def *loaded_mem = nir_load_global_cvt_pan(
++      nir_def *loaded_mem = pan_nir_load_buffer_cvt(
+          b, intr->def.num_components, intr->def.bit_size, texel_addr, icd,
+-         .dest_type = nir_intrinsic_dest_type(intr));
++         nir_intrinsic_dest_type(intr), *arch);
+       nir_def_replace(&intr->def, loaded_mem);
+       break;
+    }
+    case nir_intrinsic_image_store: {
+       nir_def *value = intr->src[3].ssa;
+-      nir_store_global_cvt_pan(b, value, texel_addr, icd,
+-                               .src_type = cvt_type);
++      pan_nir_store_buffer_cvt(b, value, texel_addr, icd, cvt_type, *arch);
+       nir_instr_remove(&intr->instr);
+       break;
+    }
+diff --git a/src/panfrost/compiler/pan_nir.h b/src/panfrost/compiler/pan_nir.h
+index 3af23467896e7825329a664567ee1d3389bd8499..faaa0fc3670599b494d6b22307eb64d327d1a3d2 100644
+--- a/src/panfrost/compiler/pan_nir.h
++++ b/src/panfrost/compiler/pan_nir.h
+@@ -98,6 +98,33 @@ pan_nir_load_va_buf_cvt(nir_builder *b, nir_def *handle, unsigned arch)
+    return cvt;
+ }
+ 
++static inline nir_def *
++pan_nir_sanitize_buffer_conversion(nir_builder *b, nir_def *cvt)
++{
++   return nir_iand_imm(b, cvt, ~PAN_VA_BUF_CVT_SW_MASK);
++}
++
++static inline nir_def *
++pan_nir_load_buffer_cvt(nir_builder *b, unsigned num_components,
++                        unsigned bit_size, nir_def *addr, nir_def *cvt,
++                        nir_alu_type dest_type, unsigned arch)
++{
++   /* LEA_ATTR conversions on pre-Valhall have no private buffer flags. */
++   nir_def *cvt_hw =
++      arch >= 9 ? pan_nir_sanitize_buffer_conversion(b, cvt) : cvt;
++   return nir_load_global_cvt_pan(b, num_components, bit_size, addr, cvt_hw,
++                                  dest_type);
++}
++
++static inline void
++pan_nir_store_buffer_cvt(nir_builder *b, nir_def *value, nir_def *addr,
++                         nir_def *cvt, nir_alu_type src_type, unsigned arch)
++{
++   nir_def *cvt_hw =
++      arch >= 9 ? pan_nir_sanitize_buffer_conversion(b, cvt) : cvt;
++   nir_store_global_cvt_pan(b, value, addr, cvt_hw, .src_type = src_type);
++}
++
+ static inline nir_def *
+ pan_nir_load_va_buf_size_el(nir_builder *b, nir_def *handle)
+ {
+diff --git a/src/panfrost/compiler/pan_nir_lower_tex.c b/src/panfrost/compiler/pan_nir_lower_tex.c
+index 3020c4744ee9759a669b9cee7f09ecc03d7d5ff9..ecd720e7a1696396b1b1d72f1c2e3c9f9910d0ce 100644
+--- a/src/panfrost/compiler/pan_nir_lower_tex.c
++++ b/src/panfrost/compiler/pan_nir_lower_tex.c
+@@ -727,30 +727,29 @@ va_lower_txf_buf(nir_builder *b, nir_tex_instr *tex, unsigned arch)
+    if (pan_use_kraid(arch, b->shader->info.stage,
+                     b->shader->info.internal) &&
+        tex->dest_type == nir_type_float32) {
+-      nir_def *cvt_hw = nir_iand_imm(b, cvt, ~PAN_VA_BUF_CVT_SW_MASK);
+       nir_push_if(b, nir_test_mask(b, cvt, PAN_VA_BUF_CVT_RAW));
+       nir_push_if(b, nir_test_mask(b, cvt, PAN_VA_BUF_CVT_SIGNED));
+-      nir_def *signed_raw = nir_load_global_cvt_pan(
+-         b, tex->def.num_components, tex->def.bit_size, addr, cvt_hw,
+-         nir_type_int32);
++      nir_def *signed_raw = pan_nir_load_buffer_cvt(
++         b, tex->def.num_components, tex->def.bit_size, addr, cvt,
++         nir_type_int32, arch);
+       signed_raw = nir_bitcast_vector(b, signed_raw, 32);
+       nir_push_else(b, NULL);
+-      nir_def *unsigned_raw = nir_load_global_cvt_pan(
+-         b, tex->def.num_components, tex->def.bit_size, addr, cvt_hw,
+-         nir_type_uint32);
++      nir_def *unsigned_raw = pan_nir_load_buffer_cvt(
++         b, tex->def.num_components, tex->def.bit_size, addr, cvt,
++         nir_type_uint32, arch);
+       unsigned_raw = nir_bitcast_vector(b, unsigned_raw, 32);
+       nir_pop_if(b, NULL);
+       nir_def *raw = nir_if_phi(b, signed_raw, unsigned_raw);
+       nir_push_else(b, NULL);
+-      nir_def *converted = nir_load_global_cvt_pan(
+-         b, tex->def.num_components, tex->def.bit_size, addr, cvt_hw,
+-         tex->dest_type);
++      nir_def *converted = pan_nir_load_buffer_cvt(
++         b, tex->def.num_components, tex->def.bit_size, addr, cvt,
++         tex->dest_type, arch);
+       nir_pop_if(b, NULL);
+       val = nir_if_phi(b, raw, converted);
+    } else {
+-      val = nir_load_global_cvt_pan(
++      val = pan_nir_load_buffer_cvt(
+          b, tex->def.num_components, tex->def.bit_size, addr, cvt,
+-         tex->dest_type);
++         tex->dest_type, arch);
+    }
+ 
+    nir_def_replace(&tex->def, val);
