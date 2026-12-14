@@ -7,7 +7,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-MESA = Path(os.environ.get("PANVK_MESA_SOURCE", ROOT / "work/mesa"))
+MESA = Path(os.environ.get("PANVK_MESA_SOURCE", ROOT / "work/mesa")).resolve()
 
 
 def run_c(source):
@@ -62,10 +62,8 @@ class G615SharedFixTests(unittest.TestCase):
                       helper)
         self.assertIn("if (emitted && current != constant)", helper)
         self.assertIn("emitted = true;\n         have_value = false;", helper)
-        self.assertIn(
-            "(!gs->constant_viewport_index || gs->viewport_index != 0)",
-            shader,
-        )
+        self.assertIn("if (!gsi->constant_viewport_index ||", draw)
+        self.assertIn("gsi->viewport_index != 0 || gsi->xfb", draw)
         self.assertIn(
             "return gs->gpu_prerast.gs.scissor_clip_loc ? gs : NULL;",
             draw_header,
@@ -75,7 +73,7 @@ class G615SharedFixTests(unittest.TestCase):
         self.assertIn("if (!vps)", vp_prepare)
         self.assertIn("if (vps && (gs || poly_mode == "
                       "PANVK_GPU_PRERAST_POLY_NONE))", draw_generated)
-        self.assertIn("panlib_vp_runs_launch_struct", draw_generated)
+        self.assertIn("gpu_prerast_launch_vp_runs(", draw_generated)
         self.assertIn("if (gs->outputs_written & VARYING_BIT_VIEWPORT)", gs_fixup)
         self.assertIn("panvk_vp_index_copy(&b, vp, pt->num_outputs)",
                       gs_fixup)

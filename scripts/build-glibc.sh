@@ -136,7 +136,17 @@ elif [ "$(uname -m)" = "aarch64" ]; then
   cp "$SO" "$DDIR/libvulkan_panfrost.so"
   ICD="$(find "$BDIR" -name 'panfrost_icd.*.json' | head -n1)"
   [ -n "$ICD" ] || { echo "BUILD-FAIL: ICD manifest missing from $BDIR" >&2; exit 1; }
-  cp "$ICD" "$DDIR/panfrost_icd.aarch64.json"
+  python3 - "$ICD" "$DDIR/panfrost_icd.aarch64.json" <<'PY'
+import json, sys
+with open(sys.argv[1]) as source:
+    manifest = json.load(source)
+if not isinstance(manifest["ICD"]["library_path"], str):
+    raise ValueError("invalid ICD library_path")
+manifest["ICD"]["library_path"] = "./libvulkan_panfrost.so"
+with open(sys.argv[2], "w") as destination:
+    json.dump(manifest, destination, indent=2)
+    destination.write("\n")
+PY
 else
   DEVICE_RUN="$DEVICE_ROOT/$SOURCE_ID/run-$$"
   SRC="$DEVICE_RUN/mesa"

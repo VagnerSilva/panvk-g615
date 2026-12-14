@@ -148,6 +148,9 @@ case "$*" in *"meson setup"*) exit 91;; esac
         self.assertIn("-Dpanfrost-rust=true", calls)
         self.assertNotIn("adb ", calls)
         self.assertNotIn("bootstrap", calls)
+        output = self.root / "dist/glibc-g615-v11-csf"
+        manifest = json.loads((output / "panfrost_icd.aarch64.json").read_text())
+        self.assertEqual(manifest["ICD"]["library_path"], "./libvulkan_panfrost.so")
 
 
 if __name__ == "__main__":
