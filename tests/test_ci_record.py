@@ -31,7 +31,7 @@ class BuildRecordTests(unittest.TestCase):
             (stage / "series-manifest.json").write_bytes(manifest)
             ndk = stage / "ndk"
             ndk.mkdir()
-            (ndk / "source.properties").write_text("Pkg.Revision = 30.0.16248370\n")
+            (ndk / "source.properties").write_text("Pkg.Revision = 31.0.16996043-beta1\n")
             compiler = (ndk / "toolchains/llvm/prebuilt/darwin-x86_64/bin" /
                         "aarch64-linux-android35-clang")
             compiler.parent.mkdir(parents=True)

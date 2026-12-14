@@ -23,7 +23,7 @@ class G615OnlyEntrypointTests(unittest.TestCase):
                 if name == "build-android.sh":
                     args += ["--profile", "g615-v11-csf"]
                 for selection, extra_env, extra_args, expected in (
-                    ("default", {}, [], root / "work/ndk/30.0.16248370"),
+                    ("default", {}, [], root / "work/ndk/31.0.16996043"),
                     ("environment", {"ANDROID_NDK_ROOT": str(root / "env-ndk")},
                      [], root / "env-ndk"),
                     ("argument", {"ANDROID_NDK_ROOT": str(root / "env-ndk")},

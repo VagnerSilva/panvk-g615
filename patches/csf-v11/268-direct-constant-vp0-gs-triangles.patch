@@ -627,7 +627,7 @@ index 72eb216c96b4261d9ca91c0d9b2702b151c22cd6..2dd593f2fe496f7e2293dc895263c727
     return true;
  }
  
-@@ -6307,7 +6429,8 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
+@@ -6313,7 +6435,8 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
             * the next TESS_FREE wait, and the vertex side waits for it
             * before signalling that.
             */
@@ -637,7 +637,7 @@ index 72eb216c96b4261d9ca91c0d9b2702b151c22cd6..2dd593f2fe496f7e2293dc895263c727
               struct cs_index pred =
                  gpu_prerast_load_flag(b, pass_mem.gpu);
               /* pred is scratch 0. gpu_prerast_load_flag keeps its pointer
-@@ -6333,8 +6456,8 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
+@@ -6339,8 +6462,8 @@ gpu_prerast_tess(struct panvk_cmd_buffer *cmdbuf,
                  struct panvk_precomp_ctx vp_ctx =
                     panvk_per_arch(precomp_cs)(cmdbuf);
  
@@ -648,7 +648,7 @@ index 72eb216c96b4261d9ca91c0d9b2702b151c22cd6..2dd593f2fe496f7e2293dc895263c727
               }
               cs_wait_slots(b, dev->csf.sb.all_iters_mask);
            }
-@@ -6724,11 +6847,12 @@ gpu_prerast_chunk_loop(struct panvk_cmd_buffer *cmdbuf,
+@@ -6730,11 +6853,12 @@ gpu_prerast_chunk_loop(struct panvk_cmd_buffer *cmdbuf,
           gpu_prerast_xfb(cmdbuf, &chunk, arena, PANLIB_BARRIER_NONE);
           cs_wait_slots(b, dev->csf.sb.all_iters_mask);
        }

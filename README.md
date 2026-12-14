@@ -85,21 +85,20 @@ Use [`tests/README.md`](tests/README.md) for bounded device tests. Existing rele
 
 ## Building
 
-For a disposable Ubuntu 24.04 build environment on Podman, the repository
-root is mounted read-only at `/source`. Build inputs and outputs live in a
-separate named volume at `/workspace`; the container has all Linux
-capabilities dropped and cannot gain new privileges.
+For an Ubuntu 24.04 ARM64 build environment on Podman, the repository
+root is bind-mounted at `/workspace`. This mount is writable: build only in
+a new disposable copy, never in the original `work/mesa`. The container has
+all Linux capabilities dropped and cannot gain new privileges.
 
 Before building, place the PEM-encoded Zscaler root certificate at
 `container-certs/zscaler.crt`. This local directory is excluded from Git and
 the build context. Set `ZSCALER_CERT` to a non-empty certificate file path
 to override this location.
 
-Set the path to your public CA certificate in a local `.env` file, which
-Compose reads automatically and Git ignores:
+Export a different public CA certificate path before building if needed:
 
 ```sh
-ZSCALER_CERT=/absolute/path/to/Zscaler-Root-CA.pem
+export ZSCALER_CERT=/absolute/path/to/Zscaler-Root-CA.pem
 ```
 
 The build checks that the certificate is parseable and unexpired and rejects
@@ -107,17 +106,14 @@ private key material. No external fingerprint is required. TLS verification
 remains enabled.
 
 ```sh
+podman build --platform linux/arm64 -f Containerfile \
+  --secret "id=zscaler_cert,src=${ZSCALER_CERT:-container-certs/zscaler.crt}" \
+  -t localhost/panvk-g615-arm64:dev .
 PODMAN_COMPOSE_PROVIDER=/opt/homebrew/bin/podman-compose \
   podman compose -f compose.yml up -d
 PODMAN_COMPOSE_PROVIDER=/opt/homebrew/bin/podman-compose \
   podman compose -f compose.yml exec panvk-builder bash
 ```
-
-Compose uses the default path when `ZSCALER_CERT` is unset or empty, so
-VS Code extensions can list containers without a terminal export. An export
-in a terminal does not update the environment of an already-running VS Code.
-The certificate file remains mandatory for building; the default path does
-not supply a certificate or disable certificate verification.
 
 The Zscaler root certificate is supplied as a Podman build secret and
 installed in the Ubuntu trust store in the image. Use native `podman build`
@@ -127,40 +123,45 @@ the resulting image without rebuilding it.
 
 The image is defined by [`Containerfile`](Containerfile) and includes the
 native and AArch64 build dependencies, Rust 1.85.1, bindgen 0.71.1,
-SPIRV-Tools at their pinned revisions and NDK r30. The build context includes
+SPIRV-Tools at their pinned revisions and NDK r31-beta1 (`31.0.16996043`).
+The NDK uses native Linux ARM64 host tools; CI uses the same revision with
+Linux x86_64 host tools. The build context includes
 only the Containerfile and its required NDK script; certificates and other
 repository files are not sent as ordinary build inputs. Do not publish the
 image without approval to distribute its installed corporate CA. Dependency
 versions remain pinned, but these controls do not establish full supply-chain
 verification of every downloaded installer and package.
 
-In the container, initialize an empty `/workspace` once, preserving current
+In the container, prepare a new copy of the build inputs, preserving current
 patches and scripts but not copying original `work/` or credentials:
 
 ```sh
-cp -R /source/scripts /source/patches /source/profiles /source/meson \
-  /source/sources.lock /workspace/
+run="$(mktemp -d /workspace/build-review.XXXXXXXX)"
+cp -R /workspace/scripts /workspace/patches /workspace/profiles /workspace/meson \
+  /workspace/sources.lock "$run/"
+cd "$run"
 ```
 
-Do not repeat this copy over existing work. Build from `/workspace` with
-the existing scripts:
+Do not repeat this copy over existing work. Build from the new directory with
+the existing scripts and the image's NDK and host dependencies:
 
 ```sh
 ./scripts/fetch-mesa.sh
+export PKG_CONFIG_PATH=/opt/panvk-builder/ci-host-deps/lib/pkgconfig
 mkdir -p dist/android-g615-v11-csf
 ./scripts/apply-patches.sh --profile g615-v11-csf \
   --series-manifest dist/android-g615-v11-csf/series-manifest.json
+./scripts/bootstrap-host-tools.sh
 ./scripts/build-android.sh --profile g615-v11-csf --api 35
+./scripts/validate-binary.sh --abi android dist/android-g615-v11-csf/libvulkan_panfrost.so
 ./scripts/build-glibc.sh --profile g615-v11-csf \
   --cross-file "$PWD/meson/linux-aarch64-debian-cross.ini"
+./scripts/validate-binary.sh --abi glibc dist/glibc-g615-v11-csf/libvulkan_panfrost.so
 ```
 
-Stop and remove the container with `podman compose down`; the named volume
-preserves build outputs, workspaces and caches separately from the repository.
-Do not use `down --volumes` unless intentionally discarding those outputs.
-Extract selected artifacts to a new host destination when needed. The
-read-only `/source` mount prevents writes, not reads: keep credentials out
-of the repository exposed to the container.
+Stop and remove the container with `podman compose down`; the bind-mounted
+repository preserves the disposable build directory and outputs. Keep
+credentials out of the repository exposed to the container.
 
 For behavior-preserving Mesa rebases, see the
 [migration guide and validated 2026-11-30 baseline](docs/MESA-MIGRATION.md).

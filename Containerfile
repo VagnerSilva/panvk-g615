@@ -7,14 +7,14 @@ ARG BINDGEN_VERSION=0.71.1
 ARG MESON_VERSION=1.9.1
 ARG SPIRV_TOOLS_COMMIT=4d2f0b40bfe290dea6c6904dafdf7fd8328ba346
 ARG SPIRV_HEADERS_COMMIT=3f17b2af6784bfa2c5aa5dbb8e0e74a607dd8b3b
-ARG NDK_VERSION=30.0.16248370
+ARG NDK_VERSION=31.0.16996043
 ARG PIP_CERT=/etc/ssl/certs/ca-certificates.crt
 
 ENV DEBIAN_FRONTEND=noninteractive \
     PANVK_BUILDER_ROOT=/opt/panvk-builder \
     PANVK_JOBS=2 \
     ANDROID_API=35 \
-    ANDROID_NDK_ROOT=/opt/panvk-builder/ndk/30.0.16248370 \
+    ANDROID_NDK_ROOT=/opt/panvk-builder/ndk/${NDK_VERSION} \
     LIBCLANG_PATH=/usr/lib/llvm-18/lib \
     PKG_CONFIG_PATH=/opt/panvk-builder/ci-host-deps/lib/pkgconfig \
     PIP_CERT=${PIP_CERT} \
@@ -37,15 +37,17 @@ RUN --mount=type=secret,id=zscaler_cert,required=true \
     && mkdir -p /usr/local/share/ca-certificates \
     && install -m 0644 /run/secrets/zscaler_cert /usr/local/share/ca-certificates/zscaler.crt \
     && update-ca-certificates \
-    && sed -i '/^Types:/a Architectures: amd64' /etc/apt/sources.list.d/ubuntu.sources \
-    && dpkg --add-architecture arm64 \
-    && rm -f /etc/apt/sources.list.d/panvk-arm64.sources \
-    && printf '%s\n' \
+    && if [ "$(dpkg --print-architecture)" = amd64 ]; then \
+         sed -i '/^Types:/a Architectures: amd64' /etc/apt/sources.list.d/ubuntu.sources \
+         && dpkg --add-architecture arm64 \
+         && rm -f /etc/apt/sources.list.d/panvk-arm64.sources \
+         && printf '%s\n' \
        'deb [arch=arm64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] http://ports.ubuntu.com/ubuntu-ports noble main universe' \
        'deb [arch=arm64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] http://ports.ubuntu.com/ubuntu-ports noble-updates main universe' \
        'deb [arch=arm64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] http://ports.ubuntu.com/ubuntu-ports noble-security main universe' \
        'deb [arch=arm64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] http://ports.ubuntu.com/ubuntu-ports noble-backports main universe' \
-       >/etc/apt/sources.list.d/panvk-arm64.list \
+            >/etc/apt/sources.list.d/panvk-arm64.list; \
+       fi \
     && apt-get update \
     && apt-get install -y --no-install-recommends \
        curl git unzip file zip bash jq sudo \

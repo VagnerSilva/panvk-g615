@@ -1,24 +1,37 @@
 #!/bin/sh
-# Fetch the official Android NDK r30 for Linux or macOS.
+# Fetch the official Android NDK r31-beta1 for Linux (legacy r30 for macOS).
 set -eu
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WORK="$ROOT/work"
-VERSION="30.0.16248370"
+VERSION="31.0.16996043"
+RELEASE="r31-beta1"
+REVISION="$VERSION-beta1"
 
 case "$(uname -s)-$(uname -m)" in
   Linux-x86_64)
-    ARCHIVE="android-ndk-r30-linux.zip"
-    SHA1="5107f898313790e449e87eee2183d9a20602dee9"
+    PREBUILT="linux-x86_64"
+    SHA1="2447e89ff0cba8cfd78a8d9cc5030a8fb9c20c40"
+    ;;
+  Linux-aarch64|Linux-arm64)
+    PREBUILT="linux-arm64"
+    SHA1="be1d2d5505fcee614bb81e43b77abf06b8751be3"
     ;;
   Darwin-x86_64|Darwin-arm64)
-    ARCHIVE="android-ndk-r30-darwin.zip"
+    VERSION="30.0.16248370"
+    RELEASE="r30"
+    REVISION="$VERSION"
+    PREBUILT="darwin-x86_64"
     SHA1="c060be96767eefbb8e0a27796d6f43115fc1a0c4"
     ;;
   *)
-    echo "ERROR: official NDK r30 is supported on Linux x86_64 and macOS Intel/Apple Silicon" >&2
+    echo "ERROR: unsupported NDK host; use Linux x86_64/ARM64 or macOS Intel/Apple Silicon" >&2
     exit 1
     ;;
+esac
+case "$PREBUILT" in
+  darwin-*) ARCHIVE="android-ndk-$RELEASE-darwin.zip";;
+  *) ARCHIVE="android-ndk-$RELEASE-$PREBUILT.zip";;
 esac
 URL="https://dl.google.com/android/repository/$ARCHIVE"
 
@@ -50,12 +63,10 @@ fi
 DEST="$WORK/ndk/$VERSION"
 valid_ndk() {
   [ -f "$1/source.properties" ] || return 1
-  grep -Eq '^Pkg\.Revision[[:space:]]*=[[:space:]]*30[.]0[.]16248370[[:space:]]*$' \
+  awk -v revision="$REVISION" \
+    '$1 == "Pkg.Revision" && $2 == "=" && $3 == revision { found = 1 } END { exit !found }' \
     "$1/source.properties" || return 1
-  for bin in "$1"/toolchains/llvm/prebuilt/*/bin; do
-    [ -x "$bin/aarch64-linux-android29-clang" ] && return 0
-  done
-  return 1
+  [ -x "$1/toolchains/llvm/prebuilt/$PREBUILT/bin/aarch64-linux-android29-clang" ]
 }
 
 if [ -e "$DEST" ] || [ -L "$DEST" ]; then
@@ -85,7 +96,7 @@ else
 fi
 unzip -q "$STAGE/$ARCHIVE" -d "$STAGE"
 
-SOURCE="$STAGE/android-ndk-r30"
+SOURCE="$STAGE/android-ndk-$RELEASE"
 valid_ndk "$SOURCE" || {
   echo "ERROR: downloaded archive does not contain the expected NDK $VERSION" >&2
   exit 1
